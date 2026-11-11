@@ -3,6 +3,9 @@ import lua_runtime as runtime
 
 
 class RpsCombatIntegration(runtime.LuaRuntimeCase):
+    def test_npc_roll_command(self):
+        self.run_case("npc_roll")
+
     def test_attack_replay_ignores_changed_selection_and_pending_queue(self):
         self.run_case("attack_replay_before_target_checks")
 

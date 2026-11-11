@@ -21,7 +21,10 @@ local function settings()
         ui.minimapAngle, ui.minimapCustomPos, ui.minimapPos = nil, nil, nil
     end
     data.leftClickMode = nil
+    data.quickButtonsEnabled = data.quickButtonsEnabled ~= false
     data.iconScale = finite(data.iconScale) and math.max(1, math.min(3, data.iconScale)) or 2
+    data.actionSize = finite(data.actionSize) and math.max(32, math.min(64, data.actionSize)) or 44
+    data.actionGap = finite(data.actionGap) and math.max(0, math.min(24, data.actionGap)) or 2
     local pos = data.customPos
     if data.mode ~= "custom" or type(pos) ~= "table" or not finite(pos.x) or not finite(pos.y) then
         data.mode, data.customPos = "docked", nil
@@ -52,6 +55,12 @@ end
 
 function Launcher:CloseFlyout() if self.flyout then self.flyout:Hide() end end
 function Launcher:IsFlyoutShown() return self.flyout and self.flyout:IsShown() or false end
+function Launcher:RefreshPreview()
+    if not self.editing then return end
+    if not self.db.quickButtonsEnabled then self:CloseFlyout(); return end
+    self.flyout = self.flyout or ns.CreateQuickFlyoutBar(self.button)
+    self.flyout:SetShown(self.flyout:Rebuild() == true)
+end
 function Launcher:ToggleFlyout()
     if not self.button or self:IsEditMode() then return false end
     if ns.CloseQuickContextMenu then ns.CloseQuickContextMenu() end
@@ -67,6 +76,7 @@ function Launcher:SetIconScale(value)
     self.button.Art:SetScale(self.db.iconScale)
     self:CloseFlyout()
     self:ApplyPosition()
+    self:RefreshPreview()
     if ns.LauncherEditMode then ns.LauncherEditMode:NotifyChanged() end
     return true
 end
@@ -105,6 +115,7 @@ function Launcher:StopDragging(commit)
     self.dragX, self.dragY = nil, nil
     self.dragOffsetX, self.dragOffsetY = nil, nil
     self:ApplyPosition()
+    self:RefreshPreview()
     if commit and ns.LauncherEditMode then ns.LauncherEditMode:NotifyChanged() end
     self.ignoreClickUntil = GetTime() + 0.1
 end
@@ -113,7 +124,7 @@ function Launcher:SetEditMode(enabled)
     if enabled and (not self.button or inCombat() or not self.nativeEditActive) then return false end
     self.editing = enabled == true
     self:CloseFlyout()
-    if not self.editing then self:StopDragging(false) end
+    if self.editing then self:RefreshPreview() else self:StopDragging(false) end
     if self.button then self.button.EditGlow:SetShown(self.editing and not (ns.LauncherEditMode and ns.LauncherEditMode.selection)) end
     return true
 end
@@ -125,6 +136,7 @@ function Launcher:ResetPosition()
     self.db.mode, self.db.customPos = "docked", nil
     self:CloseFlyout()
     self:ApplyPosition()
+    self:RefreshPreview()
     -- Reset is also the recovery path for a hidden launcher, not only its anchor.
     self.button:SetAlpha(1)
     self.button:Show()
@@ -187,6 +199,7 @@ create = function()
         if not Launcher.dragOffsetX or not Launcher.dragOffsetY then captureGrabOffset() end
         if not Launcher.dragOffsetX or not Launcher.dragOffsetY then return end
         Launcher.dragging = true
+        Launcher:CloseFlyout()
         GameTooltip:Hide()
         Launcher:UpdateDragging()
         button:SetScript("OnUpdate", function()
@@ -200,9 +213,9 @@ create = function()
         if Launcher.ignoreClickUntil and GetTime() < Launcher.ignoreClickUntil then return end
         if Launcher:IsEditMode() then
             Launcher:OpenSettings()
-        elseif mouseButton == "RightButton" then
-            Launcher:ToggleFlyout()
         elseif mouseButton == "LeftButton" then
+            Launcher:ToggleFlyout()
+        elseif mouseButton == "RightButton" then
             Launcher:CloseFlyout()
             if IsShiftKeyDown() then ns.OpenQuickContextMenu(button)
             else ns.ToggleMainFrame() end
@@ -215,9 +228,9 @@ create = function()
             GameTooltip:AddLine("Перетащите значок; нажмите для настройки", 1, 1, 1)
             GameTooltip:AddLine("Сохранение и отмена — в режиме редактирования WoW.", 0.8, 0.8, 0.8)
         else
-            GameTooltip:AddLine("ЛКМ — открыть NobleNext", 1, 1, 1)
-            GameTooltip:AddLine("Shift + ЛКМ — все действия и настройки", 0.8, 0.8, 0.8)
-            GameTooltip:AddLine("ПКМ — выбранные быстрые действия", 0.8, 0.8, 0.8)
+            GameTooltip:AddLine("ЛКМ — выбранные быстрые действия", 1, 1, 1)
+            GameTooltip:AddLine("ПКМ — открыть NobleNext", 0.8, 0.8, 0.8)
+            GameTooltip:AddLine("Shift + ПКМ — все действия и настройки", 0.8, 0.8, 0.8)
         end
         GameTooltip:Show()
     end)

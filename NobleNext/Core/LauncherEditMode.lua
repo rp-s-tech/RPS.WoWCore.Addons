@@ -27,7 +27,7 @@ function Edit:Capture()
     local data = self.launcher.db
     local ui = NobleNextDB and NobleNextDB.ui
     return {mode=data.mode, customPos=copy(data.customPos), iconScale=data.iconScale,
-        quickActions=copy(ui and ui.quickActions)}
+        quickButtonsEnabled=data.quickButtonsEnabled, actionSize=data.actionSize, actionGap=data.actionGap, quickActions=copy(ui and ui.quickActions)}
 end
 
 function Edit:Restore(snapshot)
@@ -36,6 +36,8 @@ function Edit:Restore(snapshot)
     local launcher, data = self.launcher, self.launcher.db
     launcher:StopDragging(false)
     data.mode, data.customPos, data.iconScale = snapshot.mode, copy(snapshot.customPos), snapshot.iconScale
+    data.quickButtonsEnabled = snapshot.quickButtonsEnabled
+    data.actionSize, data.actionGap = snapshot.actionSize, snapshot.actionGap
     NobleNextDB.ui.quickActions = copy(snapshot.quickActions)
     -- SetIconScale intentionally rejects changes in combat. Keep the saved
     -- value restored, and apply its presentation when combat ends.
@@ -70,8 +72,13 @@ end
 
 function Edit:CloseSettings()
     if self.dialog then self.dialog:Hide() end
+    local flyout = self.launcher.flyout
+    if flyout and flyout.EditSelection and self:CanChange() then flyout.EditSelection:ShowHighlighted() end
     if self.selection and self:CanChange() then self.selection:ShowHighlighted() end
 end
+
+local columnWidth, rowHeight = 212, 30
+local listHeight = 5 * rowHeight + 16
 
 function Edit:RefreshControls()
     if not self.dialog or not self.dialog:IsShown() or self.refreshing then return end
@@ -80,16 +87,23 @@ function Edit:RefreshControls()
     dialog.Scale:SetValue(self.launcher:GetIconScale() * 100)
     dialog.Scale:SetEnabled(enabled)
     dialog.Reset:SetEnabled(enabled)
+    dialog.QuickButtons.Button:SetChecked(self.launcher.db.quickButtonsEnabled)
+    dialog.QuickButtons:SetControlEnabled(enabled)
+    dialog.UpdateLayout()
+    for key, slider in pairs(dialog.actionSliders) do
+        slider:SetValue(self.launcher.db[key])
+        slider:SetEnabled(enabled)
+    end
     local available = ns.GetAvailableQuickActions and ns.GetAvailableQuickActions() or {}
     for index, action in ipairs(available) do
         local check = dialog.checks[index]
         if not check then
             check = CreateFrame("Frame", nil, dialog.ListContent, "EditModeCheckButtonTemplate")
-            check.fixedWidth, check.fixedHeight = 274, 32
+            check.fixedWidth, check.fixedHeight = columnWidth, rowHeight
             check.labelFont, check.disabledLabelFont = "GameFontHighlightMedium", "GameFontDisableMed2"
-            check:SetSize(274, 32)
-            check.Label:SetWidth(232)
-            check:SetPoint("TOPLEFT", 0, -(index - 1) * 32)
+            check:SetSize(columnWidth, rowHeight)
+            check.Label:SetWidth(columnWidth - 38)
+            check:SetPoint("TOPLEFT", ((index - 1) % 2) * columnWidth, -math.floor((index - 1) / 2) * rowHeight)
             check:SetCallback(function(checked, isUserInput)
                 if isUserInput and self:CanChange() and check.actionId then
                     ns.SetQuickActionVisible(check.actionId, checked)
@@ -108,7 +122,7 @@ function Edit:RefreshControls()
         dialog.checks[index].actionId = nil
         dialog.checks[index]:Hide()
     end
-    dialog.ListContent:SetHeight(math.max(1, #available * 32))
+    dialog.ListContent:SetHeight(math.max(1, math.ceil(#available / 2) * rowHeight))
     dialog.Scroll:UpdateScrollChildRect()
     self.refreshing = false
 end
@@ -141,7 +155,7 @@ function Edit:CreateUI()
     local dialog = CreateFrame("Frame", "NobleNextLauncherSettings", UIParent)
     self.dialog = dialog
     dialog:Hide()
-    dialog:SetSize(328, 432)
+    dialog:SetSize(500, 252 + listHeight)
     dialog:SetFrameStrata("DIALOG")
     dialog:SetFrameLevel(200)
     dialog:SetClampedToScreen(true)
@@ -163,8 +177,8 @@ function Edit:CreateUI()
     label:SetPoint("TOPLEFT", 22, -52)
     label:SetText("Размер значка")
     dialog.Scale = CreateFrame("Frame", nil, dialog, "MinimalSliderWithSteppersTemplate")
-    dialog.Scale:SetPoint("TOPLEFT", 24, -80)
-    dialog.Scale:SetWidth(278)
+    dialog.Scale:SetPoint("TOPLEFT", 22, -72)
+    dialog.Scale:SetPoint("TOPRIGHT", -22, -72)
     dialog.Scale.RightText:ClearAllPoints()
     dialog.Scale.RightText:SetPoint("TOPRIGHT", dialog, "TOPRIGHT", -22, -52)
     local formatters = {
@@ -176,25 +190,88 @@ function Edit:CreateUI()
     dialog.Scale:RegisterCallback(MinimalSliderWithSteppersMixin.Event.OnValueChanged, function(_, value)
         if not self.refreshing and self:CanChange() then self.launcher:SetIconScale(value / 100) end
     end, self)
+    local quickButtons = CreateFrame("Frame", nil, dialog, "EditModeCheckButtonTemplate")
+    dialog.QuickButtons = quickButtons
+    quickButtons.fixedWidth, quickButtons.fixedHeight = 320, rowHeight
+    quickButtons.labelFont, quickButtons.disabledLabelFont = "GameFontHighlightMedium", "GameFontDisableMed2"
+    quickButtons:SetSize(320, rowHeight)
+    quickButtons:SetPoint("TOPLEFT", 22, -124)
+    quickButtons:SetLabelText("Быстрые кнопки при редактировании")
+    quickButtons:SetCallback(function(checked, isUserInput)
+        if not isUserInput or not self:CanChange() then return end
+        self.launcher.db.quickButtonsEnabled = checked
+        self.launcher:RefreshPreview()
+        self:NotifyChanged()
+    end)
+    local advanced = CreateFrame("Frame", nil, dialog)
+    advanced:SetPoint("TOPLEFT", 22, -162)
+    advanced:SetPoint("TOPRIGHT", -22, -162)
+    advanced:SetHeight(60)
+    dialog.actionSliders = {}
+    local function actionSlider(key, titleText, x, low, high)
+        local label = advanced:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        label:SetPoint("TOPLEFT", x, 0)
+        label:SetText(titleText)
+        local slider = CreateFrame("Frame", nil, advanced, "MinimalSliderWithSteppersTemplate")
+        slider:SetPoint("TOPLEFT", x, -16)
+        slider:SetWidth(215)
+        slider.RightText:ClearAllPoints()
+        slider.RightText:SetPoint("TOPRIGHT", advanced, "TOPLEFT", x + 215, 0)
+        slider:Init(self.launcher.db[key], low, high, high-low, {
+            [MinimalSliderWithSteppersMixin.Label.Right]=function(value) return ("%d"):format(value) end,
+        })
+        slider:RegisterCallback(MinimalSliderWithSteppersMixin.Event.OnValueChanged, function(_, value)
+            if self.refreshing or not self:CanChange() then return end
+            self.launcher.db[key] = value
+            self.launcher:RefreshPreview()
+            self:NotifyChanged()
+        end, self)
+        dialog.actionSliders[key] = slider
+    end
+    actionSlider("actionSize", "Размер быстрых кнопок", 0, 32, 64)
+    actionSlider("actionGap", "Интервал между кнопками", 240, 0, 24)
     local actionsLabel = dialog:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    actionsLabel:SetPoint("TOPLEFT", 22, -132)
-    actionsLabel:SetText("Быстрые действия по ПКМ")
-    dialog.Scroll = Lib.Scroll.CreateFrame(dialog)
-    dialog.Scroll:SetPoint("TOPLEFT", 18, -155)
-    dialog.Scroll:SetPoint("BOTTOMRIGHT", -30, 78)
+    actionsLabel:SetText("Быстрые действия по ЛКМ")
+    local list = CreateFrame("Frame", nil, dialog, "InsetFrameTemplate")
+    list:SetHeight(listHeight)
+    dialog.Scroll = Lib.Scroll.CreateFrame(list)
+    dialog.Scroll:SetPoint("TOPLEFT", 8, -8)
+    dialog.Scroll:SetPoint("BOTTOMRIGHT", -30, 8)
     dialog.ListContent = CreateFrame("Frame", nil, dialog.Scroll)
-    dialog.ListContent:SetSize(274, 1)
+    dialog.ListContent:SetSize(columnWidth * 2, 1)
     dialog.Scroll:SetScrollChild(dialog.ListContent)
     dialog.checks = {}
+
+    local toggle = CreateFrame("Button", nil, dialog)
+    toggle:SetSize(220, 24)
+    toggle:SetPoint("BOTTOM", 0, 76)
+    toggle:SetNormalFontObject("GameFontHighlightMedium")
+    toggle:SetHighlightFontObject("GameFontNormal")
+    local expanded = true
+    actionsLabel:SetPoint("TOPLEFT", 22, -224)
+    list:SetPoint("TOPLEFT", 18, -246)
+    list:SetPoint("TOPRIGHT", -18, -246)
+    dialog.UpdateLayout = function()
+        local enabled = self.launcher.db.quickButtonsEnabled
+        advanced:SetShown(enabled)
+        actionsLabel:SetShown(enabled)
+        toggle:SetShown(enabled)
+        list:SetShown(enabled and expanded)
+        dialog:SetHeight(enabled and (346 + (expanded and listHeight or 0)) or 238)
+        toggle:SetText(expanded and HUD_EDIT_MODE_COLLAPSE_OPTIONS or HUD_EDIT_MODE_EXPAND_OPTIONS)
+    end
+    toggle:SetScript("OnClick", function() expanded = not expanded; dialog.UpdateLayout() end)
+    dialog.UpdateLayout()
+    dialog.ListToggle = toggle
     dialog.Reset = CreateFrame("Button", nil, dialog, "UIPanelButtonTemplate")
     dialog.Reset:SetSize(276, 24)
-    dialog.Reset:SetPoint("BOTTOM", 0, 43)
+    dialog.Reset:SetPoint("BOTTOM", 0, 44)
     dialog.Reset:SetText("Вернуть значок под миникарту")
     dialog.Reset:SetScript("OnClick", function() if self:CanChange() then self.launcher:ResetPosition() end end)
     local hint = dialog:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    hint:SetPoint("BOTTOMLEFT", 20, 16)
-    hint:SetPoint("BOTTOMRIGHT", -20, 16)
-    hint:SetText("Сохранить или отменить — в панели редактирования WoW.")
+    hint:SetPoint("BOTTOMLEFT", 22, 19)
+    hint:SetPoint("BOTTOMRIGHT", -22, 19)
+    hint:SetText("Сохранение и отмена — в окне «Настройка интерфейса».")
 end
 
 function Edit:Enter()

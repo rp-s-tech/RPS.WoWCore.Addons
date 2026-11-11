@@ -149,6 +149,19 @@ function cases.dm()
     local save
     for _,f in ipairs(frames) do if f.text=="Сохранить цель" then save=f end end
     assert(save and save.enabled)
+    local draft
+    for _,f in ipairs(frames) do
+        if f.kind=="EditBox" and f.scripts.OnTextChanged then draft=f; break end
+    end
+    draft:SetText("19"); draft.scripts.OnTextChanged(draft,true)
+    H.Error(nil,{code="rate_limited"})
+    assert(draft:GetText()=="19", "an unrelated error must preserve the inspector draft")
+    local readonly={}
+    for k,v in pairs(target) do readonly[k]=v end
+    readonly.canEdit=false
+    H.SyncTarget(nil,readonly)
+    assert(not save.enabled, "same target losing edit access must disable save even with a draft")
+    H.SyncTarget(nil,target)
     Click(save)
     local call=calls[#calls]
     assert(call[2]=="DmSaveTargetStats" and call[3].targetGuid=="Creature-1" and call[3].revision==7)

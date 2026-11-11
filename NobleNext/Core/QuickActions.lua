@@ -241,7 +241,7 @@ function ns.OpenQuickContextMenu(anchor)
 end
 
 function NobleNext_OnAddonCompartmentClick(_, buttonName)
-    if buttonName == "RightButton" then
+    if buttonName == "LeftButton" then
         if ns.MinimapLauncher then ns.MinimapLauncher:ToggleFlyout()
         else ns.OpenQuickContextMenu(AddonCompartmentFrame or UIParent) end
     elseif IsShiftKeyDown and IsShiftKeyDown() then
@@ -254,8 +254,9 @@ end
 function NobleNext_OnAddonCompartmentEnter(_, menuButton)
     GameTooltip:SetOwner(menuButton, "ANCHOR_LEFT")
     GameTooltip:AddLine("NobleNext")
-    GameTooltip:AddLine("ЛКМ — главное окно; ПКМ — быстрые действия", 0.8, 0.8, 0.8)
-    GameTooltip:AddLine("Shift+ЛКМ — все действия и настройки", 0.8, 0.8, 0.8)
+    GameTooltip:AddLine("ЛКМ — быстрые действия", 0.8, 0.8, 0.8)
+    GameTooltip:AddLine("ПКМ — главное окно", 0.8, 0.8, 0.8)
+    GameTooltip:AddLine("Shift+ПКМ — все действия и настройки", 0.8, 0.8, 0.8)
     GameTooltip:Show()
 end
 

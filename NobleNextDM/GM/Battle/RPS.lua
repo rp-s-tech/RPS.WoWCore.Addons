@@ -211,7 +211,7 @@ local function Build(parent)
             return
         end
         target.targetGuid = targetGuid
-        if not force and shown and UnitTargetGuid(shown) == targetGuid and dirty then
+        if not force and dirty and target.canEdit and shown and UnitTargetGuid(shown) == targetGuid then
             status:SetText("Есть несохранённые изменения. Обновите данные при конфликте версии.")
             return
         end
@@ -326,11 +326,11 @@ local function Build(parent)
     ns.Subscribe("RPS_REMEMBERED_CHANGED", "rps_dm_remembered_inspector", function() Display(nil, false) end)
     ns.Subscribe("RPS_PROFILE_CHANGED", "rps_dm_registry", Registry)
     ns.Subscribe("RPS_COMMITTED", "rps_dm_commit", function(receipt)
-        if receipt.requestId ~= pending then return end
+        if not pending or receipt.requestId ~= pending then return end
         pending = nil; dirty = false; Display(nil, true)
     end)
     ns.Subscribe("RPS_REQUEST_FAILED", "rps_dm_error", function(error)
-        if error.requestId ~= pending then return end
+        if not pending or error.requestId ~= pending then return end
         pending = nil; Display(nil, true)
         local label = (R.FormatSystemError and R.FormatSystemError(error.code)) or tostring(error.code)
         status:SetText("Запись не подтверждена: " .. label)

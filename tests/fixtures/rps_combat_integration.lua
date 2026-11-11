@@ -88,6 +88,45 @@ local function LastError()
     for i=#messages,1,-1 do if messages[i].method=="Error" then return messages[i].payload.code end end
 end
 local cases={}
+function cases.npc_roll()
+    local npc = {context=a.context}
+    function npc:ToCreature() return self end
+    function npc:ToPlayer() end
+    function npc:GetGUID() return "Creature-123" end
+    function npc:GetDBTableGUIDLow() return 123 end
+    function npc:GetGUIDLow() return 123 end
+    function npc:GetEntry() return 123 end
+    function npc:GetName() return "Test NPC" end
+    function npc:GetMapId() return 0 end
+    function npc:GetInstanceId() return 0 end
+    local cmd = events[42]
+    a.target,b.target=npc,npc
+    for _,name in ipairs({"add 17","npc add 17","npc del","npcroll","rps npc rollover"}) do
+        assert(cmd(nil,a,name)~=false)
+    end
+    assert(cmd(nil,b,"rps npc roll accuracy")==false and #transactions==0)
+    npc.context="other"
+    assert(cmd(nil,a,"rps npc roll accuracy")==false and #transactions==0)
+    npc.context=a.context
+    local group = {GetMembers=function() return {a,b} end}
+    function a:GetGroup() return group end
+    for _, example in ipairs({{"",1,100},{" 10",1,10},{" 10 50",10,50},{" 0 0",0,0}}) do
+        assert(cmd(nil,a,"rps npc roll custom"..example[1])==false)
+        local roll,low,high = a.chat[#a.chat]:match("^Test NPC выбрасывает (%d+) %((%d+)%-(%d+)%)$")
+        assert(tonumber(low)==example[2] and tonumber(high)==example[3])
+        assert(tonumber(roll)>=example[2] and tonumber(roll)<=example[3] and b.chat[#b.chat]==a.chat[#a.chat])
+    end
+    for _,bad in ipairs({"50 10","0","1000001","1 2 3","-1","1.5"}) do
+        cmd(nil,a,"rps npc roll custom "..bad)
+        assert(a.chat[#a.chat]:find("Диапазон",1,true))
+    end
+    assert(#b.chat==4 and #transactions==0)
+    a.chat={}
+    assert(cmd(nil,a,"rps npc roll accuracy")==false and #transactions==1, LastError())
+    assert(#a.chat==0)
+    assert(Flush().pool=="world")
+    assert(a.chat[1]:find("Test NPC",1,true) and a.chat[1]:find("3d6",1,true))
+end
 function cases.attack_replay_before_target_checks()
     a.target=b
     local args={revision=1,targetGuid=b:GetGUID()}

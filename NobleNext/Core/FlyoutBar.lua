@@ -1,7 +1,7 @@
 local Lib = LibStub("NobleNextLib-1.0")
 local ns = Lib.Runtime
 local LAUNCHER_SIZE = 36
-local SIZE, STEP, PAD, EDGE = 44, 52, 8, 8
+local BASE_SIZE, PAD, EDGE = 44, 8, 8
 local COLUMN_GAP, ANCHOR_GAP, LABEL_MAX = 24, 14, 204
 local MIN_ROW_WIDTH, MAX_COLUMNS = 204, 3
 
@@ -79,7 +79,6 @@ function ns.CreateQuickFlyoutBar(anchor)
         if bar.overflow then Lib.Scroll.HandleMouseWheel(scroll, delta) end
     end
     scroll:SetScript("OnMouseWheel", onMouseWheel)
-    if scroll.SetPanExtent then scroll:SetPanExtent(STEP) end
     updateScrollVisibility()
     local measure = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
     measure:Hide()
@@ -97,7 +96,7 @@ function ns.CreateQuickFlyoutBar(anchor)
     end)
     bar:RegisterEvent("GLOBAL_MOUSE_DOWN")
     bar:SetScript("OnEvent", function()
-        if not bar:IsShown() then return end
+        if not bar:IsShown() or ns.MinimapLauncher:IsEditMode() then return end
         for _, focus in ipairs(GetMouseFoci()) do
             if isInside(focus, bar) or isInside(focus, anchor) then return end
         end
@@ -107,21 +106,21 @@ function ns.CreateQuickFlyoutBar(anchor)
     local function acquire(index)
         if bar.rows[index] then return bar.rows[index] end
         local row = CreateFrame("Button", nil, content)
-        row:SetHeight(SIZE)
+        row:SetHeight(BASE_SIZE)
         row:RegisterForClicks("LeftButtonUp")
         row:SetMotionScriptsWhileDisabled(true)
         row:EnableMouseWheel(true)
         row:SetScript("OnMouseWheel", onMouseWheel)
         row.Circle = CreateFrame("Frame", nil, row)
-        row.Circle:SetSize(SIZE, SIZE)
-        row.Icon = ns.CreateLauncherIcon(row.Circle, "Interface\\Icons\\INV_Misc_QuestionMark", false, SIZE)
+        row.Circle:SetSize(BASE_SIZE, BASE_SIZE)
+        row.Icon = ns.CreateLauncherIcon(row.Circle, "Interface\\Icons\\INV_Misc_QuestionMark", false, BASE_SIZE)
         row.Label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
         row.Label:SetWordWrap(false)
         row.Label:SetShadowColor(0, 0, 0, 1)
         row.Label:SetShadowOffset(1, -1)
         row.Background = row:CreateTexture(nil, "BACKGROUND")
         row.Background:SetColorTexture(0.055, 0.045, 0.03, 0.92)
-        row.Background:SetHeight(32)
+        row.Background:SetHeight(24)
         row.Top = row:CreateTexture(nil, "BORDER")
         row.Bottom = row:CreateTexture(nil, "BORDER")
         for _, line in ipairs({row.Top, row.Bottom}) do
@@ -144,6 +143,7 @@ function ns.CreateQuickFlyoutBar(anchor)
             GameTooltip:Hide()
         end)
         row:SetScript("OnClick", function(self)
+            if ns.MinimapLauncher:IsEditMode() then ns.MinimapLauncher:OpenSettings(); return end
             local id = self.action.id
             -- The registry rechecks current access and availability on click.
             if ns.ExecuteQuickAction(id) then bar:Hide() end
@@ -152,7 +152,36 @@ function ns.CreateQuickFlyoutBar(anchor)
         return row
     end
 
+    local function showEditSelection(editing)
+        if not editing then
+            if bar.EditSelection then bar.EditSelection:Hide() end
+            return
+        end
+        if not bar.EditSelection then
+            local selection = CreateFrame("Frame", nil, bar, "EditModeSystemSelectionTemplate")
+            bar.EditSelection = selection
+            selection:SetAllPoints(bar)
+            selection:SetFrameLevel(1010)
+            selection:SetSystem({GetSystemName=function() return "NobleNext — быстрые действия" end})
+            selection:SetScript("OnMouseDown", function(_, button)
+                if button == "LeftButton" and ns.MinimapLauncher:OpenSettings() then selection:ShowSelected() end
+            end)
+            selection:SetScript("OnDragStart", function() end)
+            selection:SetScript("OnDragStop", function() end)
+            selection:EnableMouseWheel(true)
+            selection:SetScript("OnMouseWheel", onMouseWheel)
+        end
+        bar.EditSelection:ShowHighlighted()
+    end
+
     function bar:Rebuild()
+        local launcher = ns.MinimapLauncher
+        local size = launcher.db.actionSize
+        local step = size + launcher.db.actionGap
+        if scroll.SetPanExtent then scroll:SetPanExtent(step) end
+        self:SetFrameStrata(launcher:IsEditMode() and "MEDIUM" or "DIALOG")
+        self:SetFrameLevel(launcher:IsEditMode() and 1001 or 1)
+        showEditSelection(launcher:IsEditMode())
         local actions = ns.GetVisibleQuickActions()
         for _, row in ipairs(self.rows) do row:Hide() end
         if #actions == 0 then self:Hide(); return false, "empty" end
@@ -164,17 +193,17 @@ function ns.CreateQuickFlyoutBar(anchor)
         local screenW, screenH = UIParent:GetWidth(), UIParent:GetHeight()
         local inwardLeft = cx >= screenW / 2
         local sideSpace = math.min(screenW - EDGE * 2,
-            inwardLeft and (cx + SIZE / 2 - EDGE) or (screenW - cx + SIZE / 2 - EDGE))
+            inwardLeft and (cx + size / 2 - EDGE) or (screenW - cx + size / 2 - EDGE))
         local above, below = screenH - cy - halfH - ANCHOR_GAP - EDGE, cy - halfH - ANCHOR_GAP - EDGE
-        local allHeight = (#actions - 1) * STEP + SIZE + PAD * 2
+        local allHeight = (#actions - 1) * step + size + PAD * 2
         local up = allHeight > below and above > below
-        local availableH = math.min(screenH - EDGE * 2, math.max(SIZE + PAD * 2, up and above or below))
+        local availableH = math.min(screenH - EDGE * 2, math.max(size + PAD * 2, up and above or below))
         local rowWidth = MIN_ROW_WIDTH
         for _, action in ipairs(actions) do
             measure:SetText(action.title)
-            rowWidth = math.max(rowWidth, math.min(LABEL_MAX, measure:GetStringWidth()) + SIZE + 16)
+            rowWidth = math.max(rowWidth, math.min(LABEL_MAX, measure:GetStringWidth()) + size + 16)
         end
-        local maxRows = math.max(1, math.floor((availableH - PAD * 2 - SIZE) / STEP) + 1)
+        local maxRows = math.max(1, math.floor((availableH - PAD * 2 - size) / step) + 1)
         local columns = 1
         for candidate = 1, math.min(MAX_COLUMNS, #actions) do
             local needsScroll = math.ceil(#actions / candidate) > maxRows
@@ -185,15 +214,15 @@ function ns.CreateQuickFlyoutBar(anchor)
             if not needsScroll then break end
         end
         local rowsPerColumn = math.ceil(#actions / columns)
-        local contentH = (rowsPerColumn - 1) * STEP + SIZE
+        local contentH = (rowsPerColumn - 1) * step + size
         local viewH = math.min(contentH, availableH - PAD * 2)
         local overflow = contentH > viewH + 0.5
         local scrollbarW = overflow and 22 or 0
         rowWidth = math.min(rowWidth, (sideSpace - PAD * 2 - scrollbarW - (columns - 1) * COLUMN_GAP) / columns)
-        rowWidth = math.max(SIZE + 12, rowWidth)
+        rowWidth = math.max(size + 12, rowWidth)
         local contentW = columns * rowWidth + (columns - 1) * COLUMN_GAP
         local width, height = contentW + PAD * 2 + scrollbarW, viewH + PAD * 2
-        local x = inwardLeft and (cx + SIZE / 2 + PAD + scrollbarW - width) or (cx - SIZE / 2 - PAD)
+        local x = inwardLeft and (cx + size / 2 + PAD + scrollbarW - width) or (cx - size / 2 - PAD)
         local y = up and (cy + halfH + ANCHOR_GAP) or (cy - halfH - ANCHOR_GAP - height)
         x = math.max(EDGE, math.min(screenW - width - EDGE, x))
         y = math.max(EDGE, math.min(screenH - height - EDGE, y))
@@ -212,20 +241,22 @@ function ns.CreateQuickFlyoutBar(anchor)
             local colX = inwardLeft and (columns - 1 - col) or col
             local indexY = up and (rowsPerColumn - 1 - index) or index
             row:ClearAllPoints()
-            row:SetPoint("TOPLEFT", content, "TOPLEFT", colX * (rowWidth + COLUMN_GAP), -indexY * STEP)
-            row:SetWidth(rowWidth)
+            row:SetPoint("TOPLEFT", content, "TOPLEFT", colX * (rowWidth + COLUMN_GAP), -indexY * step)
+            row:SetSize(rowWidth, size)
+            row.Circle:SetScale(size / BASE_SIZE)
+            row.Background:SetHeight(math.floor(size * 24 / BASE_SIZE + 0.5))
             row.Circle:ClearAllPoints()
             row.Circle:SetPoint(inwardLeft and "RIGHT" or "LEFT")
             row.Label:ClearAllPoints()
             row.Background:ClearAllPoints()
-            row.Label:SetWidth(math.max(1, math.min(LABEL_MAX, rowWidth - SIZE - 16)))
+            row.Label:SetWidth(math.max(1, math.min(LABEL_MAX, rowWidth - size - 16)))
             if inwardLeft then
                 row.Label:SetPoint("RIGHT", row.Circle, "LEFT", -8, 0)
                 row.Background:SetPoint("LEFT", row, "LEFT")
-                row.Background:SetPoint("RIGHT", row.Circle, "LEFT", -4, 0)
+                row.Background:SetPoint("RIGHT", row.Circle, "CENTER")
             else
                 row.Label:SetPoint("LEFT", row.Circle, "RIGHT", 8, 0)
-                row.Background:SetPoint("LEFT", row.Circle, "RIGHT", 4, 0)
+                row.Background:SetPoint("LEFT", row.Circle, "CENTER")
                 row.Background:SetPoint("RIGHT", row, "RIGHT")
             end
             row.Label:SetJustifyH(inwardLeft and "RIGHT" or "LEFT")
@@ -233,10 +264,10 @@ function ns.CreateQuickFlyoutBar(anchor)
             row.Icon:SetTexture(action.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
             if action.icon == "Interface\\AddOns\\NobleNext\\Assets\\Logo" then
                 row.Icon:SetTexCoord(0.09, 0.91, 0.09, 0.91)
-                row.Icon:SetSize(21 * SIZE / LAUNCHER_SIZE, 21 * SIZE / LAUNCHER_SIZE)
+                row.Icon:SetSize(21 * BASE_SIZE / LAUNCHER_SIZE, 21 * BASE_SIZE / LAUNCHER_SIZE)
             else
                 row.Icon:SetTexCoord(0, 1, 0, 1)
-                row.Icon:SetSize(25 * SIZE / LAUNCHER_SIZE, 25 * SIZE / LAUNCHER_SIZE)
+                row.Icon:SetSize(25 * BASE_SIZE / LAUNCHER_SIZE, 25 * BASE_SIZE / LAUNCHER_SIZE)
             end
             local enabled = action.enabled ~= false
             row:SetEnabled(enabled)
@@ -256,7 +287,7 @@ function ns.CreateQuickFlyoutBar(anchor)
             if reason == "empty" then
                 GameTooltip:SetOwner(anchor, "ANCHOR_LEFT")
                 GameTooltip:SetText("Быстрые действия не выбраны.")
-                GameTooltip:AddLine("Shift + ЛКМ — меню и настройки.", 0.85, 0.85, 0.85, true)
+                GameTooltip:AddLine("Shift + ПКМ — меню и настройки.", 0.85, 0.85, 0.85, true)
                 GameTooltip:Show()
             end
             return false
@@ -273,8 +304,11 @@ function ns.CreateQuickFlyoutBar(anchor)
         return true
     end
     if ns.Subscribe then
-        ns.Subscribe("ACCESS_CHANGED", "NobleNextQuickFlyout", function() bar:Hide() end)
-        ns.Subscribe("QUICK_ACTIONS_CHANGED", "NobleNextQuickFlyout", function() bar:Hide() end)
+        local function refresh()
+            if ns.MinimapLauncher:IsEditMode() then ns.MinimapLauncher:RefreshPreview() else bar:Hide() end
+        end
+        ns.Subscribe("ACCESS_CHANGED", "NobleNextQuickFlyout", refresh)
+        ns.Subscribe("QUICK_ACTIONS_CHANGED", "NobleNextQuickFlyout", refresh)
     end
     return bar
 end

@@ -251,7 +251,6 @@ local MODULE_DEFAULTS = {
     ["Армия"] = { id = "army", order = 310, group = "creatures", groupOrder = 30, groupLabel = "Существа", icon = "Interface/AddOns/NobleNext/Assets/Icons/Army", slash = "/nnarmy" },
     ["Спутник"] = { id = "pet", order = 320, group = "creatures", groupOrder = 30, groupLabel = "Существа", icon = "Interface/AddOns/NobleNext/Assets/Icons/Whistle", slash = "/nnpet" },
     ["Вейпоинты"] = { title = "Маршруты", id = "waypoints", order = 330, group = "creatures", groupOrder = 30, groupLabel = "Существа", icon = "Interface/AddOns/NobleNext/Assets/Icons/Route", slash = "/nnwaypoints" },
-    ["Бой"] = { id = "battle", order = 340, group = "creatures", groupOrder = 30, groupLabel = "Существа", icon = "Interface/AddOns/NobleNext/Assets/Icons/Combat", slash = "/nnbattle" },
     ["Мастер"] = { id = "master", order = 400, group = "director", groupOrder = 40, groupLabel = "Режиссёр", icon = "Interface/AddOns/NobleNext/Assets/Icons/Rulebook", slash = "/nnmaster" },
     ["Команды"] = { id = "commands", order = 410, group = "director", groupOrder = 40, groupLabel = "Режиссёр", icon = "Interface/AddOns/NobleNext/Assets/Icons/Info", slash = "/nn commands" },
     ["Трансмог"] = { id = "transmog", order = 500, group = "client", groupOrder = 50, groupLabel = "Клиент", icon = "Interface/AddOns/NobleNext/Assets/Icons/Equipment", slash = "/nntransmogsync" },
@@ -907,8 +906,8 @@ local function NobleNextSlashHandler(msg)
         ns.ResetLayout()
     elseif cmd == "help" then
         ns.Print("Команды: /nn, /nn status, /nn resetlayout, /nntransmogsync. Служебные разделы открываются по уровню, подтверждённому сервером.")
-        ns.Print("Иконка: /nn minimap reset | lock | edit. ПКМ — быстрые действия; Shift+ЛКМ — все действия и настройки.")
-        if ns.Access.Allows(1) then ns.Print("ДМ: /nnmaster, /nnarmy, /nnpet, /nnbattle, /nnphases") end
+        ns.Print("Иконка: /nn minimap reset | lock | edit. ЛКМ — быстрые действия. ПКМ — главное окно. Shift+ПКМ — все действия и настройки.")
+        if ns.Access.Allows(1) then ns.Print("ДМ: /nnmaster, /nnarmy, /nnpet, /nnphases") end
         if ns.Access.Allows(2) then ns.Print("ГМ: /nn commands, /nngobmover, /nngobgroup, /nnnpc, /nnpoi, /nntele, /nnwaypoints") end
         ns.Print("Отладка AIO: /nn debug")
     end
