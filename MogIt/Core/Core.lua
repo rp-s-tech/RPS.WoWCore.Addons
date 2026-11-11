@@ -391,9 +391,9 @@ function mog:TRANSMOG_SEARCH_UPDATED(searchType, categoryType)
 	if searchType ~= Enum.TransmogSearchType.Items then return end
 
 	local categoryModule = self.queueModule
-	self.queueModule = nil
-
 	if not (categoryModule and categoryType == categoryModule.category) then return end
+	self.queueModule = nil
+	self.collectingCategory = true
 
 	local module = categoryModule.parentModule
 
@@ -418,8 +418,12 @@ function mog:TRANSMOG_SEARCH_UPDATED(searchType, categoryType)
 		C_TransmogCollection.SetCollectedShown(collectedShown)
 		C_TransmogCollection.SetUncollectedShown(uncollectedShown)
 
-		mog:SetModule(module, module.label.." - "..categoryModule.label)
 		categoryModule.loaded = true
+		self.collectingCategory = false
+		mog.base.LoadNextCategory()
+		if self.active == module and module.active and not self.queueModule then
+			mog:BuildList()
+		end
 	end)
 end
 
@@ -433,9 +437,11 @@ function mog:AddTransmogCategoryCollection(categoryType, categoryModule)
 		if not appearance.isHideVisual and appearance.canDisplayOnPlayer then
 			for i, source in ipairs(GetAppearanceSources(appearance.visualID, categoryType, transmogLocation) or {}) do
 				local id = source.sourceID
-				tinsert(list, id)
-				mog:AddData("item", id, "display", appearance.visualID)
-				mog:AddData("item", id, "source", source.sourceType)
+				if not mog.base.IsDisplayPreviewSource(source) then
+					tinsert(list, id)
+					mog:AddData("item", id, "display", appearance.visualID)
+					mog:AddData("item", id, "source", source.sourceType)
+				end
 			end
 		end
 	end
@@ -513,7 +519,9 @@ end
 local function dressModels()
 	if mog.db.profile.gridDress == "equipped" then
 		for i, frame in ipairs(mog.models) do
-			if frame.data.item then
+			if frame.data.sources then
+				mog.Item_FrameUpdate(frame, frame.data)
+			elseif frame.data.item then
 				frame:ResetModel();
 				frame:TryOn(frame.data.item);
 			end

@@ -9,7 +9,7 @@
 ## Version: 0.3.182
 ## Category-enUS: Custom
 ## Dependencies: NobleNextLib
-## OptionalDeps: AIO_Client, HereBeDragons
+## OptionalDeps: AIO_Client, HereBeDragons, MogIt
 ## SavedVariables: NobleNextDB
 ## SavedVariablesPerCharacter: NobleNextCharDB
 NobleNext_Core.lua
@@ -23,6 +23,8 @@ Core/LauncherBootstrap.lua
 NobleNext.lua
 Core/Extensions.lua
 Modules/RoleplayMessages/Init.lua
+Modules/Transmog/Outfits.lua
+Modules/Transmog/Wardrobe.lua
 Modules/Transmog/Init.lua
 Modules/ItemTooltip/StarterOutfit.lua
 Modules/ItemTooltip/NativeItems.lua

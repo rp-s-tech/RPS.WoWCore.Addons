@@ -23,17 +23,16 @@ local function addItemTooltipLine(itemID, slot, selected, wishlist, isSetItem)
 	GameTooltip:AddDoubleLine(texture..(type(slot) == "string" and _G[strupper(slot)]..": " or "")..mog:GetItemLabel(itemID, "ModelOnEnter"), mog.GetItemSourceShort(itemID), nil, nil, nil, 1, 1, 1)
 end
 
-function mog.GetItemSourceInfo(itemID)
-	local appearanceID, sourceID = C_TransmogCollection.GetItemInfo(itemID)
-	itemID = sourceID
+function mog.GetItemSourceInfo(itemID, sourceID)
+	sourceID = sourceID or select(2, C_TransmogCollection.GetItemInfo(itemID))
 	local source, zone;
-	local sourceType = mog:GetData("item", itemID, "source")
+	local sourceType = mog:GetData("item", sourceID, "source")
 
 	if sourceID and not sourceType then
 		local sourceInfo = C_TransmogCollection.GetSourceInfo(sourceID)
 		if sourceInfo then
 			sourceType = sourceInfo.sourceType
-			mog:AddData("item", itemID, "source", sourceType)
+			mog:AddData("item", sourceID, "source", sourceType)
 		end
 	end
 
@@ -69,7 +68,7 @@ end
 
 -- create a new set and add the item to it
 local function previewOnClick(self, previewFrame)
-	mog:AddToPreview(self.value, mog:GetPreview(previewFrame))
+	mog:AddToPreview(self.value, mog:GetPreview(previewFrame), nil, mog.Item_Menu.previewSource)
 	CloseDropDownMenus()
 end
 
@@ -167,6 +166,24 @@ function mog:SetPreviewMenu(isSinglePreview)
 	end
 end
 
+local function createMenu(self, level, menuList)
+	local data = self.data
+	if type(menuList) == "function" then
+		menuList(self, level)
+	else
+		for i, info in ipairs(menuList) do
+			if type(info) == "function" then
+				info(self, level, data)
+			elseif (info.wishlist == nil or info.wishlist == data.isSaved) and (not info.set or data.items) then
+				info.value = UIDROPDOWNMENU_MENU_VALUE
+				info.notCheckable = true
+				info.arg1 = data
+				self:AddButton(info, level)
+			end
+		end
+	end
+end
+
 local function addItemList(dropdown, data, func)
 	local items = data.items
 	local isArray = #items > 0
@@ -184,25 +201,14 @@ local function addItemList(dropdown, data, func)
 			info.arg1 = data
 			info.arg2 = i
 			info.menuList = itemOptions
-			dropdown:AddButton(info)
-		end
-	end
-end
-
-local function createMenu(self, level, menuList)
-	local data = self.data
-	if type(menuList) == "function" then
-		menuList(self, level)
-	else
-		for i, info in ipairs(menuList) do
-			if type(info) == "function" then
-				info(self, level, data)
-			elseif (info.wishlist == nil or info.wishlist == data.isSaved) and (not info.set or data.items) then
-				info.value = UIDROPDOWNMENU_MENU_VALUE
-				info.notCheckable = true
-				info.arg1 = data
-				self:AddButton(info, level)
+			if data.sources then
+				local source = data.sources[i]
+				info.menuList = function(menu, level)
+					menu.previewSource = source
+					createMenu(menu, level, itemOptions)
+				end
 			end
+			dropdown:AddButton(info)
 		end
 	end
 end
@@ -232,6 +238,7 @@ do	-- item functions
 	end)
 
 	function mog.Item_FrameUpdate(self, data)
+		if mog.base.DrawPickerCard(self) then return end
 		local item = data.item
 		self:ApplyDress()
 		-- hack for items not returning any transmog info
@@ -257,14 +264,18 @@ do	-- item functions
 
 		if button == "LeftButton" then
 			if not HandleModifiedItemClick(select(2, C_Item.GetItemInfo(item))) and data.items then
-				data.cycle = (data.cycle % #data.items) + 1
-				data.item = data.items[data.cycle]
+				local index = (data.cycle % #data.items) + 1
+				if data.sources then
+					mog.base.SelectSource(data, index)
+				else
+					data.cycle, data.item = index, data.items[index]
+				end
 				self:OnEnter()
 			end
 		end
 		if button == "RightButton" then
 			if IsControlKeyDown() then
-				mog:AddToPreview(item)
+				mog:AddToPreview(item, nil, nil, data.sourceID)
 			elseif IsShiftKeyDown() then
 				mog:ShowURL(item, "item")
 			else
@@ -273,7 +284,7 @@ do	-- item functions
 		end
 	end
 
-	function mog.ShowItemTooltip(self, item, items)
+	function mog.ShowItemTooltip(self, item, items, sourceID)
 		-- hack for items not returning any transmog info
 		if not item then return end
 
@@ -296,7 +307,7 @@ do	-- item functions
 		local itemLevel = itemInfo and itemInfo.itemLevel
 		GameTooltip:AddLine(mog:GetItemLabel(item, "ModelOnEnter"))
 
-		local sourceType, source, zone, info = mog.GetItemSourceInfo(item)
+		local sourceType, source, zone, info = mog.GetItemSourceInfo(item, sourceID)
 		if sourceType then
 			GameTooltip:AddLine(L["Source"]..": |cffffffff"..sourceType)
 			if source then
@@ -310,7 +321,7 @@ do	-- item functions
 			GameTooltip:AddLine(ZONE..": |cffffffff"..zone)
 		end
 
-		local sourceID = mog:GetSourceFromItem(item)
+		sourceID = sourceID or mog:GetSourceFromItem(item)
 		local sourceInfo = sourceID and C_TransmogCollection.GetSourceInfo(sourceID)
 		if sourceInfo and (sourceInfo.useErrorType == Enum.TransmogUseErrorType.Race or sourceInfo.useErrorType == Enum.TransmogUseErrorType.Faction) then
 			GameTooltip:AddLine(" ")
@@ -351,13 +362,16 @@ do	-- item functions
 			GameTooltip:AddLine(L["Slot"]..": |cffffffff"..L.slots[slot])
 		end
 
-		if mog.db.profile.tooltipItemID then
+		if self.data and self.data.sources and sourceInfo and sourceInfo.itemModID then
+			GameTooltip:AddDoubleLine(L["Item ID"], tostring(sourceInfo.itemID))
+			GameTooltip:AddDoubleLine(L["Appearance variant"], tostring(sourceInfo.itemModID))
+		elseif mog.db.profile.tooltipItemID then
 			GameTooltip:AddLine(" ")
 			GameTooltip:AddLine(L["Item ID"]..": |cffffffff"..mog:ToNumberItem(item))
 		end
 
 		-- source sometimes can't be determined if item is not cached
-		local hasItem = itemInfo and mog:HasItem(mog:GetSourceFromItem(item))
+		local hasItem = itemInfo and mog:HasItem(sourceID)
 		if hasItem then
 			GameTooltip:AddLine(" ")
 			GameTooltip:AddLine(format("|T%s:0|t ", TEXTURE)..TRANSMOGRIFY_TOOLTIP_APPEARANCE_KNOWN, 1, 1, 1)
@@ -382,9 +396,11 @@ do	-- item functions
 				if visualID then
 					local sources = C_TransmogCollection.GetAllAppearanceSources(visualID)
 					items = {}
-					for i, source in ipairs(sources) do
-						local sourceInfo = C_TransmogCollection.GetAppearanceSourceInfo(source);
-						items[i] = mog:NormaliseItemString(sourceInfo.itemLink)
+					for _, source in ipairs(sources or {}) do
+						if mog.base.CatalogSourceInfo(source) then
+							local link = mog:GetItemLinkFromSource(source)
+							if link then tinsert(items, mog:NormaliseItemString(link)) end
+						end
 					end
 				end
 			end
@@ -401,15 +417,22 @@ do	-- item functions
 	end
 
 	local function itemOnClick(self, data, index)
-		data.cycle = index
-		data.item = data.items[index]
+		if data.sources then
+			mog.base.SelectSource(data, index)
+		else
+			data.cycle, data.item = index, data.items[index]
+		end
 	end
 
 	mog.Item_Menu = mog:CreateDropdown("Menu")
 	mog.Item_Menu.initialize = function(self, level, menuList)
 		local data = self.data
 
+		if level == 1 then self.previewSource = data.sourceID end
 		local items = data.items
+		if level == 1 and data.sources then
+			mog.base.AddPickerMenuItem(self, data)
+		end
 		-- not listing the items if there's only 1 and it's not a set
 		if level == 1 and (items and not (data.item and #items == 1)) then
 			addItemList(self, data, itemOnClick)

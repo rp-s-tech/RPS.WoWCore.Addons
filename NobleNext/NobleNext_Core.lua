@@ -253,7 +253,7 @@ local MODULE_DEFAULTS = {
     ["Вейпоинты"] = { title = "Маршруты", id = "waypoints", order = 330, group = "creatures", groupOrder = 30, groupLabel = "Существа", icon = "Interface/AddOns/NobleNext/Assets/Icons/Route", slash = "/nnwaypoints" },
     ["Мастер"] = { id = "master", order = 400, group = "director", groupOrder = 40, groupLabel = "Режиссёр", icon = "Interface/AddOns/NobleNext/Assets/Icons/Rulebook", slash = "/nnmaster" },
     ["Команды"] = { id = "commands", order = 410, group = "director", groupOrder = 40, groupLabel = "Режиссёр", icon = "Interface/AddOns/NobleNext/Assets/Icons/Info", slash = "/nn commands" },
-    ["Трансмог"] = { id = "transmog", order = 500, group = "client", groupOrder = 50, groupLabel = "Клиент", icon = "Interface/AddOns/NobleNext/Assets/Icons/Equipment", slash = "/nntransmogsync" },
+    ["Трансмог"] = { id = "transmog", order = 500, group = "client", groupOrder = 50, groupLabel = "Клиент", icon = "Interface/AddOns/NobleNext/Assets/Icons/Equipment", slash = "/nn transmog" },
     -- Ids keep the values derived from the title before these entries existed.
     ["Бой 3d6"] = { id = "Бой_3d6", order = 510, group = "client", groupOrder = 50, groupLabel = "Клиент", icon = "Interface/AddOns/NobleNext/Assets/Icons/BattleDice" },
     ["Предметы RP"] = { id = "Предметы_rp", order = 520, group = "client", groupOrder = 50, groupLabel = "Клиент", icon = "Interface/AddOns/NobleNext/Assets/Icons/Treasure" },
@@ -900,12 +900,14 @@ local function NobleNextSlashHandler(msg)
         EnsureDB()
         NobleNextDB.debug = not NobleNextDB.debug
         ns.Print("debug mode: " .. (NobleNextDB.debug and "ON" or "OFF"))
+    elseif cmd == "transmog" then
+        ns.ShowModule("transmog")
     elseif cmd == "gobgroup" then
         ns.ShowModule("gobgroup")
     elseif cmd == "resetlayout" then
         ns.ResetLayout()
     elseif cmd == "help" then
-        ns.Print("Команды: /nn, /nn status, /nn resetlayout, /nntransmogsync. Служебные разделы открываются по уровню, подтверждённому сервером.")
+        ns.Print("Команды: /nn, /nn status, /nn resetlayout, /nn transmog. Служебные разделы открываются по уровню, подтверждённому сервером.")
         ns.Print("Иконка: /nn minimap reset | lock | edit. ЛКМ — быстрые действия. ПКМ — главное окно. Shift+ПКМ — все действия и настройки.")
         if ns.Access.Allows(1) then ns.Print("ДМ: /nnmaster, /nnarmy, /nnpet, /nnphases") end
         if ns.Access.Allows(2) then ns.Print("ГМ: /nn commands, /nngobmover, /nngobgroup, /nnnpc, /nnpoi, /nntele, /nnwaypoints") end

@@ -133,7 +133,17 @@ function ModelFramePrototype:OnShow()
 	if self:GetFrameLevel() <= lvl then
 		self:SetFrameLevel(lvl+1);
 	end
-	self:ResetModel();
+	if self.type == "preview" and mog.base.IsPickerPreview(self.parent) then
+		self:PositionModel()
+		mog.base.RefreshFittingRoom(self.parent)
+		return
+	end
+	self.data.wardrobeFitting = nil
+	if mog.base.IsPickerCard(self) then
+		self:PositionModel()
+	else
+		self:ResetModel()
+	end
 	if self.type == "preview" then
 		self:Undress();
 		mog.DressFromPreview(self, self.parent);
@@ -155,6 +165,15 @@ function ModelFramePrototype:OnHide()
 end
 
 function ModelFramePrototype:OnUpdate()
+	if self.data.fittingChanged or self.data.waitingForPickerModel and self.model:IsGeoReady() then
+		self.data.fittingChanged = nil
+		self.data.waitingForPickerModel = nil
+		if self.type == "preview" then
+			mog.base.RefreshFittingRoom(self.parent)
+		else
+			mog.base.DrawPickerCard(self)
+		end
+	end
 	--56, 108, 237, 238, 239, 243, 249, 250, 251, 252, 253, 254, 255
 	if mog.db.profile.noAnim then
 		self.model:SetSequence(254);
@@ -422,6 +441,7 @@ function mog.scroll:update(value, offset, onscroll)
 			if mog.modelUpdater.model == frame then
 				mog:StopModelUpdater();
 			end
+			if frame.indicators.wear then frame.indicators.wear:Hide() end
 			frame:SetAlpha(0);
 			frame:Disable();
 		end
@@ -666,6 +686,7 @@ mog.sorting = {};
 
 mog.menu.catalogue = mog.menu:CreateMenu(L["Catalogue"], function(self, tier)
 	if tier == 1 then
+		mog.base.ClothingFilter(tier)
 		local info = UIDropDownMenu_CreateInfo();
 		info.text = mog.filt:IsShown() and L["Hide Filters"] or L["Show Filters"];
 		info.notCheckable = true;
@@ -700,6 +721,8 @@ mog.menu.catalogue = mog.menu:CreateMenu(L["Catalogue"], function(self, tier)
 		info.isNotRadio = true;
 		info.func = setSheathe;
 		UIDropDownMenu_AddButton(info,tier);
+	elseif tier == 2 and self.tier[2] == "clothingSlots" then
+		mog.base.ClothingFilter(tier)
 	elseif self.tier[2] == "sorting" then
 		if tier == 2 then
 			if mog.active and mog.active.sorting then

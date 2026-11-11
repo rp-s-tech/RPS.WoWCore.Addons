@@ -22,9 +22,18 @@ end);
 tinsert(UISpecialFrames,"MogItPreview");
 --ShowUIPanel(mog.view);
 
+local function updatePreviewGrid(preview)
+	if preview == mog.activePreview and mog.db.profile.gridDress == "preview" and not mog.base.IsPickerPreview(preview) then
+		mog:UpdateScroll()
+	end
+end
 
 function mog:ActivatePreview(preview)
+	local previous = mog.activePreview
+	if previous ~= preview then mog.base.ClearFittingCandidate() end
 	mog.activePreview = preview;
+	if previous and previous ~= preview then mog.base.RefreshFittingRoom(previous) end
+	if mog.base.IsPickerPreview(preview) then mog.base.RefreshFittingRoom(preview) end
 	preview.Bg:SetVertexColor(0.8,0.3,0.8);
 	preview.activate:Disable();
 	for k,v in ipairs(mog.previews) do
@@ -33,9 +42,7 @@ function mog:ActivatePreview(preview)
 			v.activate:Enable();
 		end
 	end
-	if mog.db.profile.gridDress == "preview" then
-		mog:UpdateScroll();
-	end
+	updatePreviewGrid(preview)
 end
 
 
@@ -93,8 +100,10 @@ local function slotTexture(f, slot, texture)
 end
 
 local function slotOnEnter(self)
-	if self.item then
-		mog.ShowItemTooltip(self, self.item, self.item);
+	local candidate = mog.base.FittingCandidate(self:GetParent(), self.slot)
+	local item = candidate and candidate.item or self.item
+	if item then
+		mog.ShowItemTooltip(self, item, item, candidate and candidate.source);
 	else
 		GameTooltip:SetOwner(self,"ANCHOR_RIGHT");
 		GameTooltip:SetText(_G[strupper(self.slot)]);
@@ -128,14 +137,20 @@ end
 mog:AddItemOption(previewSlotHistory)
 
 local function slotOnClick(self, button)
+	local preview = self:GetParent()
+	local candidate = mog.base.FittingCandidate(preview, self.slot)
 	if button == "RightButton" and IsControlKeyDown() then
-		local preview = self:GetParent();
-		mog.view.DelItem(self.slot, preview);
-		mog.Item_Menu:Close()
-		if mog.db.profile.gridDress == "preview" and mog.activePreview == preview then
-			mog:UpdateScroll();
+		if candidate then
+			mog.base.ClearFittingCandidate()
+			mog.base.RefreshFittingRoom(preview)
+		else
+			mog.view.DelItem(self.slot, preview)
 		end
+		mog.Item_Menu:Close()
+		updatePreviewGrid(preview)
 		self:OnEnter();
+	elseif candidate then
+		mog.Item_OnClick(self, button, {item=candidate.item, sourceID=candidate.source, history={}}, nil, true)
 	else
 		mog.Item_OnClick(self, button, self, nil, true);
 		-- dropdown is normally not shown for empty slots
@@ -173,6 +188,10 @@ local function setWeaponEnchant(self, preview, enchant)
 	preview.data.weaponEnchant = enchant;
 	if self.owner then
 		self.owner:Rebuild(2);
+	end
+	if mog.base.IsPickerPreview(preview) then
+		mog.base.RefreshFittingRoom(preview)
+		return
 	end
 	mog:UpdateScroll();
 	local mainHandItem = preview.slots["MainHandSlot"].item;
@@ -255,9 +274,7 @@ local previewMenu = {
 					mog.view.AddItem(sourceInfo.itemLink, currentPreview);
 				end
 			end
-			if mog.activePreview == currentPreview and mog.db.profile.gridDress == "preview" then
-				mog:UpdateScroll();
-			end
+			updatePreviewGrid(currentPreview)
 		end,
 	},
 	{
@@ -265,9 +282,7 @@ local previewMenu = {
 		notCheckable = true,
 		func = function(self)
 			mog.view:Undress(currentPreview);
-			if mog.activePreview == currentPreview and mog.db.profile.gridDress == "preview" then
-				mog:UpdateScroll();
-			end
+			updatePreviewGrid(currentPreview)
 		end,
 	},
 }
@@ -691,9 +706,7 @@ mog:AddItemCacheCallback("PreviewAddItem", function()
 		end
 	end
 	-- update the grid if using preview grid dress, and an item was cached on the active preview
-	if mog.db.profile.gridDress == "preview" and cachedPreviews[mog.activePreview] then
-		mog:UpdateScroll();
-	end
+	if cachedPreviews[mog.activePreview] then updatePreviewGrid(mog.activePreview) end
 end)
 
 local playerClass = select(2, UnitClass("player"));
@@ -765,6 +778,7 @@ function mog.view.AddItem(item, preview, forceSlot, setItem)
 			end
 		end
 		preview.slots[slot].item = item;
+		if mog.base.FittingCandidate(preview, slot) then mog.base.ClearFittingCandidate() end
 		slotTexture(preview, slot, C_Item.GetItemIconByID(item));
 		if preview:IsVisible() then
 			if (slot == "MainHandSlot" or slot == "SecondaryHandSlot") and preview.data.weaponEnchant then
@@ -773,7 +787,11 @@ function mog.view.AddItem(item, preview, forceSlot, setItem)
 			if invType == "INVTYPE_RANGED" then
 				slot = "SecondaryHandSlot";
 			end
-			preview.model:TryOn(item, slot);
+			if mog.base.IsPickerPreview(preview) then
+				preview.model.data.fittingChanged = true
+			else
+				preview.model:TryOn(item, slot)
+			end
 			if preview.data.title and not setItem then
 				preview:SetTitle("*"..preview.data.title);
 			end
@@ -782,6 +800,10 @@ function mog.view.AddItem(item, preview, forceSlot, setItem)
 end
 
 function mog.view.DelItem(slot, preview)
+	if mog.base.FittingCandidate(preview, slot) then
+		mog.base.ClearFittingCandidate()
+		preview.model.data.fittingChanged = true
+	end
 	if not (preview and slot) or not preview.slots[slot].item then return end;
 	local invType = mog:GetItemInfo(preview.slots[slot].item).invType;
 	local history = preview.slots[slot].history
@@ -797,15 +819,20 @@ function mog.view.DelItem(slot, preview)
 		if invType == "INVTYPE_RANGED" then
 			slot = "SecondaryHandSlot"
 		end
-		preview.model:UndressSlot(GetInventorySlotInfo(slot));
+		if mog.base.IsPickerPreview(preview) then
+			preview.model.data.fittingChanged = true
+		else
+			preview.model:UndressSlot(GetInventorySlotInfo(slot))
+		end
 	end
 end
 
-function mog:AddToPreview(item, preview, title)
+function mog:AddToPreview(item, preview, title, source)
 	if not item then return end;
 	preview = mog:GetPreview(preview or mog.activePreview);
 
 	ShowUIPanel(mog.view);
+	if source and mog.base.SetFittingCandidate(preview, item, source) then return preview end
 	if type(item) == "table" then
 		mog.view:Undress(preview);
 		for k, v in pairs(item) do
@@ -819,9 +846,7 @@ function mog:AddToPreview(item, preview, title)
 		mog.view.AddItem(item, preview);
 	end
 
-	if mog.db.profile.gridDress == "preview" and mog.activePreview == preview then
-		mog:UpdateScroll();
-	end
+	updatePreviewGrid(preview)
 
 	return preview;
 end
