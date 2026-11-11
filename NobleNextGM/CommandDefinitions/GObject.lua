@@ -164,7 +164,7 @@ ns.CommandDefinitions.RegisterMany({
         path = { "gobject", "turn" },
         aliases = withGobAlias({ "gobject", "turn" }),
         syntax = ".gobject turn <guid> [oz [oy [ox]]]",
-        description = "Абсолютный поворот в радианах. Без oy/ox обнуляет tilt. Для дельты в градусах — .gobject rotate.",
+        description = "Абсолютный поворот в радианах. Без oy/ox обнуляет tilt. Для относительного поворота используйте кнопки маппера.",
         args = {
             { name = "guid", type = "spawnId", required = true },
             { name = "oz", type = "number", required = false },
@@ -175,24 +175,6 @@ ns.CommandDefinitions.RegisterMany({
         console = false,
         responseMode = "system",
         examples = { ".gobject turn 12345", ".gobject turn 12345 3.14" },
-        executable = true,
-    },
-    {
-        path = { "gobject", "rotate" },
-        aliases = withGobAlias({ "gobject", "rotate" }),
-        syntax = ".gobject rotate <guid> <dYawDeg> [dPitchDeg] [dRollDeg] [--all-phases]",
-        description = "Дельта-поворот одиночного GO в градусах (как .gobject group rotate). Наклон сохраняется.",
-        args = {
-            { name = "guid", type = "spawnId", required = true },
-            { name = "dYawDeg", type = "number", required = true },
-            { name = "dPitchDeg", type = "number", required = false, default = 0 },
-            { name = "dRollDeg", type = "number", required = false, default = 0 },
-            { name = "--all-phases", type = "flag", required = false },
-        },
-        destructive = "db",
-        console = false,
-        responseMode = "system",
-        examples = { ".gobject rotate 12345 15", ".gobject rotate 12345 0 15 0" },
         executable = true,
     },
     {

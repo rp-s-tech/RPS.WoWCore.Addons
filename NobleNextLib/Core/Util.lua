@@ -1,5 +1,17 @@
 local Util = LibStub("NobleNextLib-1.0").Runtime.Util
 
+-- Keep small IDs compatible with existing consumers; never round a uint64 through a double.
+function Util.SpawnId(value)
+    if issecretvalue and issecretvalue(value) then return nil end
+    if type(value) == "number" then
+        if not (value > 0 and value < 2^53 and value == math.floor(value)) then return nil end
+        value = string.format("%.0f", value)
+    end
+    if type(value) ~= "string" or not value:match("^[1-9]%d*$") or #value > 20
+        or (#value == 20 and value > "18446744073709551615") then return nil end
+    return #value <= 10 and tonumber(value) or value
+end
+
 local function DisplayFallback(value)
     if issecretvalue and issecretvalue(value) then return "" end
     return type(value) == "string" and value or ""

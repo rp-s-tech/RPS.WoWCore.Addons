@@ -10,6 +10,7 @@ local activeGuid = 0
 local activeName = "?"
 local activeServerPhaseId = 0
 local activeEntry = nil
+local selectionSequence, pendingSelection = 0, nil
 local editMode = "object" -- "object" | "group"
 
 local stepValueText = "1"
@@ -38,20 +39,22 @@ local SyncTargetPresentation
 local RefreshHistoryView
 local SetGobIcon
 
+local SpawnId = ns.Util.SpawnId
+
 local function PushRecentRecord(record)
     if type(record) ~= "table" then return end
-    local guid = tonumber(record.guid) or 0
+    local guid = SpawnId(record.guid) or 0
     local entry = tonumber(record.entry)
-    if guid <= 0 and (not entry or entry <= 0) then
+    if guid == 0 and (not entry or entry <= 0) then
         return
     end
     local name = tostring(record.name or "")
     if name == "" or name == "?" then
-        name = guid > 0 and ("GO #" .. tostring(guid)) or ("Entry #" .. tostring(entry))
+        name = guid ~= 0 and ("GO #" .. tostring(guid)) or ("Entry #" .. tostring(entry))
     end
     for i = #Ui.historyRows, 1, -1 do
         local existing = Ui.historyRows[i]
-        if (guid > 0 and existing.guid == guid) or (guid == 0 and entry and existing.guid == 0 and existing.entry == entry) then
+        if (guid ~= 0 and existing.guid == guid) or (guid == 0 and entry and existing.guid == 0 and existing.entry == entry) then
             entry = entry or existing.entry
             if name:match("^GO #") and existing.name and not existing.name:match("^GO #") then
                 name = existing.name
@@ -63,8 +66,8 @@ local function PushRecentRecord(record)
         guid = guid,
         entry = entry,
         name = name,
-        phaseId = tonumber(record.phaseId) or activeServerPhaseId or 0,
-        kind = record.kind or (guid > 0 and "world" or "lookup"),
+        phaseId = SpawnId(record.phaseId) or 0,
+        kind = record.kind or (guid ~= 0 and "world" or "lookup"),
     })
     while #Ui.historyRows > 60 do
         table.remove(Ui.historyRows)
@@ -76,17 +79,22 @@ end
 
 _G.NobleNextGobMover = _G.NobleNextGobMover or _G.NobleNextGoMover or {}
 
-function _G.NobleNextGobMover.SetTarget(guid, name, serverPhaseId, entry)
-    activeGuid = tonumber(guid) or guid or 0
+function _G.NobleNextGobMover.SetTarget(guid, name, serverPhaseId, entry, requestId)
+    guid = SpawnId(guid)
+    if not guid then return false end
+    if requestId and requestId ~= 0 then
+        if not pendingSelection or requestId ~= pendingSelection.id
+            or (pendingSelection.guid and guid ~= pendingSelection.guid) then return false end
+        pendingSelection = nil
+    elseif pendingSelection then
+        return false
+    end
+    activeGuid = guid
     activeName = name or "?"
-    activeServerPhaseId = tonumber(serverPhaseId) or 0
-    if entry ~= nil then
-        activeEntry = tonumber(entry)
-    elseif ns.SelectionContext and ns.SelectionContext.GetGo then
-        local ctx = ns.SelectionContext.GetGo()
-        if ctx and tonumber(ctx.guid) == activeGuid and ctx.entry then
-            activeEntry = tonumber(ctx.entry)
-        end
+    activeServerPhaseId = SpawnId(serverPhaseId) or 0
+    activeEntry = tonumber(entry)
+    if requestId and requestId ~= 0 and ns.SelectionContext and ns.SelectionContext.SetGo then
+        ns.SelectionContext.SetGo(activeGuid, activeEntry, activeName)
     end
     if _G.NobleNextGobMover._nameLabel then
         _G.NobleNextGobMover._nameLabel:SetText("Цель: " .. activeName
@@ -94,7 +102,7 @@ function _G.NobleNextGobMover.SetTarget(guid, name, serverPhaseId, entry)
     end
     if tonumber(activeGuid) and tonumber(activeGuid) > 0 then
         PushRecentRecord({
-            guid = tonumber(activeGuid),
+            guid = activeGuid,
             entry = activeEntry,
             name = activeName,
             phaseId = activeServerPhaseId,
@@ -104,11 +112,12 @@ function _G.NobleNextGobMover.SetTarget(guid, name, serverPhaseId, entry)
     if SyncTargetPresentation then
         SyncTargetPresentation()
     end
+    return true
 end
 
 --- Alias for chat / GobGroup / external callers.
 function _G.NobleNextGobMover.SelectGuid(guid, name, entry)
-    return _G.NobleNextGobMover.SetTarget(guid, name, nil, entry)
+    return _G.NobleNextGobMover.RequestTarget(guid)
 end
 
 function _G.NobleNextGobMover.GetTarget()
@@ -193,21 +202,10 @@ local function SetSearchText(value, sourceBox)
     SyncBoxGroup(Ui.searchBoxes, searchValueText, sourceBox)
 end
 
-local function RunGroupCommand(cmd)
-    if ns.EnqueueCommand then
-        ns.EnqueueCommand(cmd, { tag = "gobmover:group" })
-    elseif ns.RunGmCommand then
-        ns.RunGmCommand(cmd)
-    else
-        ns.PrintError("RunGmCommand / EnqueueCommand недоступен.")
-    end
-end
-
 local function SendWorldCommand(cmd, tag)
     if not cmd or cmd == "" then return false end
     if ns.EnqueueCommand then
-        ns.EnqueueCommand(cmd, { tag = tag or "gobmover:cmd" })
-        return true
+        return ns.EnqueueCommand(cmd, { tag = tag or "gobmover:cmd" }) ~= nil
     elseif ns.RunGmCommand then
         return ns.RunGmCommand(cmd)
     end
@@ -215,7 +213,33 @@ local function SendWorldCommand(cmd, tag)
     return false
 end
 
---- Object mode -> AIO; Group mode -> `.gobject group nudge|rotate|scale` (server-side).
+-- A later response (even for the same GUID) cannot revive a superseded selection.
+function _G.NobleNextGobMover.RequestTarget(guid)
+    local expected = SpawnId(guid)
+    if guid ~= nil and not expected then return false end
+    selectionSequence = selectionSequence % 2147483647 + 1
+    local request = { id = selectionSequence, guid = expected }
+    pendingSelection = request
+    activeGuid, activeName, activeEntry, activeServerPhaseId = 0, "?", nil, 0
+    if ns.SelectionContext and ns.SelectionContext.ClearGo then ns.SelectionContext.ClearGo() end
+    if _G.NobleNextGobMover._nameLabel then _G.NobleNextGobMover._nameLabel:SetText("Выбор объекта…") end
+    SyncTargetPresentation()
+    local function expire()
+        if pendingSelection ~= request then return end
+        pendingSelection = nil
+        if _G.NobleNextGobMover._nameLabel then _G.NobleNextGobMover._nameLabel:SetText("Цель не выбрана") end
+        SyncTargetPresentation()
+        ns.PrintError("Выбор объекта не подтверждён. Выберите объект ещё раз.")
+    end
+    if not SendWorldCommand(string.format("movego %s %d", tostring(expected or 0), request.id), "gobmover:select") then
+        expire()
+        return false
+    end
+    C_Timer.After(8, expire)
+    return true
+end
+
+--- Relative movement and rotation: AIO for one object, native command for a group.
 local function CallEdit(objectMethod, groupBuilder, ...)
     if not RequireTarget() then return end
     for i = 1, select("#", ...) do
@@ -223,10 +247,6 @@ local function CallEdit(objectMethod, groupBuilder, ...)
         if not (objectMethod == "Nudge" and i == 1) then
             if type(value) ~= "number" or value ~= value or math.abs(value) == math.huge then
                 ns.PrintError("Введите число. Для дробной части можно использовать точку или запятую.")
-                return
-            end
-            if objectMethod == "Scale" and value <= 0 then
-                ns.PrintError("Масштаб должен быть больше нуля.")
                 return
             end
         end
@@ -240,15 +260,11 @@ local function CallEdit(objectMethod, groupBuilder, ...)
         ns.PrintError("Group mode: команда не собрана.")
         return
     end
-    RunGroupCommand(cmd)
+    SendWorldCommand(cmd, "gobmover:group")
 end
 
 local function TargetNearestGo()
-    if ns.RunGmCommand then
-        ns.RunGmCommand("gobject target")
-    else
-        ns.PrintError("RunGmCommand недоступен.")
-    end
+    _G.NobleNextGobMover.RequestTarget(nil)
 end
 
 local function PickNearbyGo()
@@ -256,7 +272,8 @@ local function PickNearbyGo()
 end
 
 local function ResolveDesiredEntry(box)
-    local raw = box and box.GetText and box:GetText() or entryValueText or ""
+    if not box then return activeGuid ~= 0 and activeEntry or nil end
+    local raw = box:GetText() or ""
     raw = tostring(raw):match("^%s*(.-)%s*$") or ""
     local num = tonumber(raw)
     if num and num > 0 and num == math.floor(num) then
@@ -264,12 +281,6 @@ local function ResolveDesiredEntry(box)
     end
     if activeEntry and activeEntry > 0 then
         return activeEntry
-    end
-    if ns.SelectionContext and ns.SelectionContext.GetGo then
-        local go = ns.SelectionContext.GetGo()
-        if go and tonumber(go.entry) and tonumber(go.entry) > 0 then
-            return tonumber(go.entry)
-        end
     end
     return nil
 end
@@ -305,8 +316,8 @@ local function LookupObjectsByQuery(box)
 end
 
 local function ConfirmDeleteGuid(guid, name)
-    guid = tonumber(guid) or activeGuid
-    if not guid or guid <= 0 then
+    guid = SpawnId(guid)
+    if not guid then
         ns.PrintError("Сначала выберите объект для удаления.")
         return
     end
@@ -373,7 +384,7 @@ SyncTargetPresentation = function()
     local hasTarget = tonumber(activeGuid) and tonumber(activeGuid) > 0
     local shortTitle = hasTarget
         and string.format("%s", tostring(activeName or "?"))
-        or "Цель не выбрана"
+        or (pendingSelection and "Выбор объекта…" or "Цель не выбрана")
     local subInfo = hasTarget
         and string.format("GUID: %s%s  |  Фаза: %s  |  %s",
             tostring(activeGuid),
@@ -413,9 +424,18 @@ local function TriggerTilt(dPitchSign, dRollSign, rotBox)
 end
 
 local function TriggerScale(scaleBox)
-    CallEdit("Scale", function(guid, factor)
-        return string.format("gobject group scale %s %s", tostring(guid), tostring(factor))
-    end, ParseBoxNumber(scaleBox))
+    if not RequireTarget() then return end
+    local size = ParseBoxNumber(scaleBox)
+    if not (size and size > 0 and size < math.huge) then
+        ns.PrintError("Введите положительный размер. Для дробной части можно использовать точку или запятую.")
+        return
+    end
+    if editMode == "object" and size > 1000000 then
+        ns.PrintError("Размер объекта не может превышать 1000000.")
+        return
+    end
+    local command = editMode == "object" and "gobject set scale" or "gobject group scale"
+    SendWorldCommand(string.format("%s %s %.9g", command, tostring(activeGuid), size), "gobmover:scale")
 end
 
 local function TriggerResetRotation()
@@ -424,7 +444,7 @@ local function TriggerResetRotation()
         ns.PrintError("Сброс поворота доступен только в режиме «Объект».")
         return
     end
-    ns.AIOHandle(AIO_HANDLER, "ResetRotation", activeGuid)
+    SendWorldCommand("gobject turn " .. tostring(activeGuid) .. " 0 0 0", "gobmover:turn")
 end
 
 local directionIcons = {
@@ -886,12 +906,7 @@ local function EnsureMiniHistory()
             if row.entry and tonumber(row.entry) and tonumber(row.entry) > 0 then
                 SetEntryText(tostring(row.entry))
             end
-            if row.guid and tonumber(row.guid) and tonumber(row.guid) > 0 then
-                _G.NobleNextGobMover.SetTarget(row.guid, row.name, row.phaseId, row.entry)
-                if ns.SelectionContext and ns.SelectionContext.SetGo then
-                    ns.SelectionContext.SetGo(row.guid, row.entry, row.name)
-                end
-            end
+            if SpawnId(row.guid) then _G.NobleNextGobMover.RequestTarget(row.guid) end
             win.list:Refresh()
         end,
         renderRow = function(btn, row)
@@ -903,7 +918,7 @@ local function EnsureMiniHistory()
             fs:SetJustifyH("LEFT")
             if fs.SetWordWrap then fs:SetWordWrap(false) end
 
-            local isSel = Ui.selectedHistoryRow == row or (row.guid and tonumber(row.guid) > 0 and tonumber(row.guid) == tonumber(activeGuid))
+            local isSel = Ui.selectedHistoryRow == row or SpawnId(row.guid) == activeGuid
             local prefix = isSel and "|cffffd100* |r" or ""
             local guidTag = (row.guid and tonumber(row.guid) > 0) and string.format("|cff7fe39a[%s]|r", tostring(row.guid)) or "|cff66ccff[шаблон]|r"
             local entryTag = row.entry and string.format(" |cffaaaaaa#%s|r", tostring(row.entry)) or ""
@@ -918,14 +933,14 @@ local function EnsureMiniHistory()
             ns.PrintError("Выберите объект с GUID в списке.")
             return
         end
-        SendWorldCommand("movego " .. tostring(r.guid), "gobmover:hist-sel")
+        _G.NobleNextGobMover.RequestTarget(r.guid)
     end)
     selActionBtn:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", 6, 6)
 
     local gotoActionBtn = MakeGobBtn(body, "Тп к GO", 70, 20, nil, function()
         local r = Ui.selectedHistoryRow
-        local guid = (r and tonumber(r.guid) and tonumber(r.guid) > 0 and tonumber(r.guid)) or activeGuid
-        if not guid or guid <= 0 then
+        local guid = SpawnId(r and r.guid or activeGuid)
+        if not guid then
             ns.PrintError("Выберите объект с GUID.")
             return
         end
@@ -937,14 +952,16 @@ local function EnsureMiniHistory()
         local r = Ui.selectedHistoryRow
         if r and r.entry and tonumber(r.entry) > 0 then
             SetEntryText(tostring(r.entry))
+            SendWorldCommand("gobject add " .. tostring(r.entry), "gobmover:add")
+        else
+            ns.PrintError("Выберите строку с Entry для спавна.")
         end
-        SpawnEntryGo(nil, false)
     end)
     spawnActionBtn:SetPoint("LEFT", gotoActionBtn, "RIGHT", 4, 0)
 
     local delActionBtn = MakeGobBtn(body, "Удалить", 74, 20, "danger", function()
         local r = Ui.selectedHistoryRow
-        local guid = (r and tonumber(r.guid) and tonumber(r.guid) > 0 and tonumber(r.guid)) or activeGuid
+        local guid = SpawnId(r and r.guid or activeGuid)
         local name = (r and r.name) or activeName
         ConfirmDeleteGuid(guid, name)
     end)
@@ -1180,7 +1197,7 @@ local function EnsureMiniToolbox()
 
     local openGrpBtn = MakeGobBtn(body, "Группы", 64, 20, nil, function()
         if ns.PopoutModule then
-            if activeGuid and activeGuid > 0 and ns.GobGroupPanel and ns.GobGroupPanel.SetObjectGuid then
+            if activeGuid ~= 0 and ns.GobGroupPanel and ns.GobGroupPanel.SetObjectGuid then
                 ns.GobGroupPanel.SetObjectGuid(activeGuid)
             end
             ns.PopoutModule("gobgroup")
@@ -1770,11 +1787,7 @@ local function InitGobMoverModule(parent)
             if row.entry then
                 SetEntryText(tostring(row.entry))
             end
-            if ns.RunGmCommand then
-                ns.RunGmCommand("movego " .. tostring(row.guid))
-            else
-                ns.AIOHandle(AIO_HANDLER, "Select", row.guid)
-            end
+            _G.NobleNextGobMover.RequestTarget(row.guid)
             ShowTab("manage")
         end,
         renderRow = function(btn, row)

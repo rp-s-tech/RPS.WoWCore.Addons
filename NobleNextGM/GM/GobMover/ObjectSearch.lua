@@ -168,7 +168,7 @@ local function createWindow()
             selected = row
             local mover = _G.NobleNextGobMover
             if mover and mover.SelectTemplate then mover.SelectTemplate(row.entry, row.name) end
-            if row.guid and mover and mover.SetTarget then mover.SetTarget(row.guid, row.name, row.phaseId, row.entry) end
+            if row.guid and mover and mover.RequestTarget then mover.RequestTarget(row.guid) end
             render()
         end,
         renderRow = function(button, row)
@@ -282,9 +282,9 @@ ns.RegisterAddonPrefix(PREFIX, function(_, message, channel, sender)
         if token.mode == "nearby" then
             rawEntry = body:match("Entry:%s*(%d+)")
             local rawGuid, label = body:match("|Hgameobject:(%d+)|h%[(.-)%]|h")
-            guid = tonumber(rawGuid)
+            guid = ns.Util.SpawnId(rawGuid)
             name = label and label:match("^(.-)%s+X:")
-            if not guid or guid <= 0 or guid > 9007199254740991 or not name then rawEntry = nil end
+            if not guid or not name then rawEntry = nil end
         end
         local entry = tonumber(rawEntry)
         local key = guid or entry
@@ -292,7 +292,7 @@ ns.RegisterAddonPrefix(PREFIX, function(_, message, channel, sender)
             if not token.seen[key] then
                 if #token.rows < MAX_RESULTS then
                     token.seen[key] = true
-                    token.rows[#token.rows + 1] = { entry = entry, name = name, guid = guid, phaseId = tonumber(body:match("%[RP phase: (%d+)%]")) }
+                    token.rows[#token.rows + 1] = { entry = entry, name = name, guid = guid, phaseId = body:match("%[RP phase: (%d+)%]") }
                 else token.truncated = true end
             end
         elseif #token.notices < 3 then

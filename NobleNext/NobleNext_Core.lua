@@ -30,20 +30,17 @@ end
 ns.GO_ADD_PATTERN = ">>%s*Add%s+Game%s+Object%s+'?%d+'?%s*%(([^%)]+)%)%s*%(GUID:%s*(%d+)%)"
 
 local function OnGoSpawned(guid, name, entry)
-    guid = tonumber(guid)
+    guid = ns.Util.SpawnId(guid)
     if not guid then return end
     entry = tonumber(entry)
     name = name or "?"
     ns.LastSpawnedGoGuid = guid
     ns.LastSpawnedGoName = name
     ns.LastSpawnedGoEntry = entry
-    if ns.SelectionContext and ns.SelectionContext.SetGo then
+    local mover = _G.NobleNextGobMover or _G.NobleNextGoMover
+    local accepted = not (mover and mover.SetTarget) or mover.SetTarget(guid, name, nil, entry) ~= false
+    if accepted and ns.SelectionContext and ns.SelectionContext.SetGo then
         ns.SelectionContext.SetGo(guid, entry, name)
-    end
-    if _G.NobleNextGobMover and _G.NobleNextGobMover.SetTarget then
-        _G.NobleNextGobMover.SetTarget(guid, name, nil, entry)
-    elseif _G.NobleNextGoMover and _G.NobleNextGoMover.SetTarget then
-        _G.NobleNextGoMover.SetTarget(guid, name, nil, entry)
     end
     -- Единый fan-out для undo/прочих подписчиков (см. Core/Events.lua).
     if ns.Emit then

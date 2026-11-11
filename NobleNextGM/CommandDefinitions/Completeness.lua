@@ -47,7 +47,6 @@ ns.CommandDefinitionExpectedPaths = {
     "gobject check",
     "gobject pick",
     "gobject target",
-    "gobject rotate",
     "gobject turn",
     "gobject spawngroup",
     "gobject despawngroup",

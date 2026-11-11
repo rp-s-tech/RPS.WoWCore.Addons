@@ -132,7 +132,7 @@ local function parseObjectFields(parts, startIndex, inGroup, isRoot)
         isRoot = toFlag(parts[startIndex + 8])
     end
     return {
-        guid = tonumber(parts[startIndex]) or 0,
+        guid = ns.Util.SpawnId(parts[startIndex]) or 0,
         entry = tonumber(parts[startIndex + 1]) or 0,
         map = tonumber(parts[startIndex + 2]) or 0,
         x = tonumber(parts[startIndex + 3]) or 0,
@@ -141,7 +141,7 @@ local function parseObjectFields(parts, startIndex, inGroup, isRoot)
         o = tonumber(parts[startIndex + 6]) or 0,
         inGroup = inGroup,
         isRoot = isRoot,
-        id = tonumber(parts[startIndex]) or 0,
+        id = ns.Util.SpawnId(parts[startIndex]) or 0,
         name = tostring(parts[startIndex + 1] or ""),
     }
 end
@@ -239,8 +239,8 @@ end
 
 local function handleInfoBegin(parts)
     infoPending = {
-        objectGuid = tonumber(parts[2]) or 0,
-        groupRoot = tonumber(parts[3]) or 0,
+        objectGuid = ns.Util.SpawnId(parts[2]) or 0,
+        groupRoot = ns.Util.SpawnId(parts[3]) or 0,
         name = parts[4] or "",
         memberCount = tonumber(parts[5]) or 0,
         dirty = toFlag(parts[6]),
@@ -271,7 +271,7 @@ local function handleInfoEnd(parts)
     if not infoPending then
         return
     end
-    local endGuid = tonumber(parts[2])
+    local endGuid = ns.Util.SpawnId(parts[2])
     if endGuid and infoPending.objectGuid ~= 0 and endGuid ~= infoPending.objectGuid then
         if ns.PrintDebug then
             ns.PrintDebug("GobGroup INFO_END guid mismatch")
@@ -294,7 +294,7 @@ local function handleListItem(parts)
     if not listPending then
         return
     end
-    local root = tonumber(parts[2]) or 0
+    local root = ns.Util.SpawnId(parts[2]) or 0
     listPending.items[#listPending.items + 1] = {
         id = root,
         root = root,
@@ -334,7 +334,7 @@ local function handleNearItem(parts)
     local rootText = tostring(parts[2] or "0")
     local item = nearPending.itemsByRoot[rootText]
     if not item then
-        local root = tonumber(rootText) or 0
+        local root = ns.Util.SpawnId(rootText) or 0
         item = {
             id = root,
             root = root,
@@ -387,7 +387,7 @@ end
 
 local function handleStatus(parts)
     local status = {
-        groupGuid = tonumber(parts[2]) or 0,
+        groupGuid = ns.Util.SpawnId(parts[2]) or 0,
         dirty = toFlag(parts[3]),
         busy = toFlag(parts[4]),
         jobState = parts[5] or "",
@@ -476,7 +476,7 @@ local function handleBlueprintInfoPart(parts)
         id = tonumber(parts[2]) or 0,
         type = parts[3] or "base",
         label = parts[4] or "",
-        sourceRoot = tonumber(parts[5]) or 0,
+        sourceRoot = ns.Util.SpawnId(parts[5]) or 0,
     }
 end
 

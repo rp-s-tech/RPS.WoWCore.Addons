@@ -342,20 +342,6 @@ function ns.PoiEditor.OnSelectPoi(id, name, desc, poiType, ownerType, ownerName,
     refreshAvailability()
 end
 
-function ns.PoiEditor.OnSetList(rows)
-    if Ui.List then
-        Ui.List:SetRows(rows or {})
-    end
-    if ns.PoiMapPins and ns.PoiMapPins.RedrawAll then
-        ns.PoiMapPins.RedrawAll()
-    end
-    if ns.PoiMapPins and not ns.PoiMapPins.HasLibrary() then
-        ns.PoiEditor.SetStatus("Список POI загружен, но HereBeDragons не найден: метки на карте скрыты.", "warning")
-    else
-        ns.PoiEditor.SetStatus(string.format("Список POI: %d строк.", #(rows or {})), "success")
-    end
-end
-
 function ns.PoiEditor.RefreshList()
     ns.PoiEditor.SetStatus("Загружаем точки с сервера...", "info")
     runPoiCommand("poi sync")

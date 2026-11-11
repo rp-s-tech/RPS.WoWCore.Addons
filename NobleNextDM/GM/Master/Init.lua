@@ -359,7 +359,7 @@ local function InitMasterModule(parent)
         local radius = NumberInput(UndoRadiusBox, "Радиус удаления", 0.1, 15)
         if not radius then return end
         ns.Confirm.Show({
-            text = ("Удалить объекты в радиусе %s ярдов с той же маской фазы, что у персонажа? Это удаление, а не восстановление."):format(radius),
+            text = ("Удалить постоянные объекты в вашей фазе в радиусе %s ярдов?"):format(radius),
             acceptLabel = "Удалить",
             cancelLabel = "Отмена",
             onAccept = function()
@@ -384,7 +384,7 @@ local function InitMasterModule(parent)
         if not r then return end
         if #name < 5 then ns.PrintError("Введите более длинный фрагмент имени (минимум 5 байт)."); return end
         ns.Confirm.Show({
-            text = ("Удалить объекты с фрагментом имени \"%s\" в радиусе %s ярдов с той же маской фазы?"):format(name, r),
+            text = ("Удалить постоянные объекты с фрагментом имени \"%s\" в вашей фазе в радиусе %s ярдов?"):format(name, r),
             acceptLabel = "Удалить",
             cancelLabel = "Отмена",
             onAccept = function()

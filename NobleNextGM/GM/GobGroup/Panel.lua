@@ -75,8 +75,7 @@ local function Trim(v)
 end
 
 local function PositiveGuid(v)
-    local guid = tonumber(Trim(v))
-    return guid and guid > 0 and guid or nil
+    return ns.Util.SpawnId(type(v) == "string" and Trim(v) or v)
 end
 
 local function GroupDisplayName(group)
@@ -106,37 +105,27 @@ end
 local function TryGobMoverGuid()
     local mover = _G.NobleNextGobMover or _G.NobleNextGoMover
     if mover and type(mover.GetTarget) == "function" then
-        local guid = mover.GetTarget()
-        if tonumber(guid) and tonumber(guid) > 0 then
-            return tonumber(guid)
-        end
+        return PositiveGuid(mover.GetTarget())
     end
     if mover and mover._nameLabel then
         local text = mover._nameLabel:GetText() or ""
         local guid = text:match("GUID:%s*(%d+)")
         if guid then
-            return tonumber(guid)
+            return PositiveGuid(guid)
         end
     end
     return nil
 end
 
 local function ResolveObjectGuid()
-    local typed = tonumber(Trim(Ui.objectGuidBox and Ui.objectGuidBox:GetText()))
-    if typed and typed > 0 then
+    local typed = PositiveGuid(Ui.objectGuidBox and Ui.objectGuidBox:GetText())
+    if typed then
         return typed
     end
-    if CurrentObjectGuid and CurrentObjectGuid > 0 then
+    if CurrentObjectGuid then
         return CurrentObjectGuid
     end
-    local moverGuid = TryGobMoverGuid()
-    if moverGuid then
-        return moverGuid
-    end
-    if ns.LastSpawnedGoGuid and ns.LastSpawnedGoGuid > 0 then
-        return ns.LastSpawnedGoGuid
-    end
-    return nil
+    return TryGobMoverGuid()
 end
 
 local function ResolveGroupGuid()
@@ -315,7 +304,7 @@ UpdateContextHeader = function()
             stateParts[#stateParts + 1] = "сохранена"
         end
         Ui.contextGroupText:SetText(string.format(
-            "|cff7fe39aАКТИВНАЯ ГРУППА|r  |cffffd76aroot %d|r  |  %s  |  Объектов: %s  |  Карта: %s  | Фаза: %s |  %s",
+            "|cff7fe39aАКТИВНАЯ ГРУППА|r  |cffffd76aroot %s|r  |  %s  |  Объектов: %s  |  Карта: %s  | Фаза: %s |  %s",
             ActiveGroup.root,
             GroupDisplayName(ActiveGroup),
             tostring(ActiveGroup.members or "-"),
@@ -534,7 +523,7 @@ local function UpdateInspectorLabels()
     end
 
     Panel.SetObjectGuid(info.objectGuid)
-    if info.groupRoot and info.groupRoot > 0 then
+    if info.groupRoot and info.groupRoot ~= 0 then
         local map = info.object and info.object.map
         Panel.SetActiveGroup(info.groupRoot, {
             name = info.name,
@@ -557,7 +546,7 @@ local function UpdateInspectorLabels()
     if not info.groupRoot or info.groupRoot == 0 then
         groupText = "Объект не входит в группу"
     else
-        groupText = string.format("Root %d  |  members %d  |  %s",
+        groupText = string.format("Root %s  |  members %d  |  %s",
             info.groupRoot, info.memberCount or 0, info.name ~= "" and info.name or "без имени")
     end
     if Ui.groupLabel then
@@ -745,7 +734,7 @@ function Panel.OnShow()
                 Ui.groupGuidBox:SetText(tostring(savedRoot))
             end
             Panel.SetObjectGuid(savedRoot)
-            SetStatus(string.format("Проверяю сохранённую группу root %d...", savedRoot), "warning")
+            SetStatus(string.format("Проверяю сохранённую группу root %s...", savedRoot), "warning")
             SendGroupCmd("use", { groupGuid = savedRoot, [1] = savedRoot }, "gobgroup:restore-use")
             SendGroupCmd("info", { objectGuid = savedRoot, [1] = savedRoot }, "gobgroup:restore-info")
             SendGroupCmd("status", { groupGuid = savedRoot, [1] = savedRoot }, "gobgroup:restore-status")
@@ -854,7 +843,7 @@ function Panel.Init(parent)
     end)
 
     local fillLast = MakeBtn(inspSection, "Последний GO", 100, nil, function()
-        if ns.LastSpawnedGoGuid and ns.LastSpawnedGoGuid > 0 then
+        if PositiveGuid(ns.LastSpawnedGoGuid) then
             Panel.SetObjectGuid(ns.LastSpawnedGoGuid)
         else
             ns.PrintError("Последний созданный GO не найден.")
@@ -894,7 +883,7 @@ function Panel.Init(parent)
         SendGroupCmd("use", { groupGuid = root, [1] = root }, "gobgroup:use")
         SendGroupCmd("info", { objectGuid = root, [1] = root }, "gobgroup:use-info")
         SendGroupCmd("status", { groupGuid = root, [1] = root }, "gobgroup:use-status")
-        SetStatus(string.format("Проверяю группу по GUID %d...", root), "warning")
+        SetStatus(string.format("Проверяю группу по GUID %s...", root), "warning")
     end)
     activateBtn:SetPoint("LEFT", Ui.groupGuidBox, "RIGHT", 8, 0)
 
@@ -954,7 +943,7 @@ function Panel.Init(parent)
             fs:SetPoint("LEFT", btn, "LEFT", 6, 0)
             fs:SetPoint("RIGHT", btn, "RIGHT", -6, 0)
             fs:SetJustifyH("LEFT")
-            fs:SetText(string.format("GUID %d  %s  %s", row.guid or row.id or 0, row.name or "", row.desc or ""))
+            fs:SetText(string.format("GUID %s  %s  %s", row.guid or row.id or 0, row.name or "", row.desc or ""))
         end,
     })
 
@@ -987,7 +976,7 @@ function Panel.Init(parent)
         end
         if SendGroupCmd("create", args) then
             PendingCreate = { root = g, name = name }
-            SetStatus(string.format("Создание группы с root %d...", g), "warning")
+            SetStatus(string.format("Создание группы с root %s...", g), "warning")
         end
     end)
     createBtn:SetPoint("LEFT", Ui.nameBox, "RIGHT", 10, 0)
@@ -1044,7 +1033,7 @@ function Panel.Init(parent)
     local addBtn = MakeBtn(editSec, "Добавить", 80, "add", function()
         local group = RequireActiveGroup("добавить объект")
         local member = PositiveGuid(Ui.memberGuidBox:GetText())
-        if not group or not member or member <= 0 then
+        if not group or not member or member == 0 then
             ns.PrintError("Выберите активную группу и укажите GUID объекта.")
             return
         end
@@ -1056,7 +1045,7 @@ function Panel.Init(parent)
     local removeBtn = MakeBtn(editSec, "Убрать", 80, "remove", function()
         local group = RequireActiveGroup("убрать объект")
         local member = PositiveGuid(Ui.memberGuidBox:GetText())
-        if not group or not member or member <= 0 then
+        if not group or not member or member == 0 then
             ns.PrintError("Выберите активную группу и укажите GUID объекта.")
             return
         end
@@ -1086,12 +1075,12 @@ function Panel.Init(parent)
             Ui.addPreview:SetText("|cffb06a6aСначала сделайте группу активной.|r")
         elseif not member then
             Ui.addPreview:SetText(string.format(
-                "Добавить GO - в группу %d (%s)",
+                "Добавить GO - в группу %s (%s)",
                 ActiveGroup.root, GroupDisplayName(ActiveGroup)
             ))
         else
             Ui.addPreview:SetText(string.format(
-                "Добавить GO %d в группу %d (%s)",
+                "Добавить GO %s в группу %s (%s)",
                 member, ActiveGroup.root, GroupDisplayName(ActiveGroup)
             ))
         end
@@ -1125,7 +1114,7 @@ function Panel.Init(parent)
             return
         end
         Confirm("addnear",
-            string.format("Добавить все GO в радиусе %.1f к группе %d?\nКоманда: .gobject group addnear %d %.1f confirm",
+            string.format("Добавить все GO в радиусе %.1f к группе %s?\nКоманда: .gobject group addnear %s %.1f confirm",
                 radius, group, group, radius),
             function()
                 SendGroupCmd("addnear", {
@@ -1254,7 +1243,7 @@ function Panel.Init(parent)
             return
         end
         Confirm("relocate",
-            string.format("Перенести группу %d на карту %d (%.2f %.2f %.2f o=%.2f)?\nТребуется подтверждение.",
+            string.format("Перенести группу %s на карту %d (%.2f %.2f %.2f o=%.2f)?\nТребуется подтверждение.",
                 g, mapId, x, y, z, o),
             function()
                 SendGroupCmd("relocate", {
@@ -1376,12 +1365,12 @@ function Panel.Init(parent)
                     Ui.pendingBlueprintPick = nil
                     Panel.ShowTab("blueprint")
                     SetStatus(string.format(
-                        "Источник: root %d. Введите имя и нажмите «Сохранить группу как шаблон» / «Перезаписать».",
+                        "Источник: root %s. Введите имя и нажмите «Сохранить группу как шаблон» / «Перезаписать».",
                         row.root
                     ), "info")
                 else
                     Panel.ShowTab("inspect")
-                    SetStatus(string.format("Группа root %d сделана активной.", row.root), "info")
+                    SetStatus(string.format("Группа root %s сделана активной.", row.root), "info")
                 end
             end
         end,
@@ -1401,11 +1390,11 @@ function Panel.Init(parent)
                     0.92)
             end
             if row.distance then
-                fs:SetText(string.format("root %d  %s  | %.1f ярд  | RP phase=%d  | members=%d  | (%.1f %.1f %.1f)",
+                fs:SetText(string.format("root %s  %s  | %.1f ярд  | RP phase=%d  | members=%d  | (%.1f %.1f %.1f)",
                     row.root or 0, row.name ~= "" and row.name or "без имени",
                     row.distance or 0, row.serverPhaseId or 0, row.members or 0, row.x or 0, row.y or 0, row.z or 0))
             else
-                fs:SetText(string.format("root %d  %s  | members=%d  | map=%d | RP phase=%d",
+                fs:SetText(string.format("root %s  %s  | members=%d  | map=%d | RP phase=%d",
                     row.root or 0, row.name ~= "" and row.name or "без имени",
                     row.members or 0, row.map or 0, row.serverPhaseId or 0))
             end
@@ -1420,7 +1409,7 @@ function Panel.Init(parent)
         local g = RequireActiveGroup("распустить группу")
         if not g then return end
         Confirm("dissolve",
-            string.format("Распустить группу %d?\nУдалится только metadata, GO останутся.", g),
+            string.format("Распустить группу %s?\nУдалится только metadata, GO останутся.", g),
             function()
                 SendGroupCmd("dissolve", { groupGuid = g, [1] = g })
             end)
@@ -1440,7 +1429,7 @@ function Panel.Init(parent)
         local g = RequireActiveGroup("удалить всю группу")
         if not g then return end
         Confirm("delete",
-            string.format("|cffff4444ПОЛНОЕ УДАЛЕНИЕ|r группы %d.\nБудут удалены root и ВСЕ members из runtime и БД.\n\nКоманда: .gobject group delete %d full-force\n\nЭто необратимо. Продолжить?", g, g),
+            string.format("|cffff4444ПОЛНОЕ УДАЛЕНИЕ|r группы %s.\nБудут удалены root и ВСЕ members из runtime и БД.\n\nКоманда: .gobject group delete %s full-force\n\nЭто необратимо. Продолжить?", g, g),
             function()
                 SendGroupCmd("delete", {
                     groupGuid = g, fullForce = "full-force",
@@ -1515,7 +1504,7 @@ function Panel.Init(parent)
         if ActiveGroup and ActiveGroup.root then
             local n = ActiveGroupGoCount()
             Ui.blueprintSourceText:SetText(string.format(
-                "|cff7fe39aИсточник:|r root %d «%s» — |cffffd76a%d GO|r",
+                "|cff7fe39aИсточник:|r root %s «%s» — |cffffd76a%d GO|r",
                 ActiveGroup.root, GroupDisplayName(ActiveGroup), n
             ))
         else

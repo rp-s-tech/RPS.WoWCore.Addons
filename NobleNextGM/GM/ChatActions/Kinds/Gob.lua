@@ -36,17 +36,15 @@ end
 
 local function SetGobMoverTarget(guid, name, entry)
     if not R.IsAllowed or not R.IsAllowed() then return end
-    guid = tonumber(guid) or 0
-    if guid == 0 then
+    guid = ns.Util.SpawnId(guid)
+    if not guid then
         return
     end
     name = name or ("GO " .. tostring(guid))
+    local mover = _G.NobleNextGobMover or _G.NobleNextGoMover
+    if mover and mover.SetTarget and mover.SetTarget(guid, name, nil, entry) == false then return end
     if ns.SelectionContext and ns.SelectionContext.SetGo then
         ns.SelectionContext.SetGo(guid, entry, name)
-    end
-    local mover = _G.NobleNextGobMover or _G.NobleNextGoMover
-    if mover and mover.SetTarget then
-        mover.SetTarget(guid, name, nil, entry)
     end
     -- GobGroup consumes the SelectionContext event above; do not notify it twice.
 end
@@ -215,11 +213,10 @@ local function HandleGobAction(action, guid, entry)
         return
     end
 
-    if action == "sel" then
-        SetGobMoverTarget(guid, nil, entry)
-        if ns.Print then
-            ns.Print("Цель GO GUID " .. tostring(guid))
-        end
+    if action == "sel" or action == "move" then
+        local mover = _G.NobleNextGobMover or _G.NobleNextGoMover
+        if mover and mover.RequestTarget then mover.RequestTarget(guid) end
+        if action == "move" then OpenGobMover() end
         return
     end
 
@@ -228,11 +225,6 @@ local function HandleGobAction(action, guid, entry)
         return
     end
 
-    if action == "move" then
-        SetGobMoverTarget(guid, nil, entry)
-        OpenGobMover()
-        return
-    end
 
     if action == "go" then
         SendCmd("go gameobject " .. guid)
@@ -334,7 +326,7 @@ local function Rewrite(msg)
         end
         if guid then
             local goName = ExtractGoName(msg) or (pendingTargetSelect and pendingTargetSelect.name)
-            NotifyChatRecord({ guid = tonumber(guid), entry = tonumber(entry), name = goName, kind = "world" })
+            NotifyChatRecord({ guid = ns.Util.SpawnId(guid), entry = tonumber(entry), name = goName, kind = "world" })
             -- .gobject target -> сразу цель GobMover / SelectionContext
             -- (кнопка «Выбрать ближайший GO» = тот же путь).
             if pendingTargetSelect and (isSelectedRecord(msg) or (selectedBody and isSelectedRecord(selectedBody))) then

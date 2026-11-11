@@ -4,23 +4,10 @@
 local _, ns = ...
 
 ns.PoiEditor = ns.PoiEditor or {}
-_G.NobleNextPoi = _G.NobleNextPoi or {}
 
 local ADDON_PREFIX = "RPC_POI_INFO"
 local syncRequested = false
 local function allowed() return ns.Access and ns.Access.Allows(2) == true end
-
-_G.NobleNextPoi.OnSetList = function(rows)
-    if not allowed() then return end
-    ns.PoiEditor.OnSetList(rows)
-end
-
-_G.NobleNextPoi.OnNotice = function(level, message)
-    if not allowed() then return end
-    if ns.PoiEditor and ns.PoiEditor.SetStatus then
-        ns.PoiEditor.SetStatus(message or "", level or "info")
-    end
-end
 
 local function handleAddonPoiPacket(message)
     if not allowed() then return end

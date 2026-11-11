@@ -946,15 +946,6 @@ local function InitCustomNpcModule(parent)
         if not ok or not State.key or type(message) ~= "string" then
             return
         end
-        -- After Reload Status, pull detail for current key.
-        if message:find("reload", 1, true) then
-            RefreshList()
-            State.detailReady = false
-            State.refreshModelDetail = true
-            UpdateModelsVisibility()
-            RequestModelList()
-            return
-        end
         if message:find("Face обновлён", 1, true) then
             ScheduleNpcDetailRefresh({ keepFaceOption = true })
         end

@@ -41,9 +41,9 @@ end
 
 local function Restore()
     local db = EnsureCharDB()
-    if type(db.SelectionGo) == "table" and PositiveId(db.SelectionGo.guid) then
+    if type(db.SelectionGo) == "table" and ns.Util.SpawnId(db.SelectionGo.guid) then
         state.go = {
-            guid = PositiveId(db.SelectionGo.guid),
+            guid = ns.Util.SpawnId(db.SelectionGo.guid),
             entry = PositiveId(db.SelectionGo.entry),
             name = db.SelectionGo.name,
         }
@@ -61,7 +61,7 @@ function Ctx.PushHistory(kind, record)
     if not kind or type(record) ~= "table" then
         return
     end
-    local guid = PositiveId(record.guid)
+    local guid = (kind == "go" and ns.Util.SpawnId or PositiveId)(record.guid)
     if not guid then
         return
     end
@@ -100,7 +100,7 @@ function Ctx.GetHistory(kind)
 end
 
 function Ctx.SetGo(guid, entry, name)
-    guid = PositiveId(guid)
+    guid = ns.Util.SpawnId(guid)
     if not guid then
         state.go = nil
         Persist()

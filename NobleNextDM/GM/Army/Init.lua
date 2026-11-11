@@ -69,10 +69,6 @@ local function InitArmyModule(parent)
         })
     end, "danger")
 
-    -- The server's DeleteAllNpcInGroupPerm currently only despawns creatures.
-    -- Do not present that alias as permanent database deletion.
-    local permanent = CreateArmyButton("Удаление из базы недоступно", 1, -72, nil, "ghost")
-    permanent:SetEnabledEx(false, "Серверный обработчик пока выполняет только деспавн NPC.")
     local selectionHint = ns.CreateNGLabel(ContentSection, "Выберите NPC в мире и добавьте его в группу. Лимит: 50 NPC.")
     selectionHint:SetPoint("TOPLEFT", ContentSection, "TOPLEFT", 14, -116)
     selectionHint:SetPoint("RIGHT", ContentSection, "RIGHT", -14, 0)
@@ -153,13 +149,6 @@ function _G.NobleNextArmy.OnUnselectAll()
 end
 
 function _G.NobleNextArmy.OnDelete()
-    local module = ns.modules and ns.modules["Армия"]
-    if module and module.frame and module.frame.UpdateCounter then
-        module.frame.UpdateCounter(0)
-    end
-end
-
-function _G.NobleNextArmy.OnDeletePerm()
     local module = ns.modules and ns.modules["Армия"]
     if module and module.frame and module.frame.UpdateCounter then
         module.frame.UpdateCounter(0)
