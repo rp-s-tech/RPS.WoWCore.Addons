@@ -42,7 +42,7 @@ local function Build(parent)
     local panel = CreateFrame("Frame", nil, parent); panel:SetAllPoints(parent)
     local state, selectedSlot, fields, catalog, pending, expectedTarget = nil, nil, {}, {}, nil, nil
     local dirty, waiting, requestSerial = false, false, 0
-    local slotDropdown, actionDropdown, gradeDropdown, abilityDropdown, reason
+    local slotDropdown, actionDropdown, gradeDropdown, abilityDropdown, reason, apply
     local action, grade, serial, ability = ACTIONS[1], 1, 0, 0
     local itemBox = Section(panel, "Предмет", ICONS.item)
     itemBox:SetPoint("TOPLEFT", panel, "TOPLEFT", 8, -8)
@@ -59,8 +59,15 @@ local function Build(parent)
     saveBox:SetHeight(96)
     local status = ns.CreateNGLabel(itemBox, "Выберите игрока целью; без цели — ваши предметы.")
     status:SetPoint("TOPLEFT", itemBox, "TOPLEFT", 14, -34)
-    local hint = ns.CreateNGLabel(valuesBox, "Целые значения со знаком. Пустое поле или 0 удаляет свойство.")
+    local modifierHint = "Укажите бонус, например +2 или -1. Значение 0 убирает бонус с предмета."
+    local hint = ns.CreateNGLabel(valuesBox, modifierHint)
     hint:SetPoint("TOPLEFT", valuesBox, "TOPLEFT", 14, -34)
+    local emptyText = "Выберите предмет из списка выше, чтобы настроить характеристики, руны или зачарование."
+    local empty = ns.NNL.Widgets.CreateStateView and ns.NNL.Widgets.CreateStateView(valuesBox,
+        { level = "empty", title = "Предмет не выбран", text = emptyText, icon = ICONS.item })
+        or ns.CreateNGLabel(valuesBox, "Предмет не выбран\n" .. emptyText)
+    empty:SetPoint("TOPLEFT", valuesBox, "TOPLEFT", 12, -32)
+    empty:SetPoint("BOTTOMRIGHT", valuesBox, "BOTTOMRIGHT", -12, 8)
     local valuesScroll = CreateFrame("ScrollFrame", nil, valuesBox, "ScrollFrameTemplate")
     valuesScroll:SetPoint("TOPLEFT", valuesBox, "TOPLEFT", 8, -56)
     valuesScroll:SetPoint("BOTTOMRIGHT", valuesBox, "BOTTOMRIGHT", -28, 8)
@@ -71,36 +78,62 @@ local function Build(parent)
     valuesContent:SetSize(560, 220)
     valuesScroll:SetScrollChild(valuesContent)
     local ROW, FIXED = 27, 8 + 120 + 8 + 8 + 96 + 8
+    local function Current()
+        for _, item in ipairs(state and state.slots or {}) do if item.slot == selectedSlot then return item end end
+    end
+    local function UpdateControls(item)
+        local editable = item ~= nil and pending == nil
+        local properties = action[1] ~= "grade" and action[1] ~= "ability"
+        slotDropdown:SetEnabled(pending == nil)
+        for _, dropdown in ipairs({ actionDropdown, gradeDropdown, abilityDropdown }) do dropdown:SetEnabled(editable) end
+        gradeDropdown:SetShown(item ~= nil and action[1] == "grade")
+        abilityDropdown:SetShown(item ~= nil and action[1] == "ability")
+        reason:SetEnabled(editable and properties)
+        apply:SetEnabled(item ~= nil or pending ~= nil)
+        reason:SetAlpha(editable and properties and 1 or 0.5)
+        apply:SetAlpha((item ~= nil or pending ~= nil) and 1 or 0.5)
+        for _, field in ipairs(fields) do
+            local enabled = editable and properties and field.active
+            field.box:SetEnabled(enabled)
+            field.box:EnableMouse(enabled)
+            field.box:EnableKeyboard(enabled)
+        end
+    end
     local function Layout()
         local width = tonumber((panel.GetWidth and panel:GetWidth())) or 640
         local height = tonumber((panel.GetHeight and panel:GetHeight())) or 480
         local active = {}
-        local editing = action[1] ~= "grade" and action[1] ~= "ability"
+        local editing = Current() and action[1] ~= "grade" and action[1] ~= "ability"
         for _, field in ipairs(fields) do if field.active then active[#active + 1] = field end end
         local inner = math.max(300, width - 16 - 36)
-        local columns = inner >= 520 and 2 or 1
+        local columns = inner >= 540 and 2 or 1
         local columnWidth = math.floor(inner / columns)
         local perColumn = math.ceil(#active / columns)
         for index, field in ipairs(active) do
             local column, row = math.floor((index - 1) / perColumn), (index - 1) % perColumn
             local x = column * columnWidth
-            field.label:ClearAllPoints(); field.box:ClearAllPoints()
-            field.label:SetPoint("TOPLEFT", valuesContent, "TOPLEFT", 6 + x, -4 - row * ROW)
-            field.box:SetPoint("TOPLEFT", valuesContent, "TOPLEFT", x + math.min(200, columnWidth - 76), -row * ROW)
+            field.row:ClearAllPoints()
+            field.row:SetPoint("TOPLEFT", valuesContent, "TOPLEFT", x, -row * ROW)
+            field.row:SetSize(columnWidth - 4, ROW - 1)
+            local even = row % 2 == 0
+            field.tint:SetColorTexture(even and 0.13 or 0.09, even and 0.105 or 0.075, even and 0.088 or 0.062, 0.55)
         end
         local rows = editing and perColumn or 0
         valuesContent:SetSize(inner, math.max(1, rows * ROW))
-        local needed = 56 + rows * ROW + (rows > 0 and 10 or 0)
+        local needed = Current() and (56 + rows * ROW + (rows > 0 and 10 or 0)) or 172
         valuesBox:SetHeight(math.max(64, math.min(needed, height - FIXED)))
     end
     panel:SetScript("OnSizeChanged", Layout)
-    local function Current()
-        for _, item in ipairs(state and state.slots or {}) do if item.slot == selectedSlot then return item end end
-    end
     local function Fill()
         local item, values = Current(), {}
         dirty = false
-        if action[1] == "gem" and (not item or action[2] > (item.gemSlots or 0)) then action = ACTIONS[1] end
+        empty:SetShown(not item)
+        hint:SetShown(item ~= nil)
+        if not item then
+            selectedSlot, action = nil, ACTIONS[1]
+        elseif action[1] == "gem" and action[2] > (item.gemSlots or 0) then
+            action = ACTIONS[1]
+        end
         grade = item and item.grade or 1
         ability = item and catalog[item.enchant] and #(catalog[item.enchant].effects or {}) > 0 and item.enchant or 0
         if item then
@@ -112,18 +145,21 @@ local function Build(parent)
                 values = catalog[id] and catalog[id].modifiers or {}
             end
         end
+        local hasValues = item ~= nil and action[1] ~= "grade" and action[1] ~= "ability"
+        valuesScroll:SetShown(hasValues)
         for _, field in ipairs(fields) do
-            field.label:SetShown(field.active and action[1] ~= "grade" and action[1] ~= "ability"); field.box:SetShown(field.active and action[1] ~= "grade" and action[1] ~= "ability")
+            local visible = field.active and hasValues
+            field.row:SetShown(visible)
+            field.box:SetShown(visible)
             field.box:SetText(values[field.key] and tostring(values[field.key]) or "")
-            field.box:EnableMouse(not pending); field.box:EnableKeyboard(not pending)
         end
+        UpdateControls(item)
         for _, dropdown in ipairs({ slotDropdown, actionDropdown, gradeDropdown, abilityDropdown }) do
-            dropdown:SetEnabled(not pending); dropdown:GenerateMenu()
+            dropdown:GenerateMenu()
         end
-        gradeDropdown:SetShown(action[1] == "grade"); abilityDropdown:SetShown(action[1] == "ability")
         hint:SetText(action[1] == "grade" and "Качество определяет число доступных рун."
             or action[1] == "ability" and "Способность применяется штатной механикой предмета."
-            or "Целые значения со знаком. Пустое поле или 0 удаляет свойство.")
+            or modifierHint)
         Layout()
     end
     local label = ns.CreateNGLabel(itemBox, "Предмет:"); label:SetPoint("TOPLEFT", itemBox, "TOPLEFT", 14, -60)
@@ -165,6 +201,12 @@ local function Build(parent)
         local unit = R.target
         return type(unit) == "table" and unit.isPlayer == true and (unit.targetGuid or unit.guid) or nil
     end
+    local function PlayerGuid()
+        if R.SafeGuid then return R.SafeGuid("player") end
+        local guid = UnitGUID and UnitGUID("player")
+        if issecretvalue and issecretvalue(guid) then return nil end
+        return guid
+    end
     local Request
     local function Bind()
         if not R.Bind() or not R.handlers then return false end
@@ -179,13 +221,37 @@ local function Build(parent)
                 for _, item in ipairs(payload.catalog) do catalog[item.id] = item end
             end
             if payload.stats then
-                for _, field in ipairs(fields) do field.active = false; field.label:Hide(); field.box:Hide() end
+                for _, field in ipairs(fields) do field.active = false; field.row:Hide(); field.box:Hide() end
                 for index, stat in ipairs(payload.stats) do
                     local field = fields[index]
                     if not field then
-                        field = { label = ns.CreateNGLabel(valuesContent, ""), box = ns.CreateNGEditBox(valuesContent, nil, 66, 22) }
-                        fields[index] = field; field.box:SetAutoFocus(false)
-                        field.box:SetScript("OnTextChanged", function(_, userInput) if userInput then dirty = true end end)
+                        local row = CreateFrame("Frame", nil, valuesContent)
+                        local tint = row:CreateTexture(nil, "BACKGROUND")
+                        tint:SetAllPoints(row)
+                        local box = ns.CreateNGEditBox(row, nil, 98, 22, {
+                            numericStep = 1, onStep = function() dirty = true end,
+                        })
+                        box:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+                        local caption = ns.CreateNGLabel(row, "")
+                        caption:SetPoint("LEFT", row, "LEFT", 8, 0)
+                        caption:SetPoint("RIGHT", box, "LEFT", -4, 0)
+                        caption:SetJustifyH("LEFT")
+                        field = { row = row, tint = tint, label = caption, box = box }
+                        fields[index] = field
+                        local placeholder = box:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+                        placeholder:SetPoint("LEFT", box, "LEFT", 6, 0)
+                        placeholder:SetText("0")
+                        placeholder:SetTextColor(0.65, 0.58, 0.49, 1)
+                        local focused = false
+                        local function UpdatePlaceholder()
+                            placeholder:SetShown(Current() ~= nil and box:GetText() == "" and not focused)
+                        end
+                        box:HookScript("OnEditFocusGained", function() focused = true; UpdatePlaceholder() end)
+                        box:HookScript("OnEditFocusLost", function() focused = false; UpdatePlaceholder() end)
+                        box:SetScript("OnTextChanged", function(_, userInput)
+                            if userInput then dirty = true end
+                            UpdatePlaceholder()
+                        end)
                     end
                     field.key, field.limit, field.active = stat.key, stat.limit, true
                     field.label:SetText(stat.label .. ":")
@@ -206,8 +272,7 @@ local function Build(parent)
             else
                 if result.code ~= "save_failed" and result.code ~= "actor_busy" then
                     pending = nil
-                    for _, dropdown in ipairs({ slotDropdown, actionDropdown, gradeDropdown, abilityDropdown }) do dropdown:SetEnabled(true) end
-                    for _, field in ipairs(fields) do field.box:EnableMouse(true); field.box:EnableKeyboard(true) end
+                    UpdateControls(Current())
                 end
                 status:SetText(ERRORS[result.code] or "Изменение отклонено. Проверьте предмет и обновите данные.")
             end
@@ -221,18 +286,19 @@ local function Build(parent)
     end
     Request = function()
         if Bind() then
-            local nextTarget = Target() or (UnitGUID and UnitGUID("player"))
+            local target = Target()
+            local nextTarget = target or PlayerGuid()
             if nextTarget ~= expectedTarget then
                 selectedSlot, state, pending, waiting = nil, nil, nil, false
                 Fill()
             end
             expectedTarget = nextTarget
             requestSerial = requestSerial + 1
-            R.Send("RequestItemEnchantState", Target(), requestSerial)
+            R.Send("RequestItemEnchantState", target, requestSerial)
         end
     end
-    local apply = ns.CreateNGButton(saveBox, "Сохранить", 130, 26); apply:SetPoint("BOTTOMLEFT", saveBox, "BOTTOMLEFT", 12, 10)
-    local refresh = ns.CreateNGButton(panel, "Обновить", 110, 26); refresh:SetPoint("LEFT", apply, "RIGHT", 8, 0)
+    apply = ns.CreateNGButton(saveBox, "Сохранить", 130, 26, { variant = "primary" }); apply:SetPoint("BOTTOMLEFT", saveBox, "BOTTOMLEFT", 12, 10)
+    local refresh = ns.CreateNGButton(saveBox, "Обновить", 110, 26, { variant = "secondary" }); refresh:SetPoint("LEFT", apply, "RIGHT", 8, 0)
     apply:SetScript("OnClick", function()
         if not Bind() then return end
         if pending then waiting = true; R.Send("DmItemProperties", unpack(pending.args)); return end
@@ -257,8 +323,8 @@ local function Build(parent)
         pending = { id = id, args = { state.target, item.guid, item.slot, item.metadata and item.metadata.revision or 0,
             action[1], action[2], values, reason:GetText(), id } }
         waiting = true
-        for _, dropdown in ipairs({ slotDropdown, actionDropdown, gradeDropdown, abilityDropdown }) do dropdown:SetEnabled(false) end
-        for _, field in ipairs(fields) do field.box:ClearFocus(); field.box:EnableMouse(false); field.box:EnableKeyboard(false) end
+        for _, field in ipairs(fields) do field.box:ClearFocus() end
+        UpdateControls(item)
         status:SetText("Сохранение… Повторное нажатие проверит тот же запрос.")
         R.Send("DmItemProperties", unpack(pending.args))
     end)
@@ -267,9 +333,10 @@ local function Build(parent)
         pending, dirty = nil, false; status:SetText("Обновление предметов…"); Request()
     end)
     ns.Subscribe("RPS_TARGET_CHANGED", "rps_dm_items", function()
-        if (Target() or (UnitGUID and UnitGUID("player"))) == expectedTarget then return end
+        if (Target() or PlayerGuid()) == expectedTarget then return end
         if panel:IsShown() then Request() end
     end)
+    Fill()
     panel:SetScript("OnShow", Request)
     return panel
 end

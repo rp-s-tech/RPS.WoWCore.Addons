@@ -195,7 +195,7 @@ end
 
 function ns.CreateDisplayWardrobe(frame)
     local widgets = ns.NNL.Widgets
-    local inspector = ns.CreateNGSection(frame, "Ячейка", 220)
+    local inspector = ns.CreateNGSection(frame, "Ячейка", 244)
     inspector:SetPoint("TOPRIGHT", -8, -8)
     inspector:SetPoint("BOTTOMRIGHT", -8, 31)
     local scene = ns.CreateNGSection(frame, UnitName("player"), nil)
@@ -242,19 +242,41 @@ function ns.CreateDisplayWardrobe(frame)
         f:SetText(text)
         return f
     end
-    local function button(parent, text, x, y, width, click)
-        local b = widgets.CreateButton(parent, {text=text, width=width, onClick=click})
+    local function button(parent, text, x, y, width, click, variant)
+        local b = widgets.CreateButton(parent, {text=text, width=width, onClick=click, variant=variant})
         b:SetPoint("TOPLEFT", x, y)
         return b
     end
-    local status = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    status:SetPoint("TOPLEFT", scene, "BOTTOMLEFT", 2, -6)
-    status:SetPoint("TOPRIGHT", inspector, "BOTTOMRIGHT", -2, -6)
+    local footer = CreateFrame("Frame", nil, frame, "BackdropTemplate")
+    footer:SetPoint("BOTTOMLEFT", 8, 3)
+    footer:SetPoint("BOTTOMRIGHT", -8, 3)
+    footer:SetHeight(24)
+    if ns.NNL.Theme then ns.NNL.Theme.Apply(footer, "input") end
+    local status = footer:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    status:SetPoint("LEFT", 18, 0)
+    status:SetPoint("RIGHT", -8, 0)
     status:SetJustifyH("LEFT")
-    local title = label(inspector, "", 12, -34, "GameFontNormalLarge")
-    local worn = label(inspector, "", 12, -59)
-    local field = widgets.CreateEditBox(inspector, {width=196})
-    field:SetPoint("TOPLEFT", 12, -80)
+    local function SetNote(text, level)
+        status:SetText(text)
+        if ns.NNL.Theme and ns.NNL.Theme.MarkStatus then ns.NNL.Theme.MarkStatus(status, level or "info") end
+    end
+    local slotIcon = inspector:CreateTexture(nil, "ARTWORK")
+    slotIcon:SetSize(36, 36)
+    slotIcon:SetPoint("TOPLEFT", 12, -38)
+    local iconBorder = CreateFrame("Frame", nil, inspector, "BackdropTemplate")
+    iconBorder:SetPoint("TOPLEFT", slotIcon, "TOPLEFT", -1, 1)
+    iconBorder:SetPoint("BOTTOMRIGHT", slotIcon, "BOTTOMRIGHT", 1, -1)
+    iconBorder:SetBackdrop({edgeFile="Interface\\Buttons\\WHITE8X8", edgeSize=1})
+    local title = label(inspector, "", 56, -36, "GameFontNormalLarge")
+    local worn = label(inspector, "", 56, -57)
+    worn:SetHeight(32)
+    worn:SetWordWrap(true)
+    local itemDetails = label(inspector, "", 12, -96, "GameFontDisableSmall")
+    itemDetails:SetWordWrap(false)
+    local entryHint = label(inspector, "ID предмета или ID:вариант.\nAlt + ЛКМ в MogIt — примерить.", 12, -116)
+    entryHint:SetHeight(28)
+    local field = widgets.CreateEditBox(inspector, {width=220})
+    field:SetPoint("TOPLEFT", 12, -150)
     field:SetMaxLetters(22)
     field:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -266,6 +288,43 @@ function ns.CreateDisplayWardrobe(frame)
     local draft, buttons = {}, {}
     local current, selected, busy, revision = nil, nil, false, 0
     local active = slots[1]
+    local confirm, chooseOutfit, saveOutfit, deleteOutfit, applyGlow
+    local updateDraftPresentation
+    local pendingItemNames = {}
+    local function updateInspector()
+        local value = draft[active[1]]
+        local id, variant = appearance(value)
+        local _, empty = inventorySlot(active[3])
+        local texture = id and id > 0 and C_Item.GetItemIconByID(id) or empty
+        slotIcon:SetTexture(texture)
+        slotIcon:SetVertexColor(1, 1, 1)
+        iconBorder:SetBackdropBorderColor(0.4, 0.42, 0.48, 0.9)
+        if id == -1 then
+            worn:SetText("|cffff8888Слот скрыт|r")
+            itemDetails:SetText("Скрытие ячейки")
+        elseif id == 0 then
+            worn:SetText("Обычный вид экипировки")
+            itemDetails:SetText("Облик надетого предмета")
+        elseif id and id > 0 then
+            local name = C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)
+                or C_Item.GetItemInfo and C_Item.GetItemInfo(id)
+            local quality = C_Item.GetItemQualityByID and C_Item.GetItemQualityByID(id)
+            if issecretvalue and issecretvalue(quality) then quality = nil end
+            local color = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
+            if color then iconBorder:SetBackdropBorderColor(color.r, color.g, color.b, 1) end
+            if color and color.hex and name then name = color.hex .. name .. "|r" end
+            local completed = pendingItemNames[id] == "failed" or pendingItemNames[id] == "loaded"
+            worn:SetText(name or (completed and "Название предмета недоступно" or "Загрузка названия предмета…"))
+            itemDetails:SetText("ID: " .. id .. " (Вариант: " .. (variant or 0) .. ")")
+            if not name and not pendingItemNames[id] and frame:IsVisible() and C_Item.RequestLoadItemDataByID then
+                pendingItemNames[id] = true
+                C_Item.RequestLoadItemDataByID(id)
+            end
+        else
+            worn:SetText(current and "Ячейка пуста" or "Обновите экипировку")
+            itemDetails:SetText("")
+        end
+    end
     local previewHint = model:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     previewHint:SetPoint("TOPLEFT", 40, -4)
     previewHint:SetPoint("TOPRIGHT", -40, -4)
@@ -354,7 +413,11 @@ function ns.CreateDisplayWardrobe(frame)
     end
     frame:RegisterEvent("ITEM_DATA_LOAD_RESULT")
     frame:RegisterEvent("TRANSMOG_COLLECTION_ITEM_UPDATE")
-    frame:HookScript("OnEvent", function()
+    frame:HookScript("OnEvent", function(_, event, itemID, success)
+        if event == "ITEM_DATA_LOAD_RESULT" and itemID and pendingItemNames[itemID] == true then
+            pendingItemNames[itemID] = success and "loaded" or "failed"
+            if frame:IsVisible() and appearance(draft[active[1]]) == itemID then updateInspector() end
+        end
         if needsData and not retryTimer and frame:IsVisible() then
             retryCount = 0
             dataPending()
@@ -407,7 +470,12 @@ function ns.CreateDisplayWardrobe(frame)
         local _, empty = inventorySlot(slot[3])
         b.icon:SetTexture(id and id > 0 and C_Item.GetItemIconByID(id) or empty)
         b.icon:SetDesaturated(not (current and current[slot[1]]))
+        b.icon:SetAlpha(id == -1 and 0.35 or 1)
+        b.hidden:SetShown(id == -1)
+        b.hiddenBackdrop:SetShown(id == -1)
         b.border:SetAtlas(active == slot and "transmog-gearslot-selected" or "transmog-gearslot-default")
+        local changed = current and draft[slot[1]] ~= current[slot[1]]
+        b.border:SetVertexColor(1, changed and 0.78 or 1, changed and 0.25 or 1)
         b.changed:SetShown(current and draft[slot[1]] ~= current[slot[1]] or false)
     end
     local function closeCatalog()
@@ -423,7 +491,7 @@ function ns.CreateDisplayWardrobe(frame)
         updateIcon(active)
         title:SetText(slot[2])
         local value = current and current[slot[1]]
-        worn:SetText(value and ("Надето: " .. value) or "Ячейка пуста")
+        updateInspector()
         field:SetText(draft[slot[1]] or "")
         local editable = value and not busy or false
         field:SetEnabled(editable)
@@ -452,7 +520,14 @@ function ns.CreateDisplayWardrobe(frame)
         b.changed = b:CreateTexture(nil, "OVERLAY", nil, 1)
         b.changed:SetAtlas("transmog-icon-tick")
         b.changed:SetSize(13,13)
-        b.changed:SetPoint("BOTTOMRIGHT")
+        b.changed:SetPoint("TOPRIGHT")
+        b.hiddenBackdrop = b:CreateTexture(nil, "ARTWORK", nil, 2)
+        b.hiddenBackdrop:SetSize(28, 12)
+        b.hiddenBackdrop:SetPoint("BOTTOM", b, "BOTTOM", 0, 4)
+        b.hiddenBackdrop:SetColorTexture(0.04, 0.03, 0.02, 0.75)
+        b.hidden = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        b.hidden:SetPoint("BOTTOM", b, "BOTTOM", 0, 4)
+        b.hidden:SetText("Скр.")
         updateIcon(slot)
         b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
         b:SetScript("OnClick", function() if not busy then selectSlot(slot) end end)
@@ -464,14 +539,17 @@ function ns.CreateDisplayWardrobe(frame)
         end)
         b:SetScript("OnLeave", function() GameTooltip:Hide() end)
     end
-    local function setDraft(value)
-        if busy or not current or not current[active[1]] then return end
-        if active[1] == "shoulders" and draft.lshoulder == draft.shoulders then
+    local function setDraft(value, key)
+        key = key or active[1]
+        if busy or not current or not current[key] then return end
+        if key == "shoulders" and draft.lshoulder == draft.shoulders then
             draft.lshoulder = value
             updateIcon(slots[3])
         end
-        draft[active[1]] = value
-        updateIcon(active)
+        draft[key] = value
+        updateIcon(slotByKey[key])
+        updateInspector()
+        if updateDraftPresentation then updateDraftPresentation() end
         schedulePreview()
     end
     field:SetScript("OnTextChanged", function(self, user)
@@ -482,9 +560,9 @@ function ns.CreateDisplayWardrobe(frame)
         field:SetText(value)
         setDraft(value)
     end
-    hideButton = button(inspector, "Скрыть", 12, -108, 93, function() choose("-1") end)
-    resetButton = button(inspector, "Сбросить", 112, -108, 96, function() choose("0") end)
-    catalog = button(inspector, "Каталог MogIt", 12, -138, 196, function()
+    hideButton = button(inspector, "Скрыть", 12, -180, 106, function() choose("-1") end, "subtle")
+    resetButton = button(inspector, "Сбросить", 124, -180, 108, function() choose("0") end, "subtle")
+    catalog = button(inspector, "Каталог MogIt", 12, -210, 220, function()
         if busy or not current or not current[active[1]] then return end
         if not MogIt or not MogIt.OpenNobleNextCatalog then return end
         revision = revision + 1
@@ -496,8 +574,23 @@ function ns.CreateDisplayWardrobe(frame)
             if sourceID then overrides = { [active[1]] = sourceID } end
             return dressPreview(cardModel, draft, overrides)
         end)
-        status:SetText(opened and "Alt + ЛКМ по предмету в MogIt — примерить вариант." or "Для этой ячейки каталог недоступен.")
-    end)
+        SetNote(opened and "Alt + ЛКМ по предмету в MogIt — примерить вариант." or "Для этой ячейки каталог недоступен.")
+    end, "primary")
+    catalog:SetHeight(28)
+    local quickLook = CreateFrame("Frame", nil, scene)
+    quickLook:SetPoint("BOTTOM", scene, "BOTTOM", 0, 88)
+    quickLook:SetSize(254, 22)
+    local function QuickHide(text, keys, x, width)
+        local action = widgets.CreateButton(quickLook, {text=text, width=width, height=22, variant="subtle", onClick=function()
+            if busy or not current then return end
+            for _, key in ipairs(keys) do setDraft("-1", key) end
+            field:SetText(draft[active[1]] or "")
+        end})
+        action:SetPoint("TOPLEFT", x, 0)
+        return action
+    end
+    local hideHeadBack = QuickHide("Без шлема и плаща", {"head", "back"}, 0, 152)
+    local hideShoulders = QuickHide("Без плеч", {"shoulders", "lshoulder"}, 158, 96)
     local function render(gear)
         for _, slot in ipairs(slots) do
             local key = slot[1]
@@ -506,11 +599,14 @@ function ns.CreateDisplayWardrobe(frame)
         end
         draft.previewSources = gear and gear.previewSources
         selectSlot(active)
+        if updateDraftPresentation then updateDraftPresentation() end
         schedulePreview()
     end
-    local function refresh(note, wornSlot)
+    local function refresh(note, wornSlot, failed)
         busy = true
-        status:SetText("Чтение экипировки…")
+        pendingItemNames = {}
+        if updateDraftPresentation then updateDraftPresentation() end
+        SetNote("Чтение экипировки…")
         readGear(function(gear, err)
             local previous = current
             busy, current = false, gear
@@ -525,7 +621,8 @@ function ns.CreateDisplayWardrobe(frame)
                 end
             end
             render(view)
-            status:SetText(err or note or "Показан текущий облик.")
+            SetNote(err or note or "Показан текущий облик.", (err or failed) and "error" or "success")
+            if wornSlot and wornSlot ~= "" and not err then updateDraftPresentation() end
         end)
     end
     -- MogIt calls this when the wardrobe has been initialized. Before that it uses
@@ -539,13 +636,14 @@ function ns.CreateDisplayWardrobe(frame)
             or type(variant) ~= "number" or variant < 0 or variant > 65535 or variant % 1 ~= 0 then return false end
         if busy then ns.Print("Дождитесь ответа сервера по экипировке."); return false end
         busy = true
+        if updateDraftPresentation then updateDraftPresentation() end
         request(("display %s %d v%d"):format(key, item, variant), function(lines, err)
             local failure = err or (lines and lines[1])
             local note = failure or ("Надето: " .. slotLabel .. " (" .. item .. ":" .. variant .. ").")
             ns.Print(note)
             if frame:IsVisible() then
                 -- Keep other draft edits. On rejection also keep the target draft.
-                refresh(note, failure and "" or key)
+                refresh(note, failure and "" or key, failure)
             else
                 busy = false
             end
@@ -563,21 +661,22 @@ function ns.CreateDisplayWardrobe(frame)
             if current[key] and changed then
                 local id, variant = appearance(value)
                 if not id then
-                    status:SetText("Проверьте значение в поле «" .. slot[2] .. "»."); return
+                    SetNote("Проверьте значение в поле «" .. slot[2] .. "»."); return
                 end
                 changes[#changes+1] = { key, id .. (variant and (" v" .. variant) or ""), slot[2] }
                 if key == "shoulders" then primaryChanged = true end
             end
         end
-        if #changes == 0 then status:SetText("Этот облик уже надет."); return end
+        if #changes == 0 then SetNote("Этот облик уже надет."); return end
         busy = true
+        if updateDraftPresentation then updateDraftPresentation() end
         local function nextSlot(i)
             local change = changes[i]
             if not change then refresh("Облик обновлён по данным сервера."); return end
-            status:SetText("Применение: " .. change[3])
+            SetNote("Применение: " .. change[3])
             request("display " .. change[1] .. " " .. change[2], function(lines, err)
                 if err or lines[1] then
-                    refresh(change[3] .. " — " .. (err or lines[1])); return
+                    refresh(change[3] .. " — " .. (err or lines[1]), nil, true); return
                 end
                 nextSlot(i+1)
             end)
@@ -586,14 +685,14 @@ function ns.CreateDisplayWardrobe(frame)
             if not gear then
                 busy, current = false, nil
                 render(nil)
-                status:SetText(err)
+                SetNote(err, "error")
                 return
             end
             for _, slot in ipairs(slots) do
                 if gear[slot[1]] ~= current[slot[1]] then
                     busy, current = false, gear
                     render(gear)
-                    status:SetText("Экипировка изменилась. Проверьте наряд и примените снова.")
+                    SetNote("Экипировка изменилась. Проверьте наряд и примените снова.")
                     return
                 end
             end
@@ -603,9 +702,9 @@ function ns.CreateDisplayWardrobe(frame)
     NobleNextCharDB = NobleNextCharDB or {}
     NobleNextCharDB.displayOutfits = NobleNextCharDB.displayOutfits or {}
     local outfits = NobleNextCharDB.displayOutfits
-    label(inspector, "Мои наряды", 12, -179, "GameFontNormal")
-    local nameBox = widgets.CreateEditBox(inspector, {width=196})
-    nameBox:SetPoint("TOPLEFT", 12, -236)
+    label(inspector, "Мои наряды", 12, -256, "GameFontNormal")
+    local nameBox = widgets.CreateEditBox(inspector, {width=220, clearable=true})
+    nameBox:SetPoint("TOPLEFT", 12, -314)
     nameBox:SetMaxLetters(32)
     local placeholder = nameBox:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     placeholder:SetPoint("LEFT", 6, 0)
@@ -622,28 +721,36 @@ function ns.CreateDisplayWardrobe(frame)
         selected = name
         nameBox:SetText(name)
         render(outfits[name])
-        status:SetText("Примерка: " .. name)
+        SetNote("Примерка: " .. name)
+        updateDraftPresentation()
         return true
     end, dressPreview)
-    button(inspector, "Выберите наряд", 12, -202, 196, function()
+    chooseOutfit = button(inspector, "Выберите наряд", 12, -282, 220, function()
         if current and not busy then picker:Toggle() end
-    end)
-    local confirm = widgets.CreateButton(scene, {
-        text = "Применить", width = 145, height = 27, style = "primary", onClick = apply,
+    end, "secondary")
+    confirm = widgets.CreateButton(scene, {
+        text = "Применить", width = 160, height = 30, variant = "primary", onClick = apply,
     })
     confirm:SetFrameLevel(model:GetFrameLevel() + 1)
     confirm:SetPoint("BOTTOM", scene, "BOTTOM", 0, 51)
     local reload = button(inspector, "Обновить", 0, 0, 86, function() if not busy then refresh() end end)
     reload:ClearAllPoints()
     reload:SetPoint("TOPRIGHT", -8, -3)
-    button(inspector, "Сохранить надетое", 12, -264, 196, function()
+    saveOutfit = button(inspector, "Сохранить надетое", 12, -346, 220, function()
         if busy then return end
         local name = strtrim(nameBox:GetText())
-        if name == "" or name:find("[|%c]") then status:SetText("Введите название наряда."); return end
+        if name == "" then
+            local number = 1
+            while outfits["Наряд #" .. number] do number = number + 1 end
+            name = "Наряд #" .. number
+            nameBox:SetText(name)
+        end
+        if name:find("[|%c]") then SetNote("Введите название наряда."); return end
         busy = true
+        if updateDraftPresentation then updateDraftPresentation() end
         readGear(function(gear, err)
             busy = false
-            if not gear then status:SetText(err); return end
+            if not gear then updateDraftPresentation(); SetNote(err, "error"); return end
             -- Keep exact sources even for colors that were equipped without using MogIt.
             local sources = {}
             for _, slot in ipairs(slots) do
@@ -664,18 +771,65 @@ function ns.CreateDisplayWardrobe(frame)
             current, selected, outfits[name] = gear, name, gear
             render(gear)
             picker:Refresh(selected)
-            status:SetText("Сохранён наряд «" .. name .. "».")
+            SetNote("Сохранён наряд «" .. name .. "».")
         end)
-    end)
-    button(inspector, "Удалить наряд", 12, -291, 196, function()
+    end, "primary")
+    deleteOutfit = button(inspector, "Удалить наряд", 12, -378, 220, function()
         if busy or not selected then return end
         outfits[selected], selected = nil, nil
         nameBox:SetText("")
         picker:Refresh(selected)
         if current then render(current) end
-        status:SetText("Наряд удалён из коллекции.")
-    end)
+        SetNote("Наряд удалён из коллекции.")
+    end, "danger")
+    applyGlow = CreateFrame("Frame", nil, confirm, "BackdropTemplate")
+    applyGlow:SetPoint("TOPLEFT", -2, 2)
+    applyGlow:SetPoint("BOTTOMRIGHT", 2, -2)
+    applyGlow:SetBackdrop({edgeFile="Interface\\Buttons\\WHITE8X8", edgeSize=1})
+    applyGlow:SetBackdropBorderColor(0.90, 0.72, 0.30, 1)
+    applyGlow:EnableMouse(false)
+    local pulse
+    if applyGlow.CreateAnimationGroup then
+        pulse = applyGlow:CreateAnimationGroup()
+        pulse:SetLooping("REPEAT")
+        for order, alpha in ipairs({{0.4, 1}, {1, 0.4}}) do
+            local animation = pulse:CreateAnimation("Alpha")
+            animation:SetFromAlpha(alpha[1])
+            animation:SetToAlpha(alpha[2])
+            animation:SetDuration(0.7)
+            animation:SetOrder(order)
+        end
+    end
+    local hadChanges = false
+    updateDraftPresentation = function()
+        local changed, count = false, 0
+        if current then
+            for _, slot in ipairs(slots) do
+                if current[slot[1]] and draft[slot[1]] ~= current[slot[1]] then changed = true; break end
+            end
+        end
+        for _ in pairs(outfits) do count = count + 1 end
+        chooseOutfit:SetText("Выберите наряд (" .. count .. ")")
+        chooseOutfit:SetEnabledEx(not busy and current ~= nil)
+        saveOutfit:SetEnabledEx(not busy)
+        deleteOutfit:SetEnabledEx(not busy and selected ~= nil and outfits[selected] ~= nil)
+        confirm:SetEnabledEx(not busy and changed)
+        hideHeadBack:SetEnabledEx(not busy and current ~= nil)
+        hideShoulders:SetEnabledEx(not busy and current ~= nil)
+        applyGlow:SetShown(not busy and changed)
+        if pulse then
+            if changed and not busy and frame:IsVisible() then pulse:Play() else pulse:Stop() end
+        end
+        if not busy and changed then
+            SetNote("|cffffd100Есть неприменённые изменения в черновике|r", "warning")
+        elseif hadChanges and status:GetText() == "|cffffd100Есть неприменённые изменения в черновике|r" then
+            SetNote("Показан текущий облик.", "success")
+        end
+        hadChanges = changed
+    end
+    updateDraftPresentation()
     frame:HookScript("OnHide", function()
+        if pulse then pulse:Stop() end
         closeCatalog()
         needsData, retryCount = false, 0
         if retryTimer then retryTimer:Cancel(); retryTimer = nil end

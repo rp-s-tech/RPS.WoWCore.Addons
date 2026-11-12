@@ -3,6 +3,111 @@ local Theme = Lib.Theme
 local Layout = Lib.Layout
 local Resize = Lib.Resize
 local Window = Lib.Window
+local LOGO = "Interface\\AddOns\\NobleNext\\Assets\\LogoMip"
+local responsiveWindows = setmetatable({}, {__mode="k"})
+
+local function ScreenScale(frame)
+    if frame.GetEffectiveScale and UIParent.GetEffectiveScale then
+        return frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    end
+    return frame.GetScale and frame:GetScale() or 1
+end
+
+-- GetLeft/GetTop use the frame's units, not UIParent's units.
+local function AnchorTopLeft(frame, left, top)
+    if not left or not top or not UIParent.GetLeft or not UIParent.GetTop then return end
+    local scale = ScreenScale(frame)
+    frame:ClearAllPoints()
+    frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT",
+        left - (UIParent:GetLeft() or 0) / scale,
+        top - (UIParent:GetTop() or 0) / scale)
+end
+
+function Window.GetPreferences()
+    return Window.preferencesProvider and Window.preferencesProvider() or {}
+end
+
+function Window.GetDensity()
+    local mode = Window.GetPreferences().densityMode or "auto"
+    if mode ~= "auto" then return mode end
+    local w, h = UIParent:GetWidth(), UIParent:GetHeight()
+    if h < 768 or w < 1100 then return "compact" end
+    return w >= 2200 and "spacious" or "standard"
+end
+
+function Window.ApplyResponsiveScale(frame, options, fitOnly)
+    options = options or responsiveWindows[frame] or {}
+    if not frame.SetScale or not UIParent then return end
+    if frame._nnFitting then return end
+    frame._nnFitting = true
+    local prefs = Window.GetPreferences()
+    if options.main and not fitOnly and not prefs.windowUserSized and frame.SetWidth then
+        local mode = Window.GetDensity()
+        frame:SetWidth(mode == "spacious" and 1060 or mode == "compact" and 900 or 960)
+    end
+    local w, h = frame:GetWidth(), frame:GetHeight()
+    local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
+    if w > 0 and h > 0 and sw > 24 and sh > 24 then
+        local requested = options.mapper and (prefs.miniWindowScale or 0.85) or (prefs.mainWindowScale or 1)
+        local margin = Window.GetDensity() == "compact" and 0.92 or 1
+        local scale = math.min(requested, (sw - 24) * margin / w, (sh - 24) * margin / h)
+        local owner = options.owner
+        local docked = owner and owner.dock and not owner.userMoved
+        local oldScale = ScreenScale(frame)
+        local left = frame.GetLeft and frame:GetLeft()
+        local top = frame.GetTop and frame:GetTop()
+        frame:SetScale(scale)
+        if not docked and oldScale ~= ScreenScale(frame) and left and top then
+            local ratio = oldScale / ScreenScale(frame)
+            AnchorTopLeft(frame, left * ratio, top * ratio)
+        end
+        frame:SetClampedToScreen(true)
+        if docked then
+            owner:DockTo(owner.dock.anchor, owner.dock.side, owner.dock.x, owner.dock.y)
+        elseif frame.GetLeft and frame.GetRight and frame.GetTop and frame.GetBottom then
+            local left, right, top, bottom = frame:GetLeft(), frame:GetRight(), frame:GetTop(), frame:GetBottom()
+            if left and right and top and bottom and
+                (left * scale < 12 or right * scale > sw - 12 or bottom * scale < 12 or top * scale > sh - 12) then
+                frame:ClearAllPoints()
+                frame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+            end
+        end
+    end
+    if options.scaleButton then options.scaleButton:SetText(math.floor((prefs.miniWindowScale or 0.85)*100+0.5).."%") end
+    frame._nnFitting = nil
+end
+
+function Window.RefreshResponsive(resetPositions)
+    for frame, options in pairs(responsiveWindows) do
+        if resetPositions then
+            frame:ClearAllPoints()
+            frame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+            if options.owner then options.owner.userMoved = false end
+        end
+        Window.ApplyResponsiveScale(frame, options)
+    end
+    -- All neighbours must have their final scale before choosing the docking side.
+    for _, options in pairs(responsiveWindows) do
+        local owner = options.owner
+        if owner and owner.dock and not owner.userMoved then
+            local dock = owner.dock
+            owner:DockTo(dock.anchor, dock.side, dock.x, dock.y)
+        end
+    end
+end
+
+local function TrackResponsive(frame, options)
+    responsiveWindows[frame] = options
+    if frame.RegisterEvent and frame.HookScript then
+        frame:RegisterEvent("DISPLAY_SIZE_CHANGED")
+        frame:RegisterEvent("UI_SCALE_CHANGED")
+        frame:HookScript("OnEvent", function(_, event)
+            if event == "DISPLAY_SIZE_CHANGED" or event == "UI_SCALE_CHANGED" then Window.ApplyResponsiveScale(frame) end
+        end)
+        frame:HookScript("OnShow", function() Window.ApplyResponsiveScale(frame) end)
+        frame:HookScript("OnSizeChanged", function() Window.ApplyResponsiveScale(frame, nil, true) end)
+    end
+end
 
 --- Create a generic resizable window with optional sidebar slot.
 --- options:
@@ -56,6 +161,19 @@ function Window.Create(options)
     local g = Theme.COLORS.goldRaw
     titleFS:SetTextColor(g.r, g.g, g.b)
     titleFS:SetPoint("TOP", frame, "TOP", 0, Theme.PAD.titleY)
+    local titleGlow = frame:CreateTexture(nil, "BACKGROUND")
+    titleGlow:SetSize(240, 24)
+    titleGlow:SetPoint("CENTER", titleFS, "CENTER", 0, 0)
+    if Theme.SetSolid then Theme.SetSolid(titleGlow, 0.85, 0.65, 0.25, 0.12) end
+    if titleGlow.SetGradient and CreateColor then
+        titleGlow:SetColorTexture(1, 1, 1)
+        titleGlow:SetGradient("VERTICAL", CreateColor(0.85, 0.65, 0.25, 0), CreateColor(0.85, 0.65, 0.25, 0.16))
+    end
+
+    local logo = frame:CreateTexture(nil, "ARTWORK")
+    logo:SetTexture(options.icon or LOGO)
+    logo:SetSize(22, 22)
+    logo:SetPoint("RIGHT", titleFS, "LEFT", -6, 0)
 
     local closeBtn = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
     closeBtn:SetSize(24, 24)
@@ -73,7 +191,7 @@ function Window.Create(options)
     if Lib.HasPanelDragBar() then
         local drag = CreateFrame("Frame", nil, frame, "PanelDragBarTemplate")
         drag:SetPoint("TOPLEFT", frame, "TOPLEFT", 8, -8)
-        drag:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -140, -8)
+        drag:SetPoint("TOPRIGHT", frame, "TOPRIGHT", options.onSettings and -184 or -140, -8)
         drag:SetHeight(24)
         if PanelDragBarMixin and PanelDragBarMixin.Init then
             PanelDragBarMixin.Init(drag, frame)
@@ -129,17 +247,15 @@ function Window.Create(options)
         })
     end
 
-    local minimizeBtn = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-    minimizeBtn:SetSize(24, 20)
+    local minimizeBtn = Lib.Widgets.CreateButton(frame, { text = "-", width = 24, height = 20, variant = "secondary" })
     minimizeBtn:SetPoint("RIGHT", closeBtn, "LEFT", -2, 0)
-    minimizeBtn:SetText("_")
 
     local popoutBtn
     if type(options.onPopout) == "function" then
-        popoutBtn = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-        popoutBtn:SetSize(88, 20)
+        popoutBtn = Lib.Widgets.CreateButton(frame, {
+            text = options.popoutText or "Мини-окно", width = 88, height = 20, variant = "secondary",
+        })
         popoutBtn:SetPoint("RIGHT", minimizeBtn, "LEFT", -4, 0)
-        popoutBtn:SetText(options.popoutText or "Мини-окно")
         popoutBtn:SetScript("OnClick", function()
             options.onPopout()
         end)
@@ -168,6 +284,13 @@ function Window.Create(options)
         minimized = false,
         expandedHeight = height,
     }
+    TrackResponsive(frame, {main=options.name == "NobleNextFrame", owner=shell})
+    if type(options.onSettings) == "function" then
+        local settings = Lib.Widgets.CreateButton(frame, {text="...", width=24, height=20, onClick=options.onSettings})
+        settings:SetPoint("RIGHT", popoutBtn or minimizeBtn, "LEFT", -4, 0)
+        if Lib.Widgets.SetActionIcon then Lib.Widgets.SetActionIcon(settings, "Settings", {size=22, title="Настройки интерфейса"}) end
+        shell.settingsBtn = settings
+    end
 
     function shell:SetMinimized(minimized)
         minimized = minimized and true or false
@@ -188,7 +311,7 @@ function Window.Create(options)
             if sidebar then sidebar:Show() end
             if content then content:Show() end
             if frame._nnResizeGrip then frame._nnResizeGrip:Show() end
-            minimizeBtn:SetText("_")
+            minimizeBtn:SetText("-")
         end
         if left and top and UIParent and UIParent.GetLeft and UIParent.GetTop then
             local pLeft = UIParent:GetLeft() or 0
@@ -290,11 +413,11 @@ function Window.CreateMini(options)
     end
 
     local iconTex
-    if options.icon and frame.CreateTexture then
+    if frame.CreateTexture then
         iconTex = frame:CreateTexture(nil, "ARTWORK")
-        if iconTex.SetSize then iconTex:SetSize(16, 16) end
+        if iconTex.SetSize then iconTex:SetSize(20, 20) end
         if iconTex.SetPoint then iconTex:SetPoint("TOPLEFT", frame, "TOPLEFT", 8, -7) end
-        if iconTex.SetTexture then iconTex:SetTexture(options.icon) end
+        if iconTex.SetTexture then iconTex:SetTexture(options.icon or LOGO) end
         if iconTex.SetTexCoord then iconTex:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
     end
 
@@ -304,23 +427,21 @@ function Window.CreateMini(options)
     titleFS:SetTextColor(g.r, g.g, g.b)
     titleFS:SetJustifyH("LEFT")
     if titleFS.SetWordWrap then titleFS:SetWordWrap(false) end
-    titleFS:SetPoint("TOPLEFT", frame, "TOPLEFT", options.icon and 28 or 10, -7)
+    titleFS:SetPoint("TOPLEFT", frame, "TOPLEFT", 33, -10)
 
     local closeBtn = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
     closeBtn:SetSize(22, 22)
     closeBtn:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -3, -3)
 
-    local minimizeBtn = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-    minimizeBtn:SetSize(20, 20)
+    local minimizeBtn = Lib.Widgets.CreateButton(frame, { text = "-", width = 20, height = 20, variant = "secondary" })
     minimizeBtn:SetPoint("RIGHT", closeBtn, "LEFT", -2, 0)
-    minimizeBtn:SetText("-")
 
     local headerBtn
     if options.headerButtonText and type(options.onHeaderButton) == "function" then
-        headerBtn = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-        headerBtn:SetSize(options.headerButtonWidth or 62, 20)
+        headerBtn = Lib.Widgets.CreateButton(frame, {
+            text = options.headerButtonText, width = options.headerButtonWidth or 62, height = 20, variant = "secondary",
+        })
         headerBtn:SetPoint("RIGHT", minimizeBtn, "LEFT", -3, 0)
-        headerBtn:SetText(options.headerButtonText)
         headerBtn:SetScript("OnClick", options.onHeaderButton)
         if options.headerButtonTooltip and headerBtn.HookScript then
             headerBtn:HookScript("OnEnter", function(self)
@@ -355,17 +476,27 @@ function Window.CreateMini(options)
         expandedHeight = height,
         userMoved = false,
     }
+    local responsive = {mapper=options.mapper == true, owner=mini}
+    TrackResponsive(frame, responsive)
+    if options.mapper then
+        local scaleButton = Lib.Widgets.CreateButton(frame, {text="85%", width=36, height=18})
+        scaleButton:SetPoint("RIGHT", headerBtn or minimizeBtn, "LEFT", -3, 0)
+        titleFS:SetPoint("RIGHT", scaleButton, "LEFT", -4, 0)
+        scaleButton:SetScript("OnClick", function()
+            if Window.setMiniScale then
+                local value = Window.GetPreferences().miniWindowScale or 0.85
+                Window.setMiniScale(value == 0.85 and 1 or 0.85)
+            end
+        end)
+        responsive.scaleButton = scaleButton
+    end
 
     local function FireDragStop()
         mini.userMoved = true
+        mini.dock = nil
         local top = frame.GetTop and frame:GetTop()
         local left = frame.GetLeft and frame:GetLeft()
-        if left and top and UIParent and UIParent.GetLeft and UIParent.GetTop then
-            local pLeft = UIParent:GetLeft() or 0
-            local pTop = UIParent:GetTop() or 0
-            frame:ClearAllPoints()
-            frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", left - pLeft, top - pTop)
-        end
+        AnchorTopLeft(frame, left, top)
         if type(options.onDragStop) == "function" then
             options.onDragStop(mini)
         end
@@ -402,6 +533,7 @@ function Window.CreateMini(options)
         if self.minimized == minimized then return end
         local top = frame.GetTop and frame:GetTop()
         local left = frame.GetLeft and frame:GetLeft()
+        local oldScale = ScreenScale(frame)
         if minimized then
             self.expandedHeight = frame:GetHeight() or height
             self.minimized = true
@@ -414,11 +546,11 @@ function Window.CreateMini(options)
             body:Show()
             minimizeBtn:SetText("-")
         end
-        if left and top and UIParent and UIParent.GetLeft and UIParent.GetTop then
-            local pLeft = UIParent:GetLeft() or 0
-            local pTop = UIParent:GetTop() or 0
-            frame:ClearAllPoints()
-            frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", left - pLeft, top - pTop)
+        if self.dock and not self.userMoved then
+            self:DockTo(self.dock.anchor, self.dock.side, self.dock.x, self.dock.y)
+        else
+            local ratio = oldScale / ScreenScale(frame)
+            AnchorTopLeft(frame, left and left * ratio, top and top * ratio)
         end
     end
 
@@ -478,6 +610,7 @@ function Window.CreateMini(options)
         side = side or "RIGHT"
         offsetX = offsetX or 6
         offsetY = offsetY or 0
+        self.dock = {anchor=anchorFrame, side=side, x=offsetX, y=offsetY}
         frame:ClearAllPoints()
         if side == "LEFT" then
             frame:SetPoint("TOPRIGHT", target, "TOPLEFT", -math.abs(offsetX), offsetY)
@@ -487,7 +620,8 @@ function Window.CreateMini(options)
             local right = target.GetRight and target:GetRight()
             local screenW = UIParent and UIParent.GetWidth and UIParent:GetWidth()
             local currentWidth = frame:GetWidth()
-            if right and screenW and (right + currentWidth + math.abs(offsetX) > screenW) then
+            if right and screenW and (right * ScreenScale(target) +
+                (currentWidth + math.abs(offsetX)) * ScreenScale(frame) > screenW) then
                 frame:SetPoint("TOPRIGHT", target, "TOPLEFT", -math.abs(offsetX), offsetY)
             else
                 frame:SetPoint("TOPLEFT", target, "TOPRIGHT", math.abs(offsetX), offsetY)

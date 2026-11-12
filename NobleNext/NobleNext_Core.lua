@@ -90,12 +90,11 @@ function ns.CreateNGSection(parent, titleText, width, height)
     return NNL.Widgets.CreateSectionLegacy(parent, titleText, width, height)
 end
 
-function ns.CreateNGButton(parent, text, width, height)
-    return NNL.Widgets.CreateButton(parent, {
-        text = text,
-        width = width,
-        height = height,
-    })
+function ns.CreateNGButton(parent, text, width, height, options)
+    local config = {}
+    for key, value in pairs(options or {}) do config[key] = value end
+    config.text, config.width, config.height = text, width, height
+    return NNL.Widgets.CreateButton(parent, config)
 end
 
 function ns.CreateNGIconButton(parent, name, width, height)
@@ -110,8 +109,8 @@ function ns.CreateNGLabel(parent, text, outline)
     return NNL.Widgets.CreateLabel(parent, { text = text, outline = outline })
 end
 
-function ns.CreateNGEditBox(parent, name, width, height)
-    return NNL.Widgets.CreateEditBoxLegacy(parent, name, width, height)
+function ns.CreateNGEditBox(parent, name, width, height, options)
+    return NNL.Widgets.CreateEditBoxLegacy(parent, name, width, height, options)
 end
 
 function ns.CreateNGTab(parent, text, index, onClick)
@@ -139,7 +138,7 @@ ns.NNL = NNL
 -- Saved variables / UI layout schema
 -- ---------------------------------------------------------------------------
 local LAYOUT_VERSION = 3
-local SIDEBAR_W = 180
+local SIDEBAR_W = 194
 local DEFAULT_W, DEFAULT_H = 960, 620
 local MIN_W, MIN_H = 820, 500 -- post-migration: enlarge + shrink (wider sidebar)
 local MAX_W, MAX_H = 1400, 900
@@ -210,6 +209,7 @@ end)
 
 function ns.ResetLayout()
     EnsureDB()
+    NobleNextDB.ui.windowUserSized = false
     NobleNextDB.ui.window = DefaultWindow()
     if ns._shell and ns._shell.frame then
         local win = NobleNextDB.ui.window
@@ -217,6 +217,7 @@ function ns.ResetLayout()
         ns._shell.frame:SetSize(win.width, win.height)
         ns._shell.frame:SetPoint(win.point, UIParent, win.relativePoint, win.x, win.y)
     end
+    if NNL.Window.RefreshResponsive then NNL.Window.RefreshResponsive() end
     ns.Print("Размер окна сброшен (/nn resetlayout).")
 end
 
@@ -251,6 +252,7 @@ local MODULE_DEFAULTS = {
     ["Армия"] = { id = "army", order = 310, group = "creatures", groupOrder = 30, groupLabel = "Существа", icon = "Interface/AddOns/NobleNext/Assets/Icons/Army", slash = "/nnarmy" },
     ["Спутник"] = { id = "pet", order = 320, group = "creatures", groupOrder = 30, groupLabel = "Существа", icon = "Interface/AddOns/NobleNext/Assets/Icons/Whistle", slash = "/nnpet" },
     ["Вейпоинты"] = { title = "Маршруты", id = "waypoints", order = 330, group = "creatures", groupOrder = 30, groupLabel = "Существа", icon = "Interface/AddOns/NobleNext/Assets/Icons/Route", slash = "/nnwaypoints" },
+    ["Точки маршрута"] = { id = "Точки_маршрута", order = 335, group = "creatures", groupOrder = 30, groupLabel = "Существа", icon = "Interface/AddOns/NobleNext/Assets/Icons/Route" },
     ["Мастер"] = { id = "master", order = 400, group = "director", groupOrder = 40, groupLabel = "Режиссёр", icon = "Interface/AddOns/NobleNext/Assets/Icons/Rulebook", slash = "/nnmaster" },
     ["Команды"] = { id = "commands", order = 410, group = "director", groupOrder = 40, groupLabel = "Режиссёр", icon = "Interface/AddOns/NobleNext/Assets/Icons/Info", slash = "/nn commands" },
     ["Трансмог"] = { id = "transmog", order = 500, group = "client", groupOrder = 50, groupLabel = "Клиент", icon = "Interface/AddOns/NobleNext/Assets/Icons/Equipment", slash = "/nn transmog" },
@@ -468,6 +470,12 @@ local function PersistWindow()
     if not shell or not shell.frame then return end
     EnsureDB()
     local f = shell.frame
+    local anchor, relative, relativeAnchor, offsetX, offsetY = f:GetPoint(1)
+    if relative == nil or relative == UIParent then
+        NobleNextDB.ui.window = ValidateWindow({width=f:GetWidth(), height=f:GetHeight(),
+            point=anchor, relativePoint=relativeAnchor, x=offsetX, y=offsetY})
+        return
+    end
     -- Normalize to TOPLEFT/UIParent so clamp/drag never restore a bad relativeTo.
     local left = f:GetLeft()
     local top = f:GetTop()
@@ -538,10 +546,12 @@ local function BuildShell()
             NotifyContentResize()
         end,
         onResizeStop = function()
+            NobleNextDB.ui.windowUserSized = true
             PersistWindow()
             NotifyContentResize()
         end,
         popoutText = "Мини-окно",
+        onSettings = function() if ns.OpenUISettings then ns.OpenUISettings() end end,
         onPopout = function()
             if currentModuleId then
                 ns.PopoutModule(currentModuleId)
@@ -880,6 +890,8 @@ local function NobleNextSlashHandler(msg)
         elseif action == "lock" then launcher:SetEditMode(false)
         elseif action == "edit" then launcher:OpenSettings()
         else ns.Print("Иконка: /nn minimap reset, /nn minimap lock, /nn minimap edit.") end
+    elseif cmd == "scale" or cmd == "settings" then
+        if ns.OpenUISettings then ns.OpenUISettings() end
     elseif cmd == "status" then
         if rest:lower()=="retry" then
             if not ns.Access.Request() then

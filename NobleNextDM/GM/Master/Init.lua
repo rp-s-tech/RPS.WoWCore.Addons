@@ -40,13 +40,15 @@ if ns.Subscribe then
 end
 
 local CHAT_STATES = {
-    { name = "Реплика NPC",           id = 1 },
-    { name = "Реплика NPC с жестом",  id = 2 },
-    { name = "Действие NPC",          id = 3 },
-    { name = "Крик NPC",              id = 4 },
-    { name = "Объявление",            id = 5 },
-    { name = "Сообщение от NPC",       id = 6 },
+    { name = "Реплика NPC",           id = 1, short = "Реплика", icon = "Talk" },
+    { name = "Реплика NPC с жестом",  id = 2, short = "С жестом", icon = "Forward" },
+    { name = "Действие NPC",          id = 3, short = "Действие", icon = "Run" },
+    { name = "Крик NPC",              id = 4, short = "Крик", icon = "Talk" },
+    { name = "Объявление",            id = 5, short = "Объявление", icon = "Info" },
+    { name = "Сообщение от NPC",      id = 6, short = "Диалог", icon = "NPC" },
 }
+local chatHistory = {}
+local HISTORY_LIMIT = 7
 
 local NPC_STATES = {
     { name = "Стоит",          id = 0 },
@@ -135,7 +137,11 @@ local function InitMasterModule(parent)
             ns.SetNGTabSelected(btn, btn.tabName == name)
         end
         CurrentTab = name
+        if name == "chat" and Tabs.chat.scroll.SetVerticalScroll then Tabs.chat.scroll:SetVerticalScroll(0) end
     end
+    f:HookScript("OnShow", function()
+        if CurrentTab == "chat" and Tabs.chat.scroll.SetVerticalScroll then Tabs.chat.scroll:SetVerticalScroll(0) end
+    end)
 
     local function CreateTabButton(text, tabName, x)
         local btn = ns.CreateNGTab(f, text, tabName, function() ShowTab(tabName) end)
@@ -158,6 +164,7 @@ local function InitMasterModule(parent)
         local tf = CreateFrame("Frame", nil, scroll)
         tf:SetWidth(600)
         tf:SetHeight(620)
+        tf:SetPoint("TOPLEFT", scroll, "TOPLEFT", 0, 0)
         scroll:SetScrollChild(tf)
         host:HookScript("OnSizeChanged", function(_, w)
             if w and w > 60 then
@@ -180,8 +187,10 @@ local function InitMasterModule(parent)
     -- -----------------------------------------------------------------------
     local ChatTab = CreateTabFrame("chat")
 
-    local ChatSection = CreateSection(ChatTab, "Речь и сообщения", 620, 150)
+    local ChatSection = CreateSection(ChatTab, "Речь и сообщения", 620, 234)
     ChatSection:SetPoint("TOPLEFT", ChatTab, "TOPLEFT", 0, 0)
+    ChatSection:SetPoint("TOPRIGHT", ChatTab, "TOPRIGHT", 0, 0)
+    ChatSection:Show()
 
     local ChatLabel = ns.CreateNGLabel(ChatSection, "Текст:")
     ChatLabel:SetPoint("TOPLEFT", ChatSection, "TOPLEFT", 10, -28)
@@ -189,7 +198,6 @@ local function InitMasterModule(parent)
     -- Multiline EditBox height follows its text, so keep the visible border on
     -- a separate fixed viewport instead of the automatically shrinking edit.
     local ChatHost = CreateFrame("Frame", nil, ChatSection, "BackdropTemplate")
-    ChatHost:SetHeight(60)
     ChatHost:SetPoint("TOPLEFT", ChatSection, "TOPLEFT", 10, -42)
     ChatHost:SetPoint("TOPRIGHT", ChatSection, "TOPRIGHT", -10, -42)
     ns.NNL.Theme.Apply(ChatHost, "input")
@@ -204,7 +212,19 @@ local function InitMasterModule(parent)
     ChatBox:SetAltArrowKeyMode(false)
     ChatBox:SetFontObject("GameFontHighlight")
     ChatBox:SetWidth(math.max(1, ChatScroll:GetWidth()))
-    ChatBox:SetMaxLetters(350)
+    ChatBox:SetPoint("TOPLEFT", ChatScroll, "TOPLEFT", 0, 0)
+    ChatBox:SetHeight(22)
+    ChatBox:Show()
+    ChatBox:HookScript("OnSizeChanged", function(self, _, height)
+        if height and height < 22 then self:SetHeight(22) end
+    end)
+    ChatBox:SetMaxLetters(255)
+    local counter = ns.CreateNGLabel(ChatSection, "0 / 255")
+    counter:SetPoint("TOPRIGHT", ChatSection, "TOPRIGHT", -10, -28)
+    ChatBox:SetScript("OnTextChanged", function(self)
+        local _, length = (self:GetText() or ""):gsub("[^\128-\191]", "")
+        counter:SetText(length .. " / 255")
+    end)
     ChatBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     ChatBox:SetScript("OnCursorChanged", ScrollingEdit_OnCursorChanged)
     ChatBox:SetScript("OnUpdate", function(self, elapsed)
@@ -220,7 +240,7 @@ local function InitMasterModule(parent)
     local currentState = 1
     local UpdateChatOptions
     local ModeLabel = ns.CreateNGLabel(ChatSection, "Режим:")
-    ModeLabel:SetPoint("TOPLEFT", ChatSection, "TOPLEFT", 10, -118)
+    ModeLabel:SetPoint("TOPLEFT", ChatHost, "BOTTOMLEFT", 0, -13)
     local ModeDropdown = ns.NNL.Widgets.CreateDropdown(ChatSection, {
         name = "NobleNextMasterChatDropdown", width = 250, defaultText = "Режим сообщения",
         menu = function(_, root)
@@ -233,7 +253,20 @@ local function InitMasterModule(parent)
             end
         end,
     })
-    ModeDropdown:SetPoint("TOPLEFT", ChatSection, "TOPLEFT", 80, -110)
+    ModeDropdown:SetPoint("TOPLEFT", ChatHost, "BOTTOMLEFT", 70, -5)
+    local function SelectChatMode(mode)
+        currentState = mode
+        ModeDropdown:GenerateMenu()
+        UpdateChatOptions()
+    end
+    local pills = {}
+    for i, state in ipairs(CHAT_STATES) do
+        local pill = ns.CreateNGTab(ChatSection, state.short, state.id, function() SelectChatMode(state.id) end)
+        if ns.NNL.Widgets.SetActionIcon then
+            ns.NNL.Widgets.SetActionIcon(pill, state.icon, { size = 16, keepText = true, title = state.name })
+        end
+        pills[i] = pill
+    end
 
     local OptSection = CreateSection(ChatTab, "Получатели и оформление", 620, 112)
     OptSection:SetPoint("TOPLEFT", ChatSection, "BOTTOMLEFT", 0, -10)
@@ -256,14 +289,135 @@ local function InitMasterModule(parent)
     radiusHint:SetPoint("RIGHT", OptSection, "RIGHT", -10, 0)
     radiusHint:SetJustifyH("LEFT")
 
-    local SendBtn = ns.CreateNGButton(ChatTab, "Отправить", 140, 26)
+    local SendBtn = ns.CreateNGButton(ChatTab, "Отправить", 140, 26, { variant = "primary" })
     SendBtn:SetPoint("TOPLEFT", OptSection, "BOTTOMLEFT", 10, -12)
     local ChatHint = ns.CreateNGLabel(ChatTab, "")
     ChatHint:SetPoint("TOPLEFT", SendBtn, "BOTTOMLEFT", 0, -10)
     ChatHint:SetPoint("RIGHT", ChatTab, "RIGHT", -10, 0)
     ChatHint:SetJustifyH("LEFT")
     ChatHint:SetWordWrap(true)
+    local HistorySection = CreateSection(ChatTab, "Последние реплики", 620, 62)
+    HistorySection:SetPoint("TOPLEFT", ChatHint, "BOTTOMLEFT", -10, -16)
+    local historyEmpty = ns.CreateNGLabel(HistorySection, "Здесь появятся отправленные за сеанс реплики.")
+    historyEmpty:SetPoint("TOPLEFT", HistorySection, "TOPLEFT", 12, -32)
+    NobleNextCharDB = NobleNextCharDB or {}
+    NobleNextCharDB.masterSpeechPins = NobleNextCharDB.masterSpeechPins or {}
+    local pinned = NobleNextCharDB.masterSpeechPins
+    local historyRows, visibleHistory = {}, {}
+    local function RefreshHistoryEntries()
+        visibleHistory = {}
+        for _, entry in ipairs(pinned) do visibleHistory[#visibleHistory+1] = entry end
+        for _, entry in ipairs(chatHistory) do visibleHistory[#visibleHistory+1] = entry end
+    end
+    local function CreateHistoryRow(i)
+        local row = CreateFrame("Button", nil, HistorySection, "BackdropTemplate")
+        local y = -25 - (i - 1) * 28
+        row:SetPoint("TOPLEFT", HistorySection, "TOPLEFT", 8, y)
+        row:SetPoint("TOPRIGHT", HistorySection, "TOPRIGHT", -8, y)
+        row:SetHeight(26)
+        ns.NNL.Theme.Apply(row, "row")
+        row.mode = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        row.mode:SetPoint("LEFT", row, "LEFT", 7, 0)
+        row.mode:SetWidth(84)
+        row.mode:SetJustifyH("LEFT")
+        row.preview = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        row.preview:SetPoint("LEFT", row.mode, "RIGHT", 6, 0)
+        row.preview:SetPoint("RIGHT", row, "RIGHT", -94, 0)
+        row.preview:SetJustifyH("LEFT")
+        row.preview:SetWordWrap(false)
+        row:SetScript("OnEnter", function(self) ns.NNL.Theme.Apply(self, "rowSelected") end)
+        row:SetScript("OnLeave", function(self) ns.NNL.Theme.Apply(self, "row") end)
+        row:SetScript("OnClick", function()
+            local entry = visibleHistory[i]
+            if entry then
+                ChatBox:SetText(entry.text)
+                SelectChatMode(entry.mode)
+                ChatBox:SetFocus()
+            end
+        end)
+        local pin = ns.CreateNGButton(row, "Закрепить", 84, 20, {variant="subtle"})
+        pin:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+        pin:SetScript("OnClick", function()
+            local entry = visibleHistory[i]
+            if not entry then return end
+            if i <= #pinned then
+                table.remove(pinned, i)
+                table.insert(chatHistory, 1, entry)
+                while #chatHistory > HISTORY_LIMIT do table.remove(chatHistory) end
+            else
+                if #pinned >= 20 then ns.PrintError("В заготовках уже 20 реплик. Открепите ненужную."); return end
+                table.remove(chatHistory, i - #pinned)
+                pinned[#pinned+1] = entry
+            end
+            UpdateChatOptions()
+        end)
+        row.pin = pin
+        historyRows[i] = row
+        return row
+    end
+    local preview = CreateFrame("Frame", nil, ChatSection, "BackdropTemplate")
+    preview:SetPoint("BOTTOMLEFT", ChatSection, "BOTTOMLEFT", 10, 8)
+    preview:SetPoint("BOTTOMRIGHT", ChatSection, "BOTTOMRIGHT", -10, 8)
+    preview:SetHeight(24)
+    ns.NNL.Theme.Apply(preview, "input")
+    local previewText = ns.CreateNGLabel(preview, "")
+    previewText:SetPoint("LEFT", preview, "LEFT", 6, 0)
+    previewText:SetPoint("RIGHT", preview, "RIGHT", -6, 0)
+    previewText:SetWordWrap(false)
+    previewText:SetJustifyH("LEFT")
+    local function UpdatePreview()
+        local name = IsNpcTarget() and UnitName("target") or "Цель NPC"
+        if issecretvalue and issecretvalue(name) then name = nil end
+        name = tostring(name or "Цель NPC"):gsub("|", "||")
+        local text = (ChatBox:GetText() or ""):gsub("%s+", " "):gsub("|", "||")
+        local announcementColors = {"|cffbbbbbb", "|cffff0000", "|cff00ccff", "|cff93c57f",
+            "|cffFF6EB4", "|cffec9c22", "|cffc169d2"}
+        local prefixes = {
+            "|cfffffb9f"..name.." говорит: «", "|cfffffb9f"..name.." говорит: «",
+            "|cffff8040"..name.." ", "|cffff4040"..name.." кричит: «",
+            (announcementColors[tonumber(ColorBox:GetText())] or announcementColors[1]) .. "Объявление: ", "|cff66ccff"..name.." (диалог): ",
+        }
+        previewText:SetText(prefixes[currentState] .. text .. ((currentState == 1 or currentState == 2 or currentState == 4) and "»|r" or "|r"))
+    end
+    ChatBox:HookScript("OnTextChanged", UpdatePreview)
+    ColorBox:HookScript("OnTextChanged", UpdatePreview)
+    if preview.RegisterEvent then preview:RegisterEvent("PLAYER_TARGET_CHANGED") end
+    preview:SetScript("OnEvent", UpdatePreview)
+    local function LayoutChat(width)
+        local height = width < 450 and 60 or 90
+        local sizeChanged = ChatSection:GetHeight() ~= height + 178
+        ChatHost:SetHeight(height)
+        ChatSection:SetHeight(height + 178)
+        local cell = math.max(1, math.floor((math.min(width, ChatSection:GetWidth()) - 32) / 3))
+        for i, pill in ipairs(pills) do
+            pill:SetWidth(cell)
+            pill:ClearAllPoints()
+            pill:SetPoint("TOPLEFT", ChatHost, "BOTTOMLEFT", (i - 1) % 3 * (cell + 6), -34 - math.floor((i - 1) / 3) * 28)
+        end
+        if sizeChanged and UpdateChatOptions then UpdateChatOptions() end
+    end
+    LayoutChat(parent:GetWidth())
+    ChatTab:HookScript("OnSizeChanged", function(_, width)
+        LayoutChat(width)
+    end)
     UpdateChatOptions = function()
+        for i, pill in ipairs(pills) do ns.SetNGTabSelected(pill, i == currentState) end
+        UpdatePreview()
+        RefreshHistoryEntries()
+        for i = 1, #visibleHistory do
+            if not historyRows[i] then CreateHistoryRow(i) end
+        end
+        for i, row in ipairs(historyRows) do
+            local entry = visibleHistory[i]
+            row:SetShown(entry ~= nil)
+            if entry then
+                row.mode:SetText(CHAT_STATES[entry.mode].short)
+                row.pin:SetText(i <= #pinned and "Открепить" or "Закрепить")
+                row.preview:SetText((entry.text:gsub("%s+", " ")))
+            end
+        end
+        historyEmpty:SetShown(#visibleHistory == 0)
+        HistorySection:SetHeight(34 + math.max(1, #visibleHistory) * 28)
         local hasAudience, hasColor = currentState >= 5, currentState == 5
         OptSection:SetShown(hasAudience)
         RadiusLabel:SetShown(hasAudience)
@@ -288,7 +442,8 @@ local function InitMasterModule(parent)
         else
             ChatHint:SetText("Выберите NPC. Дальность реплики или крика определяет сервер; отдельный радиус здесь не используется.")
         end
-        ChatTab:SetHeight(150 + (hasAudience and OptSection:GetHeight() + 10 or 0) + 12 + 26 + 56)
+        ChatTab:SetHeight(ChatSection:GetHeight() + (hasAudience and OptSection:GetHeight() + 10 or 0)
+            + 12 + 26 + 64 + HistorySection:GetHeight())
     end
     SendBtn:SetScript("OnClick", function()
         local text = (ChatBox:GetText() or ""):match("^%s*(.-)%s*$")
@@ -316,7 +471,19 @@ local function InitMasterModule(parent)
             if not radius or not HasAudience(radius) then return end
             sent = ns.AIOHandle(AIO_HANDLER, "TalkingHeadRetranslator", text, UnitName("target") or "NPC", "", radius)
         end
-        if sent then ChatBox:SetText(""); ChatBox:ClearFocus() end
+        if sent then
+            local alreadyPinned = false
+            for _, entry in ipairs(pinned) do
+                if entry.text == text and entry.mode == currentState then alreadyPinned = true; break end
+            end
+            if not alreadyPinned then
+                table.insert(chatHistory, 1, { text = text, mode = currentState })
+                if #chatHistory > HISTORY_LIMIT then table.remove(chatHistory) end
+            end
+            ChatBox:SetText("")
+            ChatBox:ClearFocus()
+            UpdateChatOptions()
+        end
     end)
 
     -- -----------------------------------------------------------------------

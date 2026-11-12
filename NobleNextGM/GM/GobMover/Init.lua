@@ -5,6 +5,10 @@ local _, ns = ...
 local NNL = LibStub("NobleNextLib-1.0")
 
 local AIO_HANDLER = "NN_GobMover"
+local function CompactMapper()
+    local prefs = NNL.Window and NNL.Window.GetPreferences and NNL.Window.GetPreferences() or {}
+    return prefs.mapperMiniCompact ~= false
+end
 
 local activeGuid = 0
 local activeName = "?"
@@ -358,7 +362,7 @@ local function SetEditMode(mode)
         if pair.toggleBtn then
             pair.toggleBtn:SetText(editMode == "group" and "Режим: Группа" or "Режим: Объект")
             SetGobIcon(pair.toggleBtn, editMode == "group" and "Group" or "Object",
-                editMode == "group" and "Режим: группа" or "Режим: объект", 28,
+                editMode == "group" and "Режим: группа" or "Режим: объект", CompactMapper() and 24 or 28,
                 "Переключить редактирование одиночного объекта или всей группы.")
             if pair.toggleBtn.SetActiveState then
                 pair.toggleBtn:SetActiveState(true)
@@ -392,6 +396,15 @@ SyncTargetPresentation = function()
             tostring(activeServerPhaseId or 0),
             editMode == "group" and "ГРУППА" or "ОБЪЕКТ")
         or "Нажмите «Ближайший», «Радар» или выберите строку в истории / чате."
+
+    if _G.NobleNextGobMover._nameLabel then
+        local text = hasTarget and ("Цель: " .. shortTitle .. "\n" .. subInfo)
+            or (shortTitle .. ". Нажмите «Ближайший» или «Радар».")
+        _G.NobleNextGobMover._nameLabel:SetText(text)
+        if _G.NobleNextGobMover._nameLabel.SetTextColor then
+            _G.NobleNextGobMover._nameLabel:SetTextColor(hasTarget and 0.72 or 1, hasTarget and 0.88 or 0.68, hasTarget and 0.67 or 0.30)
+        end
+    end
 
     for _, lbl in ipairs(Ui.targetLabels) do
         lbl:SetText(shortTitle)
@@ -463,6 +476,36 @@ SetGobIcon = function(button, icon, title, size, detail)
     NNL.Widgets.SetActionIcon(button, gobIcons[icon] or icon, { title = title, size = size or 32, detail = detail })
 end
 
+local function GobCaption(button, text, width, envelope, shortText)
+    local caption = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    caption:SetPoint("TOP", button, "BOTTOM", 0, -2)
+    caption:SetWidth(width)
+    caption:SetHeight(12)
+    caption:SetWordWrap(false)
+    caption:SetJustifyH("CENTER")
+    caption:SetText(text)
+    if envelope then
+        local frame = CreateFrame("Frame", nil, button:GetParent())
+        frame:SetSize(width, (button.actionIconSize or button:GetHeight()) + 16)
+        button:ClearAllPoints()
+        button:SetPoint("TOP", frame, "TOP", 0, 0)
+        button.captionFrame = frame
+        button.captionLabel, button.captionText, button.captionShort = caption, text, shortText or text
+        button.captionWidth, button.captionIconSize = width, button.actionIconSize
+    end
+    return caption
+end
+
+local function HeightBadge(parent, above, offset)
+    local badge = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+    badge:SetSize(34, 20)
+    badge:SetPoint("CENTER", above, "BOTTOM", 0, offset)
+    if NNL.Theme and NNL.Theme.Apply then NNL.Theme.Apply(badge, "input") end
+    local text = ns.CreateNGLabel(badge, "Ось Z")
+    text:SetPoint("CENTER", badge, "CENTER", 0, 0)
+    return badge
+end
+
 local function CreateScaleIcon(parent, scaleBox, direction, size)
     local title = direction > 0 and "Масштаб +" or "Масштаб -"
     local button = NNL.Widgets.CreateButton(parent, { text = title })
@@ -523,16 +566,31 @@ local MiniSuite = {
 -- Reuse the common row layout: narrow palettes wrap instead of clipping.
 local function MiniRow(parent, controls, y, inset)
     inset = inset or 8
-    for _, control in ipairs(controls) do control:SetHeight(control.actionIconSize or 22) end
-    return -NNL.Layout.PlaceRow(controls, parent, inset, -y, 4, parent:GetWidth() - inset, "center") + 6
+    local row, compact = {}, CompactMapper()
+    local captionRow = controls[1] and controls[1].captionFrame
+    if captionRow and compact then inset = 4 end
+    for _, control in ipairs(controls) do
+        if control.captionFrame then
+            local size = compact and 24 or control.captionIconSize
+            NNL.Widgets.SetActionIcon(control, control.actionIconKey,
+                {size=size, title=control.actionIconTitle, detail=control.actionIconDetail})
+            local width = compact and 40 or control.captionWidth
+            control.captionFrame:SetSize(width, size + 16)
+            control.captionLabel:SetWidth(width)
+            control.captionLabel:SetText(compact and control.captionShort or control.captionText)
+        end
+        control:SetHeight(control.actionIconSize or 22)
+        row[#row+1] = control.captionFrame or control
+    end
+    return -NNL.Layout.PlaceRow(row, parent, inset, -y, captionRow and compact and 2 or 4, parent:GetWidth() - inset, "center") + 6
 end
 
 local function FitMiniSections(win, sections, footer)
     local body = win:GetContent()
     local lastWidth, arranging
-    function win:Relayout()
+    function win:Relayout(force)
         local width = body:GetWidth()
-        if arranging or width <= 0 or width == lastWidth then return end
+        if arranging or width <= 0 or (not force and width == lastWidth) then return end
         arranging, lastWidth = true, width
         local y = 6
         for _, section in ipairs(sections) do
@@ -604,6 +662,7 @@ local function EnsureMiniInspector()
 
     local win = NNL.Window.CreateMini({
         name = "NobleNextGobMiniInspector",
+        mapper = true,
         title = "Инспектор и спавн GO",
         icon = "Interface\\Icons\\inv_misc_enggizmos_swissarmy",
         width = 300,
@@ -757,10 +816,14 @@ local function EnsureMiniInspector()
     local radarBtn = MakeGobBtn(spawnSec, "Радар объектов", 40, 40, nil, PickNearbyGo)
     SetGobIcon(radarBtn, "Radar", "Радар объектов рядом", 40,
         "Объекты текущей фазы в радиусе 50 метров. Выбор меняет текущую цель.")
-    local lookupLabel = ns.CreateNGLabel(spawnSec, "Поиск")
-    lookupLabel:SetPoint("TOP", lookupBtn, "BOTTOM", 0, -1)
-    local radarLabel = ns.CreateNGLabel(spawnSec, "Радар")
-    radarLabel:SetPoint("TOP", radarBtn, "BOTTOM", 0, -1)
+    for _, entry in ipairs({{spBtn,"Спавн"}, {tmpBtn,"Врем."}, {dupBtn,"Копия"},
+        {repBtn,"Замена"}, {lookupBtn,"Поиск"}, {radarBtn,"Радар"}}) do
+        GobCaption(entry[1], entry[2], 70, true)
+    end
+    for _, entry in ipairs({{goToBtn,"К объекту"}, {pullBtn,"К себе"}, {useBtn,"Активир."},
+        {chkBtn,"Инфо"}, {grpBtn,"В группу"}, {delBtn,"Удалить"}}) do
+        GobCaption(entry[1], entry[2], 70, true, entry[2] == "К объекту" and "К GO" or entry[2] == "Удалить" and "Удал." or entry[2] == "В группу" and "Группа" or entry[2])
+    end
 
     FitMiniSections(win, {
         {frame = infoCard},
@@ -786,7 +849,8 @@ local function EnsureMiniSearch()
     if MiniSuite.search then return MiniSuite.search end
     if not NNL.Window or not NNL.Window.CreateMini then return nil end
     local win = NNL.Window.CreateMini({
-        name = "NobleNextGobMiniSearch", title = "Поиск объектов",
+        name = "NobleNextGobMiniSearch",
+        mapper = true, title = "Поиск объектов",
         icon = "Interface\\Icons\\inv_misc_spyglass_03",
         width = 300, height = 120, strata = "HIGH", closeOnEscape = true,
     })
@@ -819,6 +883,7 @@ local function EnsureMiniHistory()
 
     local win = NNL.Window.CreateMini({
         name = "NobleNextGobMiniHistory",
+        mapper = true,
         title = "История и поиск GO",
         icon = "Interface\\Icons\\inv_misc_spyglass_03",
         width = 352,
@@ -1002,6 +1067,7 @@ local function EnsureMiniToolbox()
 
     local win = NNL.Window.CreateMini({
         name = "NobleNextGobMiniToolbox",
+        mapper = true,
         title = "Пульт маппера",
         icon = "Interface\\Icons\\garrison_building_workshop",
         width = 300,
@@ -1061,6 +1127,9 @@ local function EnsureMiniToolbox()
     SetGobIcon(nearTargetBtn, "Nearest", "Выбрать ближайший объект", 28)
     SetGobIcon(pickBtn, "Radar", "Радар ближайших объектов", 28)
     SetGobIcon(modeToggleBtn, "Object", "Режим: объект", 28)
+    GobCaption(nearTargetBtn, "Ближайший", 82, true)
+    GobCaption(pickBtn, "Радар", 64, true)
+    GobCaption(modeToggleBtn, "Режим", 64, true)
     table.insert(Ui.modeButtons, { toggleBtn = modeToggleBtn })
 
     -- Movement Section
@@ -1123,6 +1192,9 @@ local function EnsureMiniToolbox()
         TriggerNudge("DOWN", miniStepBox)
     end)
     downBtn:SetPoint("TOPLEFT", upBtn, "BOTTOMLEFT", 0, -10)
+    local heightTitle = ns.CreateNGLabel(moveSec, "Высота")
+    heightTitle:SetPoint("BOTTOM", upBtn, "TOP", 0, 4)
+    local heightBadge = HeightBadge(moveSec, upBtn, -gap - cellH / 2)
 
     -- Rotation & Tilt Section
     local rotSec = NNL.Widgets.CreateSection(body, { height = 84, divider = false })
@@ -1214,28 +1286,37 @@ local function EnsureMiniToolbox()
         {frame = moveSec, layout = function(section)
             local controls = {stepLbl, miniStepBox}
             for _, chip in ipairs(stepChips) do controls[#controls + 1] = chip end
-            local y = MiniRow(section, controls, 10)
-            local column = cellH
-            local left = math.floor((section:GetWidth() - 4 * column - 3 * gap) / 2)
+            local y = MiniRow(section, controls, 10) + 18
+            local column = CompactMapper() and 28 or cellH
+            local rowGap = CompactMapper() and 4 or gap
+            local left = math.floor((section:GetWidth() - 4 * column - 3 * rowGap - 18) / 2)
             for r, row in ipairs(dpadButtons) do
                 for c, button in ipairs(row) do
-                    button:SetSize(column, cellH)
+                    NNL.Widgets.SetActionIcon(button, button.actionIconKey,
+                        {size=column, title=button.actionIconTitle, detail=button.actionIconDetail})
                     button:ClearAllPoints()
-                    button:SetPoint("TOPLEFT", section, "TOPLEFT", left + (c - 1) * (column + gap), -y - (r - 1) * (cellH + gap))
+                    button:SetPoint("TOPLEFT", section, "TOPLEFT", left + (c - 1) * (column + rowGap), -y - (r - 1) * (column + rowGap))
                 end
             end
-            local verticalHeight = cellH
-            upBtn:SetSize(column, verticalHeight)
-            downBtn:SetSize(column, verticalHeight)
+            for _, button in ipairs({upBtn, downBtn}) do
+                NNL.Widgets.SetActionIcon(button, button.actionIconKey,
+                    {size=column, title=button.actionIconTitle, detail=button.actionIconDetail})
+            end
             upBtn:ClearAllPoints(); downBtn:ClearAllPoints()
-            upBtn:SetPoint("TOPLEFT", section, "TOPLEFT", left + 3 * (column + gap), -y)
-            downBtn:SetPoint("TOPLEFT", upBtn, "BOTTOMLEFT", 0, -cellH - 2 * gap)
-            return y + 3 * cellH + 2 * gap + 8
+            upBtn:SetPoint("TOPLEFT", section, "TOPLEFT", left + 3 * (column + rowGap) + 18, -y)
+            downBtn:SetPoint("TOPLEFT", upBtn, "BOTTOMLEFT", 0, -column - 2 * rowGap)
+            heightBadge:ClearAllPoints()
+            heightBadge:SetPoint("CENTER", upBtn, "BOTTOM", 0, -rowGap - column/2)
+            return y + 3 * column + 2 * rowGap + 8
         end},
         {frame = rotSec, layout = function(section)
             local controls = {rotLbl, miniRotBox}
             for _, chip in ipairs(rotChips) do controls[#controls + 1] = chip end
             local y = MiniRow(section, controls, 10)
+            for _, button in ipairs({cwBtn, ccwBtn, rstRotBtn, pUp, pDn, rL, rR}) do
+                NNL.Widgets.SetActionIcon(button, button.actionIconKey,
+                    {size=CompactMapper() and 26 or 44, title=button.actionIconTitle, detail=button.actionIconDetail})
+            end
             y = MiniRow(section, {cwBtn, ccwBtn, rstRotBtn}, y)
             y = MiniRow(section, {pitchLabel, rollLabel}, y)
             return MiniRow(section, {pUp, pDn, rL, rR}, y) + 2
@@ -1410,7 +1491,8 @@ local function InitGobMoverModule(parent)
     -- -----------------------------------------------------------------------
     local Manage = CreateTabFrame("manage")
 
-    local HeaderCard = ns.CreateNGSection(Manage, nil, nil, 84)
+    Manage:SetHeight(680)
+    local HeaderCard = ns.CreateNGSection(Manage, nil, nil, 164)
     HeaderCard:SetPoint("TOPLEFT", Manage, "TOPLEFT", 0, 0)
     HeaderCard:SetPoint("TOPRIGHT", Manage, "TOPRIGHT", 0, 0)
 
@@ -1419,25 +1501,31 @@ local function InitGobMoverModule(parent)
     Title:SetTextColor(ns.COLORS.goldRaw.r, ns.COLORS.goldRaw.g, ns.COLORS.goldRaw.b)
     Title:SetPoint("TOPLEFT", HeaderCard, "TOPLEFT", 12, -8)
 
-    local NameLabel = HeaderCard:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    NameLabel:SetText("Цель: нет")
-    NameLabel:SetPoint("LEFT", Title, "RIGHT", 14, 0)
-    NameLabel:SetPoint("RIGHT", HeaderCard, "RIGHT", -12, 0)
+    local targetBanner = CreateFrame("Frame", nil, HeaderCard, "BackdropTemplate")
+    targetBanner:SetPoint("TOPLEFT", 12, -32)
+    targetBanner:SetPoint("TOPRIGHT", -12, -32)
+    targetBanner:SetHeight(38)
+    if NNL.Theme and NNL.Theme.Apply then NNL.Theme.Apply(targetBanner, "input") end
+    local NameLabel = targetBanner:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    NameLabel:SetText("Цель не выбрана. Нажмите «Ближайший» или «Радар».")
+    NameLabel:SetPoint("TOPLEFT", 8, -5)
+    NameLabel:SetPoint("BOTTOMRIGHT", -8, 5)
+    -- Long model paths must not push the GUID line out of the fixed banner.
+    NameLabel:SetWordWrap(false)
     NameLabel:SetJustifyH("LEFT")
     _G.NobleNextGobMover._nameLabel = NameLabel
-    if activeGuid ~= 0 then
-        NameLabel:SetText("Цель: " .. activeName
-            .. " [GUID: " .. tostring(activeGuid) .. " | Фаза: " .. tostring(activeServerPhaseId) .. "]")
-    end
+    SyncTargetPresentation()
 
     local TargetBtn = MakeGobBtn(HeaderCard, "Ближайший объект", 150, 24, "primary", TargetNearestGo)
-    TargetBtn:SetPoint("TOPLEFT", HeaderCard, "TOPLEFT", 12, -32)
+    TargetBtn:SetPoint("TOPLEFT", HeaderCard, "TOPLEFT", 32, -78)
 
     local PickRadarBtn = MakeGobBtn(HeaderCard, "Радар рядом", 110, 24, nil, PickNearbyGo, "Показать список ближайших объектов текущей фазы (.gobject near 50)")
-    PickRadarBtn:SetPoint("LEFT", TargetBtn, "RIGHT", 6, 0)
+    PickRadarBtn:SetPoint("LEFT", TargetBtn, "RIGHT", 60, 0)
 
     SetGobIcon(TargetBtn, "Nearest", "Выбрать ближайший объект", 28)
     SetGobIcon(PickRadarBtn, "Radar", "Радар ближайших объектов", 28)
+    GobCaption(TargetBtn, "Ближайший", 80)
+    GobCaption(PickRadarBtn, "Радар", 64)
     -- Mode toggle Object | Group
     local ModeLabel = ns.CreateNGLabel(HeaderCard, "Режим:")
     ModeLabel:SetPoint("LEFT", PickRadarBtn, "RIGHT", 14, 0)
@@ -1445,14 +1533,16 @@ local function InitGobMoverModule(parent)
     local ModeObjectBtn = ns.CreateNGButton(HeaderCard, "Объект", 84, 22)
     ModeObjectBtn:SetPoint("LEFT", ModeLabel, "RIGHT", 6, 0)
     local ModeGroupBtn = ns.CreateNGButton(HeaderCard, "Группа", 84, 22)
-    ModeGroupBtn:SetPoint("LEFT", ModeObjectBtn, "RIGHT", 6, 0)
+    ModeGroupBtn:SetPoint("LEFT", ModeObjectBtn, "RIGHT", 30, 0)
 
     SetGobIcon(ModeObjectBtn, "Object", "Редактировать одиночный объект", 28)
     SetGobIcon(ModeGroupBtn, "Group", "Редактировать группу объектов", 28)
+    GobCaption(ModeObjectBtn, "Объект", 54)
+    GobCaption(ModeGroupBtn, "Группа", 54)
 
     local ModeHint = HeaderCard:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     ModeHint:SetTextColor(0.72, 0.75, 0.80, 1)
-    ModeHint:SetPoint("TOPLEFT", HeaderCard, "TOPLEFT", 12, -62)
+    ModeHint:SetPoint("TOPLEFT", HeaderCard, "TOPLEFT", 12, -132)
     ModeHint:SetPoint("RIGHT", HeaderCard, "RIGHT", -12, 0)
     ModeHint:SetJustifyH("LEFT")
     ModeHint:SetWordWrap(true)
@@ -1467,7 +1557,7 @@ local function InitGobMoverModule(parent)
     ModeGroupBtn:SetScript("OnClick", function() SetEditMode("group") end)
 
     -- Left Column: Move Section
-    local MoveSection = ns.CreateNGSection(Manage, "Перемещение", 300, 262)
+    local MoveSection = ns.CreateNGSection(Manage, "Перемещение", 300, 294)
     MoveSection:SetPoint("TOPLEFT", HeaderCard, "BOTTOMLEFT", 0, -8)
     MoveSection:SetWidth(300)
 
@@ -1484,8 +1574,8 @@ local function InitGobMoverModule(parent)
 
     local PAD = 40
     local PAD_GAP = 4
-    local padOriginX = 60
-    local padOriginY = -62
+    local padOriginX = 36
+    local padOriginY = -82
 
     local dirGrid = {
         { "FL", "F", "FR" },
@@ -1518,7 +1608,7 @@ local function InitGobMoverModule(parent)
     PickBtn:SetScript("OnClick", TargetNearestGo)
 
     local UpBtn = ns.CreateNGButton(MoveSection, "Вверх", 68, 44)
-    UpBtn:SetPoint("TOPLEFT", MoveSection, "TOPLEFT", padOriginX + 3 * (PAD + PAD_GAP) + 8, padOriginY)
+    UpBtn:SetPoint("TOPLEFT", MoveSection, "TOPLEFT", padOriginX + 3 * (PAD + PAD_GAP) + 18, padOriginY)
     UpBtn:SetScript("OnClick", function()
         TriggerNudge("UP", StepBox)
     end)
@@ -1532,9 +1622,16 @@ local function InitGobMoverModule(parent)
     SetGobIcon(PickBtn, "Select", "Выбрать ближайший объект", PAD)
     SetGobIcon(UpBtn, "Up", "Поднять объект", PAD)
     SetGobIcon(DownBtn, "Down", "Опустить объект", PAD)
+    local HeightLabel = ns.CreateNGLabel(MoveSection, "Высота")
+    HeightLabel:SetPoint("BOTTOM", UpBtn, "TOP", 0, 6)
+    HeightBadge(MoveSection, UpBtn, -PAD_GAP - PAD / 2)
+    local MoveHint = ns.CreateNGLabel(MoveSection, "Горизонталь — относительно взгляда персонажа.\nВысота — вверх и вниз.")
+    MoveHint:SetPoint("TOPLEFT", 12, -238)
+    MoveHint:SetPoint("TOPRIGHT", -12, -238)
+    MoveHint:SetWordWrap(true)
 
     -- Right Column: Rotation + Scale Sections
-    local RotSection = ns.CreateNGSection(Manage, "Поворот / наклон", nil, 176)
+    local RotSection = ns.CreateNGSection(Manage, "Поворот (курс) / наклон", nil, 208)
     RotSection:SetPoint("TOPLEFT", MoveSection, "TOPRIGHT", 8, 0)
     RotSection:SetPoint("TOPRIGHT", HeaderCard, "BOTTOMRIGHT", 0, -8)
 
@@ -1544,12 +1641,12 @@ local function InitGobMoverModule(parent)
     RotBox:SetPoint("LEFT", RotLbl, "RIGHT", 6, 0)
     BindSyncedBox(Ui.rotBoxes, RotBox, rotValueText, SetRotText)
 
-    BuildPresetChips(RotSection, { { "5°", "5" }, { "15°", "15" }, { "45°", "45" }, { "90°", "90" } }, 154, -31, 36, 20, function(v)
+    BuildPresetChips(RotSection, { { "5°", "5" }, { "15°", "15" }, { "45°", "45" }, { "90°", "90" } }, 12, -58, 36, 20, function(v)
         SetRotText(v)
     end)
 
     local CwBtn = ns.CreateNGButton(RotSection, "По часовой", 104, 24)
-    CwBtn:SetPoint("TOPLEFT", RotSection, "TOPLEFT", 12, -60)
+    CwBtn:SetPoint("TOPLEFT", RotSection, "TOPLEFT", 12, -86)
     CwBtn:SetScript("OnClick", function()
         TriggerYaw(-1, RotBox)
     end)
@@ -1591,7 +1688,7 @@ local function InitGobMoverModule(parent)
 
     SetGobIcon(CwBtn, "Clockwise", "Повернуть по часовой стрелке", 40)
     SetGobIcon(CcwBtn, "Counterclockwise", "Повернуть против часовой стрелки", 40)
-    SetGobIcon(ResetBtn, "Reset", "Сбросить поворот", 40)
+    SetGobIcon(ResetBtn, "Reset", "Сброс углов", 40)
     SetGobIcon(PitchUpBtn, "PitchUp", "Увеличить наклон", 40)
     SetGobIcon(PitchDnBtn, "PitchDown", "Уменьшить наклон", 40)
     SetGobIcon(RollLBtn, "RollLeft", "Крен влево", 40)
@@ -1632,7 +1729,7 @@ local function InitGobMoverModule(parent)
     SetGobIcon(ScaleBtn, "Apply", "Применить масштаб", 36, "Применить указанное значение к объекту или группе.")
 
     -- Bottom Full-Width Section: Spawn, Replace & World Operations
-    local WorldSection = ns.CreateNGSection(Manage, "Спавн, замена и операции с объектом", nil, 120)
+    local WorldSection = ns.CreateNGSection(Manage, "Спавн, замена и операции с объектом", nil, 150)
     WorldSection:SetPoint("TOPLEFT", MoveSection, "BOTTOMLEFT", 0, -8)
     WorldSection:SetPoint("TOPRIGHT", ScaleSection, "BOTTOMRIGHT", 0, -8)
 
@@ -1708,6 +1805,25 @@ local function InitGobMoverModule(parent)
     SetGobIcon(CheckInfoBtn, "Info", "Информация об объекте в чат", 36)
     SetGobIcon(ToGroupBtn, "Group", "Добавить объект в группу", 36)
     SetGobIcon(DeleteGoBtn, "Delete", "Удалить объект", 36, "Потребуется подтверждение.")
+    local operations = {
+        {GoToBtn, "К объекту"}, {MoveHereBtn, "К себе"}, {ActivateBtn, "Активир."},
+        {CheckInfoBtn, "Инфо"}, {ToGroupBtn, "В группу"}, {DeleteGoBtn, "Удалить"},
+    }
+    for i, operation in ipairs(operations) do
+        local action, caption = operation[1], operation[2]
+        action:ClearAllPoints()
+        action:SetPoint("TOPLEFT", WorldSection, "TOPLEFT", 24 + (i - 1) * 68, -78)
+        local text = WorldSection:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        text:SetPoint("TOP", action, "BOTTOM", 0, -4)
+        text:SetWidth(64)
+        text:SetWordWrap(false)
+        text:SetText(caption)
+    end
+    local deleteOutline = CreateFrame("Frame", nil, DeleteGoBtn, "BackdropTemplate")
+    deleteOutline:SetPoint("TOPLEFT", -1, 1)
+    deleteOutline:SetPoint("BOTTOMRIGHT", 1, -1)
+    deleteOutline:SetBackdrop({edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1})
+    deleteOutline:SetBackdropBorderColor(0.8, 0.25, 0.25, 0.9)
 
     local HelpLabel = Manage:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     HelpLabel:SetText("Совет: нажмите «Окна маппера» справа вверху (или ПКМ по разделу «Объекты» в меню), чтобы переключиться на компактные плавающие окошки.")
@@ -1861,6 +1977,18 @@ if ns.RegisterQuickAction then
 end
 
 if ns.Subscribe then
+    if NNL.Window and NNL.Window.GetPreferences then
+        ns.Subscribe("UI_LAYOUT_CHANGED", "gm.gobmover-layout", function(reset)
+            for _, window in pairs(MiniSuite) do
+                if type(window) == "table" and window.Relayout then window:Relayout(true) end
+            end
+            if reset and MiniSuite.toolbox and MiniSuite.inspector then
+                MiniSuite.inspector:DockTo(MiniSuite.toolbox, "RIGHT", 6, 0)
+                if MiniSuite.history then MiniSuite.history:DockTo(MiniSuite.toolbox, "LEFT", 6, 0) end
+                if MiniSuite.search then MiniSuite.search:DockTo(MiniSuite.inspector, "BOTTOM", 0, 6) end
+            end
+        end)
+    end
     ns.Subscribe("ACCESS_CHANGED", "gm.gobmover-mini", function()
         if not (ns.Access and ns.Access.Allows(2)) then
             _G.NobleNextGobMover.CloseMiniSuite()

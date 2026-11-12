@@ -13,6 +13,7 @@
 ## SavedVariables: NobleNextDB
 ## SavedVariablesPerCharacter: NobleNextCharDB
 NobleNext_Core.lua
+Core/SettingsPanel.lua
 Core/RPSClient.lua
 Modules/UnitFrames/RPS.lua
 Core/QuickActions.lua

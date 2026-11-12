@@ -13,16 +13,34 @@ local function CreateSidebarButton(parent, item)
     btn:RegisterForClicks("LeftButtonUp")
     Theme.Apply(btn, "tab")
 
-    if item.icon then
-        local icon = btn:CreateTexture(nil, "ARTWORK")
-        icon:SetTexture(item.icon)
-        if icon.SetTexCoord then
-            icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    local icon = btn:CreateTexture(nil, "ARTWORK")
+    local fallback = "Interface\\Icons\\INV_Misc_Map02"
+    if icon:SetTexture(item.icon or fallback) == false then icon:SetTexture(fallback) end
+    if icon.SetTexCoord then icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
+    icon:SetSize(22, 22)
+    icon:SetPoint("LEFT", btn, "LEFT", 10, 0)
+    btn.Icon = icon
+    for _, side in ipairs({"TOP", "BOTTOM", "LEFT", "RIGHT"}) do
+        local rim = btn:CreateTexture(nil, "OVERLAY")
+        if side == "TOP" or side == "BOTTOM" then
+            rim:SetPoint(side.."LEFT", icon, side.."LEFT", -1, side == "TOP" and 1 or -1)
+            rim:SetPoint(side.."RIGHT", icon, side.."RIGHT", 1, side == "TOP" and 1 or -1)
+            rim:SetHeight(1)
+        else
+            rim:SetPoint("TOP"..side, icon, "TOP"..side, side == "LEFT" and -1 or 1, 1)
+            rim:SetPoint("BOTTOM"..side, icon, "BOTTOM"..side, side == "LEFT" and -1 or 1, -1)
+            rim:SetWidth(1)
         end
-        icon:SetSize(22, 22)
-        icon:SetPoint("LEFT", btn, "LEFT", 8, 0)
-        btn.Icon = icon
+        if Theme.SetSolid then Theme.SetSolid(rim, 0.48, 0.38, 0.24, 0.90) end
     end
+
+    local indicator = btn:CreateTexture(nil, "ARTWORK")
+    indicator:SetPoint("TOPLEFT", btn, "TOPLEFT", 2, -2)
+    indicator:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 2, 2)
+    indicator:SetWidth(3)
+    if Theme.SetSolid then Theme.SetSolid(indicator, 0.95, 0.78, 0.32, 1) end
+    indicator:Hide()
+    btn.Indicator = indicator
 
     -- BackdropTemplate Button has no default FontString; create one explicitly.
     local fs = btn:CreateFontString(nil, "OVERLAY", Theme.FONT.normal)
@@ -30,8 +48,8 @@ local function CreateSidebarButton(parent, item)
     fs:SetJustifyH("LEFT")
     fs:SetWordWrap(false)
     fs:ClearAllPoints()
-    fs:SetPoint("LEFT", btn, "LEFT", item.icon and 36 or 12, 0)
-    fs:SetPoint("RIGHT", btn, "RIGHT", -8, 0)
+    fs:SetPoint("LEFT", btn, "LEFT", 38, 0)
+    fs:SetPoint("RIGHT", btn, "RIGHT", -4, 0)
     btn:SetText(SafeString(item.title, SafeString(item.label, SafeString(item.id, "?"))))
 
     btn.itemId = item.id
@@ -40,6 +58,7 @@ local function CreateSidebarButton(parent, item)
 end
 
 local function ApplySelected(btn, selected)
+    btn.Indicator:SetShown(selected)
     if selected then
         Theme.Apply(btn, "tabSelected")
         local fs = btn:GetFontString()
@@ -47,7 +66,7 @@ local function ApplySelected(btn, selected)
     else
         Theme.Apply(btn, "tab")
         local fs = btn:GetFontString()
-        if fs then fs:SetTextColor(0.75, 0.75, 0.75) end
+        if fs then fs:SetTextColor(0.76, 0.69, 0.58) end
     end
 end
 
@@ -82,6 +101,7 @@ function Navigation.CreateSidebar(parent, options)
     local function Relayout()
         for _, hdr in ipairs(root.headers) do
             hdr:Hide()
+            hdr.rule:Hide()
         end
         local headerIdx = 0
         local y = -4
@@ -92,15 +112,22 @@ function Navigation.CreateSidebar(parent, options)
                 headerIdx = headerIdx + 1
                 local hdr = root.headers[headerIdx]
                 if not hdr then
-                    hdr = child:CreateFontString(nil, "OVERLAY", Theme.FONT.small or Theme.FONT.normal)
+                    hdr = child:CreateFontString(nil, "OVERLAY", Theme.FONT.normal)
                     if hdr.SetJustifyH then hdr:SetJustifyH("LEFT") end
-                    if hdr.SetTextColor then hdr:SetTextColor(0.95, 0.78, 0.25) end
+                    if hdr.SetTextColor then hdr:SetTextColor(0.75, 0.65, 0.45) end
+                    local rule = child:CreateTexture(nil, "ARTWORK")
+                    rule:SetPoint("LEFT", hdr, "RIGHT", 8, 0)
+                    rule:SetPoint("RIGHT", child, "RIGHT", -8, 0)
+                    rule:SetHeight(1)
+                    if Theme.SetSolid then Theme.SetSolid(rule, 0.52, 0.43, 0.29, 0.50) end
+                    hdr.rule = rule
                     root.headers[headerIdx] = hdr
                 end
                 hdr:ClearAllPoints()
                 hdr:SetPoint("TOPLEFT", child, "TOPLEFT", 8, y - 2)
                 hdr:SetText(SafeString(item.groupLabel))
                 hdr:Show()
+                hdr.rule:Show()
                 y = y - 18
                 lastGroup = item.group
             end

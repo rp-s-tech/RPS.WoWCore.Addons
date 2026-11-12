@@ -57,7 +57,7 @@ local function favorite(id)
     return db().PhaseFavorites[id]
 end
 
-local CATALOG_ROW_H = 48
+local CATALOG_ROW_H = 46
 
 local function isPublicRow(row)
     return row and tostring(row.public) == "1"
@@ -112,22 +112,22 @@ local function ensureCatalogRow(button)
 
     local lock = button:CreateTexture(nil, "OVERLAY")
     lock:SetSize(22, 22)
-    lock:SetPoint("RIGHT", button, "RIGHT", -6, 2)
+    lock:SetPoint("LEFT", button, "LEFT", 9, 0)
     button.lockIcon = lock
 
     local vis = button:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    vis:SetPoint("TOP", lock, "BOTTOM", 0, -1)
+    vis:SetPoint("TOPRIGHT", button, "TOPRIGHT", -8, -6)
     vis:SetJustifyH("CENTER")
     button.visBadge = vis
 
     local idText = button:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    idText:SetPoint("TOPRIGHT", button, "TOPRIGHT", -30, -5)
+    idText:SetPoint("RIGHT", vis, "LEFT", -6, 0)
     idText:SetJustifyH("RIGHT")
     idText:SetTextColor(0.48, 0.48, 0.52)
     button.idText = idText
 
-    local title = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    title:SetPoint("TOPLEFT", button, "TOPLEFT", 10, -5)
+    local title = button:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    title:SetPoint("TOPLEFT", button, "TOPLEFT", 38, -5)
     title:SetPoint("RIGHT", idText, "LEFT", -4, 0)
     title:SetJustifyH("LEFT")
     title:SetWordWrap(false)
@@ -135,7 +135,7 @@ local function ensureCatalogRow(button)
 
     local meta = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     meta:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -3)
-    meta:SetPoint("RIGHT", lock, "LEFT", -4, 0)
+    meta:SetPoint("RIGHT", button, "RIGHT", -8, 0)
     meta:SetJustifyH("LEFT")
     meta:SetWordWrap(false)
     meta:SetTextColor(0.72, 0.72, 0.72)
@@ -169,9 +169,9 @@ local function renderCatalogRow(button, row)
     applyVisibilityLock(button.lockIcon, pub)
     if button.visBadge then
         if pub then
-            button.visBadge:SetText("|cff70e08aпубл.|r")
+            button.visBadge:SetText("|cff70e08aОткрытая|r")
         else
-            button.visBadge:SetText("|cffffc85aприв.|r")
+            button.visBadge:SetText("|cffffc85aПриватная|r")
         end
     end
 
@@ -181,15 +181,10 @@ local function renderCatalogRow(button, row)
     else
         button.title:SetText("|cffffd76a" .. name .. "|r")
     end
-    -- POI hover-card style: type / status | Organization
-    local metaLine = string.format("%s / %s | Аккаунт: %s | %s",
-        pub and "Открытая" or "Закрытая",
-        scope,
-        owner,
-        ROLE_NAMES[role] or role)
+    local metaLine = scope .. " | Владелец: " .. owner
     button.meta:SetText(metaLine)
     button._nnTipName = name
-    button._nnTipMeta = metaLine
+    button._nnTipMeta = metaLine .. " | " .. (ROLE_NAMES[role] or role)
     button:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddLine(self._nnTipName or "Фаза", 1, 0.82, 0)
@@ -219,6 +214,7 @@ local function setStatus(text, isError)
     end
     Ui.status:SetText(text or "-")
     Ui.status:SetTextColor(isError and 1 or 0.7, isError and 0.38 or 0.85, isError and 0.38 or 0.7, 1)
+    if ns.NNL.Theme and ns.NNL.Theme.MarkStatus then ns.NNL.Theme.MarkStatus(Ui.status, isError and "error" or "success") end
 end
 
 local function roleBadge(role)
@@ -257,7 +253,14 @@ local function rowCapabilities(row)
 end
 
 local function isCurrentSelected()
-    return selectedId and P.State.current and selectedId == P.State.current.phase
+    local current = P.State.current
+    local value = current and current.phase
+    if value ~= nil and tostring(value) ~= "" then
+        -- Explicit context, including phase zero after leaving, outranks detail hints.
+        return selectedId ~= nil and selectedId == phaseId((tostring(value):gsub("^#", "")))
+    end
+    local info = selectedInfo()
+    return selectedId ~= nil and info ~= nil and (info.isCurrent == true or info.active == true)
 end
 
 local function canOpenPhaseDialog(info)
@@ -345,12 +348,10 @@ end
 local function refreshCreateVisibility()
     local caps = P.State.caps
     local canCreate = caps and caps.can_create == "1"
-    if Ui.createFrame then
-        Ui.createFrame:SetShown(canCreate == true)
-    end
-    if Ui.layoutLeftColumn then
-        Ui.layoutLeftColumn()
-    end
+    if not canCreate then Ui.creating = false end
+    if Ui.openCreate then Ui.openCreate:SetShown(canCreate == true) end
+    if Ui.createFrame then Ui.createFrame:SetShown(Ui.creating == true) end
+    if Ui.rightHost then Ui.rightHost:SetShown(not Ui.creating) end
 end
 
 local function updateDetails()
@@ -360,10 +361,14 @@ local function updateDetails()
         Ui.detailLoadedId = selectedId
     end
     if not info then
-        for _, control in ipairs({ Ui.enter, Ui.gotoBtn, Ui.favorite, Ui.archive, Ui.phaseManageBtn, Ui.membersManageBtn }) do
+        if Ui.currentBadge then Ui.currentBadge:Hide() end
+        for _, control in ipairs({ Ui.enter, Ui.gotoBtn, Ui.leave, Ui.favorite, Ui.archive, Ui.link, Ui.phaseManageBtn, Ui.membersManageBtn }) do
             control:SetEnabled(false)
         end
     end
+    if Ui.footer then Ui.footer:SetShown(selectedId ~= nil) end
+    if Ui.detailScroll then Ui.detailScroll:SetShown(selectedId ~= nil) end
+    if Ui.link then Ui.link:SetEnabled(info ~= nil) end
     if Ui.detailEmpty then
         Ui.detailEmpty:SetShown(not selectedId)
     end
@@ -373,9 +378,6 @@ local function updateDetails()
     if Ui.refreshDetailView then Ui.refreshDetailView() end
 
     if not selectedId then
-        if Ui.detailEmpty then
-            Ui.detailEmpty:SetText("Выберите фазу в каталоге, чтобы увидеть описание, участников и доступные действия.")
-        end
         if Ui.memberList then
             Ui.memberList:SetRows({})
         end
@@ -397,7 +399,7 @@ local function updateDetails()
 
     local detail = selectedDetail()
     local members = detail and detail.members or {}
-    local contextRole = info.role or (isCurrentSelected() and (P.State.current.role or "viewer")) or "none"
+    local contextRole = info.role or (isCurrentSelected() and (P.State.current and P.State.current.role or "viewer")) or "none"
     local state = info.archived == "1" and "архив" or (info.enabled == "1" and "активна" or "выключена")
     local scope = scopeLabel(info.map)
     local pub = info.public == "1"
@@ -406,9 +408,7 @@ local function updateDetails()
     if Ui.cardLock then
         applyVisibilityLock(Ui.cardLock, pub)
     end
-    if Ui.cardVis then
-        Ui.cardVis:SetText(pub and "|cff70e08aПубличная|r" or "|cffffc85aПриватная|r")
-    end
+    if Ui.cardVis then Ui.cardVis:Hide() end
     if Ui.cardTitle then
         Ui.cardTitle:SetText(name)
     end
@@ -416,11 +416,10 @@ local function updateDetails()
         Ui.cardId:SetText("#" .. selectedId)
     end
     if Ui.cardMeta then
-        Ui.cardMeta:SetText(string.format("%s / %s | Аккаунт: %s",
-            pub and "Публичная" or "Приватная",
-            scope,
+        Ui.cardMeta:SetText(string.format("%s  |  Карта: %s  |  Владелец: %s",
+            pub and "Открытая" or "Приватная", scope,
             tostring(info.owner or info.owner_account or "-")))
-        Ui.cardMeta:SetWordWrap(true)
+        Ui.cardMeta:SetWordWrap(false)
     end
     if Ui.cardBody then
         local body = {
@@ -432,10 +431,12 @@ local function updateDetails()
             "Точка входа: " .. ((info.spawn_set == "1")
                 and ("карта " .. tostring(info.spawn_map or "?") .. (info.enter_spawn == "1" and " (при входе)" or ""))
                 or "не задана"),
-            "Права: вход=" .. (info.can_enter == "1" and "да" or "нет")
-                .. "  телепорт=" .. (info.can_goto == "1" and "да" or "нет")
-                .. "  участники=" .. (info.can_manage == "1" and "да" or "нет")
-                .. "  владелец=" .. (info.can_own == "1" and "да" or "нет"),
+            "Права: " .. table.concat({
+                (info.can_enter == "1" and "|cff77cc77Вход: да|r" or "|cffaa9988Вход: нет|r"),
+                (info.can_goto == "1" and "|cff77cc77Телепорт: да|r" or "|cffaa9988Телепорт: нет|r"),
+                (info.can_manage == "1" and "|cff77cc77Участники: да|r" or "|cffaa9988Участники: нет|r"),
+                (info.can_own == "1" and "|cff77cc77Владелец: да|r" or "|cffaa9988Владелец: нет|r"),
+            }, "  |  "),
     }
         Ui.cardBody:SetText(table.concat(body, "\n"))
         if Ui.cardBodyScroll then
@@ -455,8 +456,10 @@ local function updateDetails()
     if Ui.memberList then
         Ui.memberList:SetRows(members)
     end
+    if Ui.currentBadge then Ui.currentBadge:SetShown(isCurrentSelected() == true) end
     if Ui.enter then
-        Ui.enter:SetEnabled(info.can_enter == "1")
+        Ui.enter:SetEnabled(info.can_enter == "1" and not isCurrentSelected())
+        Ui.enter:SetText(isCurrentSelected() and "Уже в фазе" or "Войти")
     end
     if Ui.gotoBtn then
         Ui.gotoBtn:SetEnabled(info.can_goto == "1")
@@ -499,6 +502,8 @@ local function loadSelected(id)
     if not id then
         return
     end
+    Ui.creating = false
+    refreshCreateVisibility()
     selectedId = id
     if Ui.tags then Ui.tags:SetText((favorite(id) or {}).tags or "") end
     updateDetails()
@@ -518,6 +523,8 @@ function Panel.OpenPhase(id)
     if not id then
         return false
     end
+    Ui.creating = false
+    refreshCreateVisibility()
     selectedId = id
     ns.ShowModule("RP Фазы")
     setStatus("Открываю фазу #" .. id .. "...")
@@ -661,6 +668,8 @@ local function createPhaseFromForm()
             setStatus("Создание отклонено: " .. tostring(response.detail or response.reason or "ошибка"), true)
             return
         end
+        Ui.creating = false
+        refreshCreateVisibility()
         local createdId = response and phaseId(response.phase)
         setStatus(createdId and ("Фаза #" .. createdId .. " создана.") or "Фаза создана.")
         if Ui.createName then Ui.createName:SetText("") end
@@ -1113,6 +1122,22 @@ local function showDetailView(view)
     if view == "settings" and not canOpenPhaseDialog() then view = "overview" end
     if view == "rights" and not canOpenMembersDialog() then view = "overview" end
     activeDetailView = view
+    local compact = view ~= "overview"
+    if Ui.detailCard then Ui.detailCard:SetHeight(compact and 76 or 188) end
+    if Ui.cardMeta then Ui.cardMeta:SetShown(not compact) end
+    if Ui.cardBodyScroll then
+        Ui.cardBodyScroll:SetShown(not compact)
+        Ui.cardBodyScroll:ClearAllPoints()
+        if compact then Ui.cardBodyScroll:SetPoint("TOPLEFT", Ui.detailCard, "TOPLEFT", 12, -36)
+        else Ui.cardBodyScroll:SetPoint("TOPLEFT", Ui.cardLine, "BOTTOMLEFT", 0, -6) end
+        Ui.cardBodyScroll:SetPoint("BOTTOMRIGHT", Ui.detailCard, "BOTTOMRIGHT", -28, 12)
+    end
+    if Ui.cardLine then Ui.cardLine:SetShown(not compact) end
+    if Ui.currentBadge then
+        Ui.currentBadge:ClearAllPoints()
+        Ui.currentBadge:SetPoint("TOPLEFT", Ui.detailCard, "TOPLEFT", 12, compact and -44 or -76)
+        Ui.currentBadge:SetPoint("RIGHT", Ui.detailCard, "RIGHT", -12, 0)
+    end
     if view == "settings" then ensurePhaseDialog():Show() end
     if view == "rights" then ensureMembersDialog():Show() end
     for key, container in pairs(Ui.detailViews or {}) do
@@ -1165,6 +1190,13 @@ function Panel.Init(parent)
         syncFromServer()
     end)
 
+    Ui.openCreate = ns.CreateNGButton(f, "+ Создать фазу", 128, 22, { variant = "primary" })
+    Ui.openCreate:SetPoint("LEFT", reload, "RIGHT", 6, 0)
+    Ui.openCreate:SetScript("OnClick", function()
+        Ui.creating = not Ui.creating
+        refreshCreateVisibility()
+    end)
+
     local tabOrder = { "available", "managed", "owned", "favorites" }
     local tabNames = {
         available = "Доступные",
@@ -1191,20 +1223,28 @@ function Panel.Init(parent)
         prevTab = button
     end
 
-    Ui.status = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    Ui.status:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 12, 8)
-    Ui.status:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 8)
+    local statusBar = CreateFrame("Frame", nil, f, "BackdropTemplate")
+    statusBar:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 8, 2)
+    statusBar:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -8, 2)
+    statusBar:SetHeight(24)
+    if ns.NNL.Theme then ns.NNL.Theme.Apply(statusBar, "input") end
+    Ui.status = statusBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    Ui.status:SetPoint("LEFT", statusBar, "LEFT", 18, 0)
+    Ui.status:SetPoint("RIGHT", statusBar, "RIGHT", -8, 0)
     Ui.status:SetJustifyH("LEFT")
 
-    -- Left/right split fills remaining space; create form sits inside left column.
     local leftHost = CreateFrame("Frame", nil, f)
     leftHost:SetPoint("TOPLEFT", f, "TOPLEFT", 10, -104)
     leftHost:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 10, 28)
-    leftHost:SetWidth(268)
+    local function splitColumns()
+        leftHost:SetWidth(math.floor(math.max(1, f:GetWidth() - 30) * 0.42))
+    end
+    f:HookScript("OnSizeChanged", splitColumns)
+    splitColumns()
 
     local left = ns.CreateNGSection(leftHost, "Каталог")
     left:SetPoint("TOPLEFT", leftHost, "TOPLEFT", 0, 0)
-    left:SetPoint("BOTTOMRIGHT", leftHost, "BOTTOMRIGHT", 0, 126)
+    left:SetPoint("BOTTOMRIGHT", leftHost, "BOTTOMRIGHT", 0, 0)
 
     local listScroll = createScroll(left)
     listScroll:SetPoint("TOPLEFT", left, "TOPLEFT", 8, -34)
@@ -1223,76 +1263,74 @@ function Panel.Init(parent)
         renderRow = renderCatalogRow,
     })
 
-    Ui.createFrame = ns.CreateNGSection(leftHost, "Создать фазу")
-    Ui.createFrame:SetPoint("BOTTOMLEFT", leftHost, "BOTTOMLEFT", 0, 0)
-    Ui.createFrame:SetPoint("BOTTOMRIGHT", leftHost, "BOTTOMRIGHT", 0, 0)
-    Ui.createFrame:SetHeight(154)
-    Ui.createFrame:Hide()
-    local nameLabel = ns.CreateNGLabel(Ui.createFrame, "Имя:")
-    nameLabel:SetPoint("TOPLEFT", Ui.createFrame, "TOPLEFT", 10, -38)
-    nameLabel:SetWidth(68)
-    nameLabel:SetJustifyH("LEFT")
-    Ui.createName = ns.CreateNGEditBox(Ui.createFrame, "PhaseCreateName", 176, 20)
-    Ui.createName:SetPoint("TOPLEFT", Ui.createFrame, "TOPLEFT", 80, -34)
-    local mapLabel = ns.CreateNGLabel(Ui.createFrame, "Карта ID:")
-    mapLabel:SetPoint("TOPLEFT", Ui.createFrame, "TOPLEFT", 10, -64)
-    mapLabel:SetWidth(68)
-    mapLabel:SetJustifyH("LEFT")
-    Ui.createMap = ns.CreateNGEditBox(Ui.createFrame, "PhaseCreateMap", 176, 20)
-    Ui.createMap:SetPoint("TOPLEFT", Ui.createFrame, "TOPLEFT", 80, -60)
-    Ui.createMap:SetText("")
-    local mapHint = Ui.createFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    mapHint:SetPoint("TOPLEFT", Ui.createFrame, "TOPLEFT", 80, -82)
-    mapHint:SetText("Пусто: все карты")
-    local descLabel = ns.CreateNGLabel(Ui.createFrame, "Описание:")
-    descLabel:SetPoint("TOPLEFT", Ui.createFrame, "TOPLEFT", 10, -106)
-    descLabel:SetWidth(68)
-    descLabel:SetJustifyH("LEFT")
-    Ui.createDesc = ns.CreateNGEditBox(Ui.createFrame, "PhaseCreateDesc", 176, 20)
-    Ui.createDesc:SetPoint("TOPLEFT", Ui.createFrame, "TOPLEFT", 80, -102)
-    local createBtn = ns.NNL.Widgets.CreateButton(Ui.createFrame, { text = "Создать", width = 100, height = 20, style = "primary" })
-    createBtn:SetPoint("BOTTOMRIGHT", Ui.createFrame, "BOTTOMRIGHT", -12, 6)
-    createBtn:SetScript("OnClick", createPhaseFromForm)
-
-    Ui.layoutLeftColumn = function()
-        local createH = (Ui.createFrame and Ui.createFrame:IsShown()) and 162 or 0
-        left:ClearAllPoints()
-        left:SetPoint("TOPLEFT", leftHost, "TOPLEFT", 0, 0)
-        left:SetPoint("BOTTOMRIGHT", leftHost, "BOTTOMRIGHT", 0, createH)
-    end
-    Ui.layoutLeftColumn()
-
     local rightHost = ns.CreateNGSection(f, "Выбранная фаза")
+    Ui.rightHost = rightHost
     rightHost:SetPoint("TOPLEFT", leftHost, "TOPRIGHT", 10, 0)
     rightHost:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -10, 28)
+    Ui.createFrame = ns.CreateNGSection(f, "Создать фазу")
+    Ui.createFrame:SetAllPoints(rightHost)
+    Ui.createFrame:Hide()
+    local form = Ui.createFrame
+    local nameLabel = ns.CreateNGLabel(form, "Название:")
+    nameLabel:SetPoint("TOPLEFT", form, "TOPLEFT", 12, -42)
+    Ui.createName = ns.CreateNGEditBox(form, "PhaseCreateName", 200, 24)
+    Ui.createName:SetPoint("TOPLEFT", form, "TOPLEFT", 80, -36)
+    Ui.createName:SetPoint("RIGHT", form, "RIGHT", -14, 0)
+    local mapLabel = ns.CreateNGLabel(form, "ID карты:")
+    mapLabel:SetPoint("TOPLEFT", form, "TOPLEFT", 12, -76)
+    Ui.createMap = ns.CreateNGEditBox(form, "PhaseCreateMap", 120, 24)
+    Ui.createMap:SetPoint("TOPLEFT", form, "TOPLEFT", 80, -70)
+    local mapHint = ns.CreateNGLabel(form, "Оставьте пустым для всех карт.")
+    mapHint:SetPoint("TOPLEFT", Ui.createMap, "BOTTOMLEFT", 0, -4)
+    local descLabel = ns.CreateNGLabel(form, "Описание:")
+    descLabel:SetPoint("TOPLEFT", form, "TOPLEFT", 12, -131)
+    Ui.createDesc = ns.CreateNGEditBox(form, "PhaseCreateDesc", 200, 60)
+    Ui.createDesc:SetPoint("TOPLEFT", form, "TOPLEFT", 80, -126)
+    Ui.createDesc:SetPoint("RIGHT", form, "RIGHT", -14, 0)
+    if Ui.createDesc.SetMultiLine then
+        Ui.createDesc:SetMultiLine(true)
+        Ui.createDesc:SetJustifyV("TOP")
+        Ui.createDesc:SetTextInsets(6, 6, 4, 4)
+    end
+    local createBtn = ns.CreateNGButton(form, "Создать", 104, 24, { variant = "primary" })
+    createBtn:SetPoint("TOPLEFT", Ui.createDesc, "BOTTOMLEFT", 0, -12)
+    createBtn:SetScript("OnClick", createPhaseFromForm)
+    local cancel = ns.CreateNGButton(form, "Отмена", 88, 24)
+    cancel:SetPoint("LEFT", createBtn, "RIGHT", 6, 0)
+    cancel:SetScript("OnClick", function()
+        Ui.creating = false
+        refreshCreateVisibility()
+    end)
     -- At the minimum shell height the summary and actions must also scroll;
     -- otherwise they leave no usable viewport for the lower member list.
     local detailScroll = createScroll(rightHost)
+    Ui.detailScroll = detailScroll
     detailScroll:SetPoint("TOPLEFT", rightHost, "TOPLEFT", 0, -30)
-    detailScroll:SetPoint("BOTTOMRIGHT", rightHost, "BOTTOMRIGHT", -22, 0)
+    detailScroll:SetPoint("BOTTOMRIGHT", rightHost, "BOTTOMRIGHT", -22, 100)
     local right = CreateFrame("Frame", nil, detailScroll)
-    right:SetSize(1, 360)
+    right:SetSize(1, 432)
     detailScroll:SetScrollChild(right)
     detailScroll:HookScript("OnSizeChanged", function(self, width, height)
         if width and width > 20 then right:SetWidth(width) end
-        right:SetHeight(math.max(360, height or self:GetHeight()))
+        right:SetHeight(math.max(432, height or self:GetHeight()))
     end)
     if detailScroll:GetWidth() > 20 then right:SetWidth(detailScroll:GetWidth()) end
-    right:SetHeight(math.max(360, detailScroll:GetHeight()))
+    right:SetHeight(math.max(432, detailScroll:GetHeight()))
 
-    Ui.detailEmpty = right:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    Ui.detailEmpty:SetPoint("TOPLEFT", right, "TOPLEFT", 14, -44)
-    Ui.detailEmpty:SetPoint("TOPRIGHT", right, "TOPRIGHT", -14, -44)
-    Ui.detailEmpty:SetJustifyH("LEFT")
-    Ui.detailEmpty:SetJustifyV("TOP")
-    Ui.detailEmpty:SetTextColor(0.7, 0.7, 0.7)
-    Ui.detailEmpty:SetText("Выберите фазу в каталоге, чтобы увидеть описание, участников и доступные действия.")
+    local emptyText = "Выберите фазу в каталоге слева, чтобы увидеть описание и участников."
+    if ns.NNL.Widgets.CreateStateView then
+        Ui.detailEmpty = ns.NNL.Widgets.CreateStateView(rightHost, { level = "empty", title = "Фаза не выбрана", text = emptyText })
+    else
+        Ui.detailEmpty = ns.CreateNGLabel(rightHost, "Фаза не выбрана\n" .. emptyText)
+    end
+    Ui.detailEmpty:SetPoint("TOPLEFT", rightHost, "TOPLEFT", 14, -36)
+    Ui.detailEmpty:SetPoint("BOTTOMRIGHT", rightHost, "BOTTOMRIGHT", -14, 12)
 
     -- Compact summary; long descriptions remain available through native scrolling.
     Ui.detailCard = CreateFrame("Frame", nil, right, "BackdropTemplate")
     Ui.detailCard:SetPoint("TOPLEFT", right, "TOPLEFT", 10, -36)
     Ui.detailCard:SetPoint("TOPRIGHT", right, "TOPRIGHT", -10, -36)
-    Ui.detailCard:SetHeight(112)
+    Ui.detailCard:SetHeight(188)
     if Ui.detailCard.SetBackdrop then
         Ui.detailCard:SetBackdrop({
             bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
@@ -1300,47 +1338,66 @@ function Panel.Init(parent)
             tile = true, tileSize = 16, edgeSize = 12,
             insets = { left = 4, right = 4, top = 4, bottom = 4 },
         })
-        Ui.detailCard:SetBackdropColor(0.02, 0.02, 0.02, 0.72)
-        Ui.detailCard:SetBackdropBorderColor(0.55, 0.55, 0.6, 0.85)
+        Ui.detailCard:SetBackdropColor(0.16, 0.13, 0.10, 0.95)
+        Ui.detailCard:SetBackdropBorderColor(0.46, 0.37, 0.25, 0.92)
     end
     Ui.detailCard:Hide()
 
     Ui.cardLock = Ui.detailCard:CreateTexture(nil, "ARTWORK")
-    Ui.cardLock:SetSize(32, 32)
+    Ui.cardLock:SetSize(28, 28)
     Ui.cardLock:SetPoint("TOPLEFT", Ui.detailCard, "TOPLEFT", 12, -10)
 
     Ui.cardVis = Ui.detailCard:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     Ui.cardVis:SetPoint("TOP", Ui.cardLock, "BOTTOM", 0, -2)
     Ui.cardVis:SetJustifyH("CENTER")
+    Ui.cardVis:Hide()
 
     Ui.cardTitle = Ui.detailCard:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     Ui.cardTitle:SetPoint("TOPLEFT", Ui.cardLock, "TOPRIGHT", 10, -2)
-    Ui.cardTitle:SetPoint("RIGHT", Ui.detailCard, "RIGHT", -48, 0)
+    Ui.cardTitle:SetPoint("RIGHT", Ui.detailCard, "RIGHT", -88, 0)
     Ui.cardTitle:SetJustifyH("LEFT")
     Ui.cardTitle:SetWordWrap(false)
     Ui.cardTitle:SetTextColor(1, 0.82, 0)
 
     Ui.cardId = Ui.detailCard:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     Ui.cardId:SetPoint("TOPRIGHT", Ui.detailCard, "TOPRIGHT", -12, -14)
-    Ui.cardId:SetTextColor(0.48, 0.48, 0.52)
+    Ui.cardId:SetTextColor(0.76, 0.69, 0.58)
+    Ui.cardId:SetWidth(72)
+    Ui.cardId:SetJustifyH("RIGHT")
 
     Ui.cardMeta = Ui.detailCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     Ui.cardMeta:SetPoint("TOPLEFT", Ui.cardTitle, "BOTTOMLEFT", 0, -4)
     Ui.cardMeta:SetPoint("RIGHT", Ui.detailCard, "RIGHT", -12, 0)
     Ui.cardMeta:SetJustifyH("LEFT")
-    Ui.cardMeta:SetWordWrap(true)
+    Ui.cardMeta:SetWordWrap(false)
     Ui.cardMeta:SetTextColor(0.72, 0.72, 0.72)
+    if Ui.detailCard.EnableMouse then Ui.detailCard:EnableMouse(true) end
+    Ui.detailCard:SetScript("OnEnter", function(self)
+        if not selectedInfo() then return end
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:SetText(Ui.cardTitle:GetText())
+        GameTooltip:AddLine(Ui.cardId:GetText(), 0.94, 0.78, 0.38)
+        GameTooltip:AddLine(Ui.cardMeta:GetText(), 0.95, 0.90, 0.80, true)
+        GameTooltip:Show()
+    end)
+    Ui.detailCard:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
+    Ui.currentBadge = ns.CreateNGLabel(Ui.detailCard, "Вы находитесь в этой фазе")
+    Ui.currentBadge:SetPoint("TOPLEFT", Ui.detailCard, "TOPLEFT", 12, -76)
+    Ui.currentBadge:SetPoint("RIGHT", Ui.detailCard, "RIGHT", -12, 0)
+    Ui.currentBadge:SetTextColor(0.45, 0.85, 0.48, 1)
+    Ui.currentBadge:Hide()
     local cardLine = Ui.detailCard:CreateTexture(nil, "ARTWORK")
+    Ui.cardLine = cardLine
     cardLine:SetTexture("Interface\\Buttons\\WHITE8X8")
     cardLine:SetHeight(1)
-    cardLine:SetPoint("TOPLEFT", Ui.detailCard, "TOPLEFT", 12, -58)
-    cardLine:SetPoint("TOPRIGHT", Ui.detailCard, "TOPRIGHT", -12, -58)
+    cardLine:SetPoint("TOPLEFT", Ui.detailCard, "TOPLEFT", 12, -96)
+    cardLine:SetPoint("TOPRIGHT", Ui.detailCard, "TOPRIGHT", -12, -96)
     cardLine:SetVertexColor(0.9, 0.9, 0.9, 0.22)
 
     Ui.cardBodyScroll = createScroll(Ui.detailCard)
     Ui.cardBodyScroll:SetPoint("TOPLEFT", cardLine, "BOTTOMLEFT", 0, -6)
-    Ui.cardBodyScroll:SetPoint("BOTTOMRIGHT", Ui.detailCard, "BOTTOMRIGHT", -28, 8)
+    Ui.cardBodyScroll:SetPoint("BOTTOMRIGHT", Ui.detailCard, "BOTTOMRIGHT", -28, 12)
     local bodyChild = CreateFrame("Frame", nil, Ui.cardBodyScroll)
     bodyChild:SetSize(1, 1)
     Ui.cardBodyScroll:SetScrollChild(bodyChild)
@@ -1358,13 +1415,18 @@ function Panel.Init(parent)
         end
     end)
 
-    Ui.enter = ns.NNL.Widgets.CreateButton(right, { text = "Войти", width = 132, height = 22, style = "primary" })
-    Ui.enter:SetPoint("TOPLEFT", Ui.detailCard, "BOTTOMLEFT", 2, -8)
+    local footer = CreateFrame("Frame", nil, rightHost)
+    footer:SetPoint("BOTTOMLEFT", rightHost, "BOTTOMLEFT", 12, 0)
+    footer:SetPoint("BOTTOMRIGHT", rightHost, "BOTTOMRIGHT", -12, 0)
+    footer:SetHeight(112)
+    Ui.footer = footer
+    Ui.enter = ns.NNL.Widgets.CreateButton(footer, { text = "Войти", width = 132, height = 22, variant = "primary" })
+    Ui.enter:SetPoint("TOPLEFT", footer, "TOPLEFT", 0, -22)
     Ui.enter:SetScript("OnClick", Panel.EnterSelected)
-    Ui.gotoBtn = ns.CreateNGButton(right, "Телепорт", 132, 22)
+    Ui.gotoBtn = ns.CreateNGButton(footer, "Телепорт", 132, 22)
     Ui.gotoBtn:SetPoint("LEFT", Ui.enter, "RIGHT", 4, 0)
     Ui.gotoBtn:SetScript("OnClick", Panel.GotoSelected)
-    Ui.leave = ns.CreateNGButton(right, "Покинуть", 132, 22)
+    Ui.leave = ns.CreateNGButton(footer, "Покинуть", 132, 22)
     Ui.leave:SetPoint("TOPLEFT", Ui.enter, "BOTTOMLEFT", 0, -4)
     Ui.leave:SetScript("OnClick", function()
         P.Leave(function(ok, response)
@@ -1372,7 +1434,7 @@ function Panel.Init(parent)
             updateDetails()
         end)
     end)
-    Ui.favorite = ns.CreateNGButton(right, "В избранное", 132, 22)
+    Ui.favorite = ns.CreateNGButton(footer, "В избранное", 132, 22)
     Ui.favorite:SetPoint("LEFT", Ui.leave, "RIGHT", 4, 0)
     Ui.favorite:SetScript("OnClick", function()
         if not selectedId then return end
@@ -1384,17 +1446,18 @@ function Panel.Init(parent)
         end
         refreshRows()
     end)
-    Ui.archive = ns.NNL.Widgets.CreateButton(right, { text = "Архивировать", width = 132, height = 22, style = "danger" })
+    Ui.archive = ns.NNL.Widgets.CreateButton(footer, { text = "Архивировать", width = 132, height = 22, variant = "danger" })
     Ui.archive:SetPoint("TOPLEFT", Ui.leave, "BOTTOMLEFT", 0, -4)
     Ui.archive:SetScript("OnClick", archiveSelected)
-    local link = ns.CreateNGButton(right, "Ссылка в чат", 132, 22)
+    local link = ns.CreateNGButton(footer, "Ссылка в чат", 132, 22)
     link:SetPoint("LEFT", Ui.archive, "RIGHT", 4, 0)
+    Ui.link = link
     link:SetScript("OnClick", Panel.PrintSelectedLink)
 
     Ui.detailViews, Ui.detailViewButtons = {}, {}
     for _, view in ipairs({ "overview", "settings", "rights" }) do
         local container = CreateFrame("Frame", nil, right)
-        container:SetPoint("TOPLEFT", Ui.archive, "BOTTOMLEFT", 0, -10)
+        container:SetPoint("TOPLEFT", Ui.detailCard, "BOTTOMLEFT", 2, -6)
         container:SetPoint("BOTTOMRIGHT", right, "BOTTOMRIGHT", -12, 0)
         container:Hide()
         Ui.detailViews[view] = container
@@ -1461,7 +1524,7 @@ function Panel.Init(parent)
     local function reflowDetails()
         local width = right:GetWidth()
         if not width or width <= 40 then return end
-        local actionWidth = (width - 28) / 2
+        local actionWidth = (footer:GetWidth() - 4) / 2
         for _, button in ipairs({ Ui.enter, Ui.gotoBtn, Ui.leave, Ui.favorite, Ui.archive, link }) do
             button:SetWidth(actionWidth)
         end
@@ -1475,6 +1538,7 @@ function Panel.Init(parent)
         updateDetails()
         refreshRows()
     end)
+    P.On("context", updateDetails)
     P.On("list", refreshRows)
     P.On("caps", refreshCreateVisibility)
 

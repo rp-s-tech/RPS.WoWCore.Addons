@@ -1,6 +1,11 @@
 # Local workspace materials; not part of the client repository.
 /dev/
 /tests/*
+!/tests/test_ui_controls_runtime.py
+!/tests/test_rps_ui_polish.py
+!/tests/fixtures/
+/tests/fixtures/*
+!/tests/fixtures/ui_controls.lua
 /tools/*
 /Compatibility/
 

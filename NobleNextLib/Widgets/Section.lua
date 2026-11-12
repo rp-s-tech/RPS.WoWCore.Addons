@@ -19,6 +19,11 @@ function Widgets.CreateSection(parent, options)
     Theme.Apply(c, "section")
 
     if titleText then
+        local header = c:CreateTexture(nil, "BORDER")
+        header:SetPoint("TOPLEFT", c, "TOPLEFT", 4, -4)
+        header:SetPoint("TOPRIGHT", c, "TOPRIGHT", -4, -4)
+        header:SetHeight(options.divider == false and 16 or 21)
+        if Theme.SetSolid then Theme.SetSolid(header, 0.35, 0.29, 0.18, 0.16) end
         local lbl = c:CreateFontString(nil, "OVERLAY", Theme.FONT.normal)
         lbl:SetText(titleText)
         local g = Theme.COLORS.goldRaw
@@ -32,7 +37,11 @@ function Widgets.CreateSection(parent, options)
             divider:SetHeight(1)
             divider:SetPoint("TOPLEFT", c, "TOPLEFT", 10, -26)
             divider:SetPoint("TOPRIGHT", c, "TOPRIGHT", -10, -26)
-            divider:SetColorTexture(1, 0.82, 0, 0.18)
+            if Theme.SetSolid then Theme.SetSolid(divider, 1, 0.82, 0, 0.18) end
+            if divider.SetGradient and CreateColor then
+                divider:SetColorTexture(1, 1, 1)
+                divider:SetGradient("HORIZONTAL", CreateColor(0.85, 0.70, 0.35, 0.65), CreateColor(0.85, 0.70, 0.35, 0))
+            end
             c.Divider = divider
         end
     end

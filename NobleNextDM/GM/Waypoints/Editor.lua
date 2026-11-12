@@ -4,6 +4,13 @@ local PAGE_SIZE = 50
 local ACTION_NAMES = { [1] = "Бег", [2] = "Пауза", [3] = "Шаг", [4] = "Посадка", [5] = "Взлёт" }
 local serial = 0
 
+local function TargetGuid()
+    if ns.RPSClient and ns.RPSClient.SafeGuid then return ns.RPSClient.SafeGuid("target") end
+    local guid = UnitGUID and UnitGUID("target")
+    if issecretvalue and issecretvalue(guid) then return nil end
+    return guid
+end
+
 local function Integer(text, minimum, maximum)
     local n = tonumber(text)
     if n and n == math.floor(n) and n >= minimum and n <= maximum then return n end
@@ -17,36 +24,48 @@ local function InitEditor(parent)
     local rows, actions = {}, {}
     local request, render
 
-    local title = ns.CreateNGLabel(f, "Точки маршрута выбранного НИП")
-    title:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -10)
-    local status = ns.CreateNGLabel(f, "Выберите НИП и обновите список.")
-    status:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -74)
-    status:SetPoint("TOPRIGHT", f, "TOPRIGHT", -12, -74)
+    local banner = CreateFrame("Frame", nil, f, "BackdropTemplate")
+    banner:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -8)
+    banner:SetPoint("TOPRIGHT", f, "TOPRIGHT", -12, -8)
+    banner:SetHeight(78)
+    ns.NNL.Theme.Apply(banner, "card")
+    local title = ns.CreateNGLabel(banner, "")
+    title:SetPoint("TOPLEFT", banner, "TOPLEFT", 10, -6)
+    title:SetPoint("TOPRIGHT", banner, "TOPRIGHT", -10, -6)
+    title:SetJustifyH("LEFT")
+    title:SetWordWrap(false)
+    local guid = ns.CreateNGLabel(banner, "")
+    guid:SetPoint("TOPLEFT", banner, "TOPLEFT", 10, -24)
+    guid:SetPoint("TOPRIGHT", banner, "TOPRIGHT", -10, -24)
+    guid:SetJustifyH("LEFT")
+    local status = ns.CreateNGLabel(banner, "Выберите НИП и обновите список.")
+    status:SetPoint("TOPLEFT", banner, "TOPLEFT", 10, -41)
+    status:SetPoint("TOPRIGHT", banner, "TOPRIGHT", -10, -41)
     status:SetHeight(32)
     status:SetWordWrap(true)
     status:SetJustifyH("LEFT")
 
-    local function Button(text, width, anchor, point, x, y)
-        local b = ns.CreateNGButton(f, text, width, 24)
+    local function Button(text, width, anchor, point, x, y, variant, caption)
+        local b = ns.CreateNGButton(f, text, width, 24, { variant = variant or "secondary" })
+        if caption and b:GetFontString() then b:GetFontString():SetText(caption) end
         b:SetPoint("TOPLEFT", anchor, point, x, y)
         return b
     end
-    local refresh = Button("Обновить", 96, f, "TOPLEFT", 12, -40)
+    local refresh = Button("Обновить", 96, banner, "BOTTOMLEFT", 0, -6)
     local start = Button("Запустить", 98, refresh, "TOPRIGHT", 6, 0)
     local bake = Button("Запечь", 76, start, "TOPRIGHT", 6, 0)
+    local add = Button("Добавить точку здесь", 162, bake, "TOPRIGHT", 6, 0, "primary")
     ns.NNL.Widgets.SetActionIcon(refresh, "Reset", {size = 20, keepText = true})
     ns.NNL.Widgets.SetActionIcon(start, "Play", {size = 20, keepText = true})
     ns.NNL.Widgets.SetActionIcon(bake, "BakeRoute", {size = 20, keepText = true})
-    local previous = Button("Назад", 58, bake, "TOPRIGHT", 10, 0)
+    local section = ns.CreateNGSection(f, "Действия маршрута")
+    local previous = Button("Назад", 58, section, "TOPRIGHT", -180, -4)
     local pageBox = ns.CreateNGEditBox(f, nil, 38, 24)
     pageBox:SetPoint("LEFT", previous, "RIGHT", 6, 0)
     pageBox:SetNumeric(true)
     pageBox:SetText("1")
     local nextPage = Button("Далее", 58, pageBox, "TOPRIGHT", 6, 0)
 
-    local section = ns.CreateNGSection(f, "Действия маршрута")
-    section:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -112)
-    section:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 48)
     local list = ns.NNL.Scroll.CreateList(section, {
         rowHeight = 44,
         onClick = function(p)
@@ -91,27 +110,57 @@ local function InitEditor(parent)
             row.meta:SetText(text)
         end,
     })
-    list:SetPoint("TOPLEFT", section, "TOPLEFT", 6, -26)
+    list:SetPoint("TOPLEFT", section, "TOPLEFT", 6, -33)
     list:SetPoint("BOTTOMRIGHT", section, "BOTTOMRIGHT", -8, 8)
     -- Keep the list's data array: SetRows resets the native scroll position.
     list:SetRows(rows)
-    local empty = ns.CreateNGLabel(section, "В маршруте пока нет действий.")
-    empty:SetPoint("TOPLEFT", section, "TOPLEFT", 14, -32)
+    local empty
+    if ns.NNL.Widgets.CreateStateView then
+        empty = ns.NNL.Widgets.CreateStateView(section, {
+            level = "empty", title = "Точки маршрута", icon = ns.NNL.Icons.Get("Route"),
+        })
+        empty:SetPoint("TOPLEFT", list, "TOPLEFT", 8, 0)
+        empty:SetPoint("BOTTOMRIGHT", list, "BOTTOMRIGHT", -24, 0)
+    else
+        empty = ns.CreateNGLabel(section, "")
+        empty:SetPoint("LEFT", list, "LEFT", 14, 0)
+        empty:SetPoint("RIGHT", list, "RIGHT", -24, 0)
+        empty:SetJustifyH("CENTER")
+        empty:SetWordWrap(true)
+    end
 
-    local up = Button("Выше", 64, f, "BOTTOMLEFT", 12, 36)
-    local down = Button("Ниже", 64, up, "TOPRIGHT", 6, 0)
-    local remove = Button("Удалить", 80, down, "TOPRIGHT", 6, 0)
-    local swapLabel = ns.CreateNGLabel(f, "С номером")
-    swapLabel:SetPoint("LEFT", remove, "RIGHT", 12, 0)
+    local up = Button("Выше", 72, f, "BOTTOMLEFT", 12, 66, "secondary", "Вверх")
+    local down = Button("Ниже", 72, up, "TOPRIGHT", 6, 0, "secondary", "Вниз")
+    local remove = Button("Удалить", 114, down, "TOPRIGHT", 6, 0, "danger", "Удалить точку")
+    local swapLabel = ns.CreateNGLabel(f, "Поменять местами с номером:")
     local swapBox = ns.CreateNGEditBox(f, nil, 42, 24)
     swapBox:SetPoint("LEFT", swapLabel, "RIGHT", 6, 0)
     swapBox:SetNumeric(true)
-    local swap = Button("Обменять", 90, swapBox, "TOPRIGHT", 6, 0)
+    local swap = Button("Обменять", 90, swapBox, "TOPRIGHT", 6, 0, "secondary", "Поменять")
     actions = { up, down, remove, swap }
+    local function LayoutPointActions(_, width)
+        local wide = width >= 660
+        section:ClearAllPoints()
+        section:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -123)
+        section:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, wide and 44 or 74)
+        up:ClearAllPoints()
+        up:SetPoint("TOPLEFT", f, "BOTTOMLEFT", 12, wide and 36 or 66)
+        swapLabel:ClearAllPoints()
+        if wide then swapLabel:SetPoint("LEFT", remove, "RIGHT", 18, 0)
+        else swapLabel:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 12, 15) end
+    end
+    f:HookScript("OnSizeChanged", LayoutPointActions)
+    LayoutPointActions(f, f:GetWidth())
 
     render = function()
         local ready = snapshot and not pending and snapshot.Status ~= "saving"
         local editable = ready and not snapshot.Native and snapshot.Revision > 0
+        local target = TargetGuid()
+        local creature = target and target:match("^Creature%-")
+        local name = creature and UnitName and UnitName("target")
+        if issecretvalue and issecretvalue(name) then name = nil end
+        title:SetText(creature and (name or "Выбранный НИП") or "НИП не выбран")
+        guid:SetText(creature and ("GUID: " .. target) or "")
         for i = #rows, 1, -1 do rows[i] = nil end
         if snapshot then
             for index = (snapshot.Page - 1) * PAGE_SIZE + 1, math.min(snapshot.Page * PAGE_SIZE, snapshot.Total) do
@@ -119,18 +168,30 @@ local function InitEditor(parent)
             end
         end
         list:Refresh()
-        empty:SetShown(snapshot ~= nil and snapshot.Total == 0 and not pending)
+        empty:SetShown(#rows == 0)
+        if #rows == 0 then
+            local heading, message
+            if pending then heading, message = "Загрузка маршрута", "Ожидание списка точек от сервера."
+            elseif snapshot then
+                heading = "Маршрут пуст"
+                message = snapshot.Native and "В штатном маршруте нет точек." or "В маршруте пока нет действий. Встаньте на место первой точки и нажмите «Добавить точку здесь»."
+            elseif creature then heading, message = "Точки не загружены", "Нажмите «Обновить», чтобы загрузить точки маршрута."
+            else heading, message = "НИП не выбран", "Возьмите НИП в цель, чтобы увидеть его маршрут." end
+            if empty.SetState then empty:SetState(pending and "loading" or "empty", message, heading)
+            else empty:SetText(message) end
+        end
         for _, b in ipairs(actions) do b:SetEnabled(editable and selected ~= nil or false) end
         up:SetEnabled(editable and selected and selected > 1 or false)
         down:SetEnabled(editable and selected and selected < snapshot.Total or false)
         start:SetEnabled(editable and snapshot.Total > 0 or false)
         bake:SetEnabled(editable and true or false)
+        add:SetEnabled(ready and not snapshot.Native or false)
         previous:SetEnabled(ready and snapshot.Page > 1 or false)
         nextPage:SetEnabled(ready and snapshot.Page * PAGE_SIZE < snapshot.Total or false)
     end
 
     request = function(page, verb, first, second)
-        local target = UnitGUID("target")
+        local target = TargetGuid()
         if not target or not target:match("^Creature%-") then
             snapshot, pending, selected = nil, nil, nil
             status:SetText("Выберите НИП и обновите список.")
@@ -180,6 +241,11 @@ local function InitEditor(parent)
         if snapshot and selected then request(snapshot.Page, "wpremove", selected) end
     end)
     refresh:SetScript("OnClick", function() request(snapshot and snapshot.Page or 1) end)
+    add:SetScript("OnClick", function()
+        if not snapshot or pending or snapshot.Native or snapshot.Status == "saving" then return end
+        if (TargetGuid() or ""):lower() ~= snapshot.Guid:lower() then request(1);return end
+        if ns.RunGmCommand(".wpwalk") then request(snapshot.Page) end
+    end)
     previous:SetScript("OnClick", function() if snapshot then request(snapshot.Page - 1) end end)
     nextPage:SetScript("OnClick", function() if snapshot then request(snapshot.Page + 1) end end)
     pageBox:SetScript("OnEnterPressed", function(self)
@@ -188,11 +254,11 @@ local function InitEditor(parent)
         self:ClearFocus()
     end)
     start:SetScript("OnClick", function()
-        if not snapshot or (UnitGUID("target") or ""):lower() ~= snapshot.Guid:lower() then request(1);return end
+        if not snapshot or (TargetGuid() or ""):lower() ~= snapshot.Guid:lower() then request(1);return end
         if ns.RunGmCommand(".wpgo") then request(snapshot.Page) end
     end)
     bake:SetScript("OnClick", function()
-        if not snapshot or (UnitGUID("target") or ""):lower() ~= snapshot.Guid:lower() then request(1);return end
+        if not snapshot or (TargetGuid() or ""):lower() ~= snapshot.Guid:lower() then request(1);return end
         if ns.RunGmCommand(".rps persist wp-bake") then
             snapshot, selected = nil, nil
             status:SetText("Дождитесь подтверждения сохранения в чате, затем обновите список.")
@@ -201,7 +267,7 @@ local function InitEditor(parent)
     end)
 
     ns.RegisterAddonPrefix("NN_WAYPOINTS", function(_, message, _, sender)
-        if not pending or not ns.Util.IsSelfSender(sender) or UnitGUID("target") ~= pending.Target then return end
+        if not pending or not ns.Util.IsSelfSender(sender) or TargetGuid() ~= pending.Target then return end
         local fields = {}
         for part in (message .. "|"):gmatch("([^|]*)|") do fields[#fields + 1] = part end
         if tonumber(fields[2]) ~= pending.Id then return end

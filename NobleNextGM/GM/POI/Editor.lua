@@ -272,6 +272,10 @@ local function createMultilineEditBox(parent, name, width, height, maxLetters)
     edit:SetFontObject("GameFontHighlight")
     edit:SetWidth(width - 34)
     edit:SetMaxLetters(maxLetters or MAX_DESC_LEN)
+    if edit.SetTextInsets then edit:SetTextInsets(8, 22, 8, 8) end
+    scroll:HookScript("OnSizeChanged", function(_, viewportWidth)
+        edit:SetWidth(math.max(1, viewportWidth))
+    end)
     edit:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     edit:SetScript("OnCursorChanged", function(self, _, y, _, cursorHeight)
         ScrollingEdit_OnCursorChanged(self, 0, y, 0, cursorHeight)
@@ -281,7 +285,7 @@ local function createMultilineEditBox(parent, name, width, height, maxLetters)
     end)
     scroll:SetScrollChild(edit)
 
-    return shell, edit
+    return shell, edit, scroll
 end
 
 function ns.PoiEditor.SetStatus(message, level)
@@ -320,7 +324,11 @@ end
 function ns.PoiEditor.OnSelectPoi(id, name, desc, poiType, ownerType, ownerName, iconKey, colorKey)
     if Ui.IdBox then Ui.IdBox:SetText(tostring(id or "")) end
     if Ui.NameBox then Ui.NameBox:SetText(name or "") end
-    if Ui.DescBox then Ui.DescBox:SetText(ns.PoiDescriptionForEdit(desc or "")) end
+    if Ui.DescBox then
+        Ui.DescBox:SetText(ns.PoiDescriptionForEdit(desc or ""))
+        if Ui.DescBox.SetCursorPosition then Ui.DescBox:SetCursorPosition(0) end
+        if Ui.DescScroll and Ui.DescScroll.SetVerticalScroll then Ui.DescScroll:SetVerticalScroll(0) end
+    end
     if Ui.OwnerBox then Ui.OwnerBox:SetText(ownerName or "") end
     Ui.OwnerTypeValue = tonumber(ownerType) or 1
     if Ui.OwnerTypeBox then
@@ -384,6 +392,11 @@ function ns.PoiEditor.Init(parent)
     ListSection:SetPoint("TOPRIGHT", f, "TOPRIGHT", -10, -32)
     ListSection:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -10, 36)
     ListSection:SetWidth(218)
+    local function FitListWidth()
+        ListSection:SetWidth(math.max(218, math.min(278, math.floor(f:GetWidth() * 0.30))))
+    end
+    f:HookScript("OnSizeChanged", FitListWidth)
+    FitListWidth()
 
     Ui.SearchBox = ns.CreateNGEditBox(ListSection, "PoiSearch", 184, 22)
     Ui.SearchBox:SetPoint("TOPLEFT", ListSection, "TOPLEFT", 12, -36)
@@ -424,7 +437,21 @@ function ns.PoiEditor.Init(parent)
             fs:SetPoint("LEFT", btn.icon, "RIGHT", 4, 0)
             fs:SetPoint("RIGHT", btn, "RIGHT", -4, 0)
             fs:SetJustifyH("LEFT")
+            fs:SetWordWrap(false)
+            if fs.SetNonSpaceWrap then fs:SetNonSpaceWrap(false) end
             fs:SetText(string.format("#%d %s", row.id, row.name or "?"))
+            btn.poi = row
+            btn:SetScript("OnEnter", function(self)
+                local entry = self.poi
+                GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+                GameTooltip:SetText(string.format("#%d %s", entry.id, entry.name or "?"))
+                GameTooltip:AddLine(ns.PoiIconLabel(entry.iconKey or "Misc"), 0.94, 0.78, 0.38)
+                if entry.desc and entry.desc ~= "" then
+                    GameTooltip:AddLine(ns.PoiDescriptionForEdit(entry.desc), 0.95, 0.90, 0.80, true)
+                end
+                GameTooltip:Show()
+            end)
+            btn:SetScript("OnLeave", function() GameTooltip:Hide() end)
         end,
     })
 
@@ -481,22 +508,22 @@ function ns.PoiEditor.Init(parent)
 
     local DescLabel = ns.CreateNGLabel(EditSection, "Описание")
     DescLabel:SetPoint("TOPLEFT", EditSection, "TOPLEFT", 10, -114)
-    Ui.DescShell, Ui.DescBox = createMultilineEditBox(EditSection, "PoiDesc", 268, 52, MAX_DESC_LEN)
+    Ui.DescShell, Ui.DescBox, Ui.DescScroll = createMultilineEditBox(EditSection, "PoiDesc", 268, 130, MAX_DESC_LEN)
     Ui.DescShell:SetPoint("TOPLEFT", EditSection, "TOPLEFT", 10, -132)
     Ui.DescShell:SetPoint("TOPRIGHT", EditSection, "TOPRIGHT", -10, -132)
 
     local IconLabel = ns.CreateNGLabel(EditSection, "Тип")
-    IconLabel:SetPoint("TOPLEFT", EditSection, "TOPLEFT", 10, -192)
+    IconLabel:SetPoint("TOPLEFT", Ui.DescShell, "BOTTOMLEFT", 0, -8)
     Ui.IconDropdown = NNL.Widgets.CreateDropdown(EditSection, { width = 210 })
-    Ui.IconDropdown:SetPoint("TOPLEFT", EditSection, "TOPLEFT", 114, -192)
+    Ui.IconDropdown:SetPoint("TOPLEFT", Ui.DescShell, "BOTTOMLEFT", 104, -8)
 
     local ColorLabel = ns.CreateNGLabel(EditSection, "Цвет")
-    ColorLabel:SetPoint("TOPLEFT", EditSection, "TOPLEFT", 10, -222)
+    ColorLabel:SetPoint("TOPLEFT", Ui.IconDropdown, "TOPLEFT", -104, -30)
     Ui.ColorDropdown = NNL.Widgets.CreateDropdown(EditSection, { name = "NNPoiColorDropdown", width = 210 })
-    Ui.ColorDropdown:SetPoint("TOPLEFT", EditSection, "TOPLEFT", 114, -222)
+    Ui.ColorDropdown:SetPoint("TOPLEFT", Ui.IconDropdown, "TOPLEFT", 0, -30)
 
     local OwnerTypeLabel = ns.CreateNGLabel(EditSection, "Владелец")
-    OwnerTypeLabel:SetPoint("TOPLEFT", EditSection, "TOPLEFT", 10, -252)
+    OwnerTypeLabel:SetPoint("TOPLEFT", Ui.ColorDropdown, "TOPLEFT", -104, -30)
     Ui.OwnerTypeValue = 1
     Ui.OwnerTypeBox = NNL.Widgets.CreateDropdown(EditSection, {
         width = 210,
@@ -508,14 +535,14 @@ function ns.PoiEditor.Init(parent)
             end
         end,
     })
-    Ui.OwnerTypeBox:SetPoint("TOPLEFT", EditSection, "TOPLEFT", 114, -252)
+    Ui.OwnerTypeBox:SetPoint("TOPLEFT", Ui.ColorDropdown, "TOPLEFT", 0, -30)
 
     local OwnerNameLabel = ns.CreateNGLabel(EditSection, "Имя владельца")
-    OwnerNameLabel:SetPoint("TOPLEFT", EditSection, "TOPLEFT", 10, -282)
+    OwnerNameLabel:SetPoint("TOPLEFT", Ui.OwnerTypeBox, "TOPLEFT", -104, -30)
     OwnerNameLabel:SetWidth(98)
     OwnerNameLabel:SetWordWrap(false)
     Ui.OwnerBox = ns.CreateNGEditBox(EditSection, "PoiOwner", 210, 22)
-    Ui.OwnerBox:SetPoint("TOPLEFT", EditSection, "TOPLEFT", 114, -282)
+    Ui.OwnerBox:SetPoint("TOPLEFT", Ui.OwnerTypeBox, "TOPLEFT", 0, -30)
     Ui.OwnerBox:SetScript("OnTextChanged", function() refreshPreview() end)
 
     Ui.IconPreview = EditSection:CreateTexture(nil, "ARTWORK")
@@ -534,6 +561,12 @@ function ns.PoiEditor.Init(parent)
     ApplyBtn:SetPoint("BOTTOMLEFT", EditSection, "BOTTOMLEFT", 10, 10)
     ApplyBtn:SetPoint("BOTTOMRIGHT", EditSection, "BOTTOMRIGHT", -10, 10)
     ApplyBtn:SetScript("OnClick", saveProperties)
+    local function FitDescription()
+        -- Grow the lore field only into free height; keep the owner and footer visible.
+        Ui.DescShell:SetHeight(math.min(130, math.max(52, EditSection:GetHeight() - 326)))
+    end
+    EditSection:HookScript("OnSizeChanged", FitDescription)
+    FitDescription()
     -- Keep the footer below the final owner row at the 820x500 shell minimum.
     Ui.ApplyPositionCheck:SetPoint("BOTTOMLEFT", ApplyBtn, "TOPLEFT", 0, 6)
 

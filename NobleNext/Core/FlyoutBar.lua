@@ -16,7 +16,13 @@ function ns.CreateLauncherIcon(parent, texture, isLogo, size)
         icon:SetPoint("CENTER")
         -- Prepared at 128px with antialiased edges and explicit 8-bit alpha.
         -- A distinct path also avoids reusing the legacy BLP texture cache.
-        icon:SetTexture("Interface\\AddOns\\NobleNext\\Assets\\LogoLauncher.tga", "CLAMP", "CLAMP", "LINEAR")
+        local loaded = icon:SetTexture("Interface\\AddOns\\NobleNext\\Assets\\LogoLauncher.tga", "CLAMP", "CLAMP", "LINEAR")
+        if loaded == false then loaded = icon:SetTexture("Interface\\AddOns\\NobleNext\\Assets\\LogoMip") end
+        if loaded == false then
+            local fallback = parent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+            fallback:SetPoint("CENTER")
+            fallback:SetText("NG")
+        end
         icon:SetSnapToPixelGrid(false)
         icon:SetTexelSnappingBias(0)
         return icon
@@ -47,6 +53,17 @@ local function isInside(focus, frame)
         focus = focus.GetParent and focus:GetParent()
     end
     return false
+end
+
+local function paintRow(row, hovered)
+    local r, g, b = 0.12, 0.098, 0.082
+    if hovered then r, g, b = 0.28, 0.21, 0.115 end
+    if CreateColor and row.Background.SetGradient then
+        row.Background:SetColorTexture(1, 1, 1, 0.92)
+        row.Background:SetGradient("VERTICAL", CreateColor(r + 0.03, g + 0.03, b + 0.03, 0.92), CreateColor(r, g, b, 0.96))
+    else
+        row.Background:SetColorTexture(r, g, b, 0.92)
+    end
 end
 
 function ns.CreateQuickFlyoutBar(anchor)
@@ -119,27 +136,33 @@ function ns.CreateQuickFlyoutBar(anchor)
         row.Label:SetShadowColor(0, 0, 0, 1)
         row.Label:SetShadowOffset(1, -1)
         row.Background = row:CreateTexture(nil, "BACKGROUND")
-        row.Background:SetColorTexture(0.055, 0.045, 0.03, 0.92)
+        paintRow(row, false)
         row.Background:SetHeight(24)
         row.Top = row:CreateTexture(nil, "BORDER")
         row.Bottom = row:CreateTexture(nil, "BORDER")
         for _, line in ipairs({row.Top, row.Bottom}) do
-            line:SetColorTexture(1, 0.82, 0, 0.25)
+            line:SetColorTexture(0.55, 0.45, 0.25, 0.70)
             line:SetHeight(1)
         end
         row.Top:SetPoint("TOPLEFT", row.Background)
         row.Top:SetPoint("TOPRIGHT", row.Background)
         row.Bottom:SetPoint("BOTTOMLEFT", row.Background)
         row.Bottom:SetPoint("BOTTOMRIGHT", row.Background)
+        row.Separator = row:CreateTexture(nil, "BORDER")
+        row.Separator:SetColorTexture(0.85, 0.71, 0.35, 0.65)
+        row.Separator:SetHeight(1)
+        row.Separator:Hide()
         row:SetScript("OnEnter", function(self)
-            self.Background:SetColorTexture(0.22, 0.16, 0.07, 0.95)
+            paintRow(self, true)
+            self.Circle:SetScale((self.iconScale or 1) * 1.08)
             GameTooltip:SetOwner(self, "ANCHOR_LEFT")
             GameTooltip:SetText(self.action.title)
             if self.action.disabledReason then GameTooltip:AddLine(self.action.disabledReason, 0.8, 0.8, 0.8, true) end
             GameTooltip:Show()
         end)
         row:SetScript("OnLeave", function(self)
-            self.Background:SetColorTexture(0.055, 0.045, 0.03, 0.92)
+            paintRow(self, false)
+            self.Circle:SetScale(self.iconScale or 1)
             GameTooltip:Hide()
         end)
         row:SetScript("OnClick", function(self)
@@ -243,7 +266,14 @@ function ns.CreateQuickFlyoutBar(anchor)
             row:ClearAllPoints()
             row:SetPoint("TOPLEFT", content, "TOPLEFT", colX * (rowWidth + COLUMN_GAP), -indexY * step)
             row:SetSize(rowWidth, size)
-            row.Circle:SetScale(size / BASE_SIZE)
+            row.iconScale = size / BASE_SIZE
+            row.Circle:SetScale(row.iconScale)
+            paintRow(row, false)
+            row.Separator:ClearAllPoints()
+            row.Separator:SetPoint(up and "BOTTOMLEFT" or "TOPLEFT", row, up and "BOTTOMLEFT" or "TOPLEFT", 0, 0)
+            row.Separator:SetPoint(up and "BOTTOMRIGHT" or "TOPRIGHT", row, up and "BOTTOMRIGHT" or "TOPRIGHT", 0, 0)
+            local previous = actions[i - 1]
+            row.Separator:SetShown(previous ~= nil and (previous.requiredLevel or 0) == 0 and (action.requiredLevel or 0) > 0)
             row.Background:SetHeight(math.floor(size * 24 / BASE_SIZE + 0.5))
             row.Circle:ClearAllPoints()
             row.Circle:SetPoint(inwardLeft and "RIGHT" or "LEFT")

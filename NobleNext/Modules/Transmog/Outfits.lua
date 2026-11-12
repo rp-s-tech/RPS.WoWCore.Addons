@@ -70,9 +70,19 @@ function ns.CreateDisplayOutfitPicker(parent, outfits, onSelect, drawPreview)
         window = shell.frame
         shell.minimizeBtn:Hide()
         local body = shell.content
-        empty = body:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-        empty:SetPoint("CENTER")
-        empty:SetText("Сохранённых нарядов пока нет")
+        if lib.StateView and lib.StateView.Create then
+            empty = lib.StateView.Create(body, {
+                icon = "Interface\\AddOns\\NobleNext\\Assets\\Icons\\Equipment",
+                title = "У вас пока нет сохранённых нарядов",
+                text = "Введите название в панели «Мои наряды» и нажмите «Сохранить надетое», чтобы добавить первый комплект.",
+            })
+            empty:SetPoint("TOPLEFT", 12, -12)
+            empty:SetPoint("BOTTOMRIGHT", -12, 36)
+        else
+            empty = body:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+            empty:SetPoint("CENTER")
+            empty:SetText("У вас пока нет сохранённых нарядов")
+        end
 
         for i = 1, PAGE_SIZE do
             local card = CreateFrame("Button", nil, body, "BackdropTemplate")
