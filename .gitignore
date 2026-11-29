@@ -31,6 +31,7 @@
 !/tests/test_runtime_registrations.py
 !/tests/test_shared_ux_runtime.py
 !/tests/test_staff_presentation_runtime.py
+!/tests/test_ucm_integration_runtime.py
 !/tests/test_ui_controls_runtime.py
 !/tests/fixtures/
 /tests/fixtures/*
@@ -57,6 +58,7 @@
 !/tests/fixtures/shared_ux.lua
 !/tests/fixtures/staff_presentation.lua
 !/tests/fixtures/transmog_outfits.lua
+!/tests/fixtures/ucm_integration.lua
 !/tests/fixtures/ui_controls.lua
 !/tests/fixtures/waypoint_editor.lua
 /tools/*

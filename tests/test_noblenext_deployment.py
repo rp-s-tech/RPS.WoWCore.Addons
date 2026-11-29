@@ -17,7 +17,8 @@ PACKAGES = {
     'NobleNextDM': ['NobleNext'],
     'NobleNextGM': ['NobleNext', 'NobleNextDM'],
     'NobleNextDB': [],
-    'NobleNext_Compat': [],
+    'NobleNextCompat': [],
+    'NobleNextMogIt': [],
 }
 
 
@@ -60,15 +61,18 @@ class DeploymentPreflight(unittest.TestCase):
 
     def package(self, path, name, dependencies, script='Init.lua'):
         path.mkdir(parents=True)
-        toc = ['## Version: 0.3.182', '## Title: ' + name]
+        version = 'v4.1.7-mod.0.1.0' if name == 'NobleNextMogIt' else '0.3.182'
+        toc = ['## Version: ' + version, '## Title: ' + name]
         if dependencies:
             toc += ['## Dependencies: ' + ', '.join(dependencies)]
         if name in ('NobleNextDM', 'NobleNextGM', 'NobleNextDB'):
             toc += ['## LoadOnDemand: 1']
         if name == 'NobleNextDB':
             toc += ['## X-NobleNext-Data: creature-templates-v2']
-        if name == 'NobleNext_Compat':
-            toc += ['## OptionalDeps: MogIt, HereBeDragons, NobleNext']
+        if name == 'NobleNextCompat':
+            toc += ['## OptionalDeps: MogIt, NobleNextMogIt, HereBeDragons, NobleNext, UnlimitedChatMessage']
+        if name == 'NobleNextMogIt':
+            toc += ['## SavedVariables: MogItDB, MogItWishlist']
         if name == 'NobleNext':
             toc += ['## SavedVariables: NobleNextDB', '## SavedVariablesPerCharacter: NobleNextCharDB']
         toc += [script]
@@ -109,22 +113,23 @@ class DeploymentPreflight(unittest.TestCase):
     def test_compat_is_delivered_as_an_optional_runtime_patch_without_savedvariables(self):
         manifest = (self.root / 'scripts' / 'noblenext-client-manifest.psd1').read_text(encoding='utf-8')
         self.assertIn(
-            "@{ Name = 'NobleNext_Compat'; Dependencies = @(); "
-            "OptionalDeps = @('MogIt', 'HereBeDragons', 'NobleNext'); "
+            "@{ Name = 'NobleNextCompat'; Dependencies = @(); "
+            "OptionalDeps = @('MogIt', 'NobleNextMogIt', 'HereBeDragons', 'NobleNext', 'UnlimitedChatMessage'); "
             "MinimumLevel = 0; LoadOnDemand = $false; SavedVariables = @() }",
             manifest)
         result = self.run_script('addonSync.ps1', '-WhatIf')
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        self.assertIn(str(self.client / 'NobleNext_Compat'), result.stdout)
+        self.assertIn(str(self.client / 'NobleNextCompat'), result.stdout)
         self.assertEqual(result.stdout.count('[WhatIf] mirror'), len(PACKAGES))
 
     def test_compat_optional_dependencies_and_savedvariables_contract_is_enforced(self):
-        toc = self.root / 'Addons/NobleNext_Compat/NobleNext_Compat.toc'
+        toc = self.root / 'Addons/NobleNextCompat/NobleNextCompat.toc'
         original = toc.read_text(encoding='utf-8')
         variants = [
-            original.replace('MogIt, HereBeDragons, NobleNext', 'MogIt, NobleNext'),
-            original.replace('## OptionalDeps: MogIt, HereBeDragons, NobleNext',
-                             '## Dependencies: MogIt, HereBeDragons, NobleNext'),
+            original.replace('MogIt, NobleNextMogIt, HereBeDragons, NobleNext', 'MogIt, NobleNext'),
+            original.replace(', UnlimitedChatMessage', ''),
+            original.replace('## OptionalDeps: MogIt, NobleNextMogIt, HereBeDragons, NobleNext',
+                             '## Dependencies: MogIt, NobleNextMogIt, HereBeDragons, NobleNext'),
             original + '## SavedVariables: NobleNextCompat\n',
             original + '## SavedVariablesPerCharacter: NobleNextCompat\n',
         ]

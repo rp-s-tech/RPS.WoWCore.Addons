@@ -5,14 +5,15 @@ Creates a compact ZIP of addon source files for code review and AI analysis.
 .DESCRIPTION
 Includes only Lua, XML and TOC files. Excludes hidden/service directories,
 tests, tools, caches, generated archives, binary assets and symbolic links.
-NobleNextDB is a large data catalog, and MogIt/HereBeDragons are pristine
-upstream originals that are not owned by NobleNext; all three are excluded from
-automatic selection. Pass -Addon explicitly to include one of them anyway.
+NobleNextDB is a large data catalog, and MogIt/HereBeDragons/UnlimitedChatMessage
+are pristine upstream originals that are not owned by NobleNext; all four are
+excluded from automatic selection. Pass -Addon explicitly to include one of them
+anyway.
 This is a source review archive, not an installable addon distribution.
 .EXAMPLE
 .\Export-AddonSources.ps1
 .EXAMPLE
-.\Export-AddonSources.ps1 -Addon NobleNextLib,NobleNext,NobleNextDM,NobleNextGM,NobleNext_Compat
+.\Export-AddonSources.ps1 -Addon NobleNextLib,NobleNext,NobleNextDM,NobleNextGM,NobleNextCompat
 .EXAMPLE
 .\Export-AddonSources.ps1 -Addon NobleNextDB -OutputPath D:\Exports\catalog.zip
 .EXAMPLE
@@ -42,7 +43,7 @@ $excludedDirectories = @(
 $extensions = @('.lua', '.xml', '.toc')
 # Large generated catalog plus pristine upstream originals: never auto-selected.
 # They remain available through an explicit -Addon request.
-$automaticExclusions = @('NobleNextDB', 'MogIt', 'HereBeDragons')
+$automaticExclusions = @('NobleNextDB', 'MogIt', 'NobleNextMogIt', 'HereBeDragons', 'UnlimitedChatMessage')
 
 function Test-SourceDirectory($Directory) {
     return -not ($Directory.Attributes -band [IO.FileAttributes]::ReparsePoint) `

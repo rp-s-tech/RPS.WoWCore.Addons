@@ -168,7 +168,7 @@ local function Setup(options)
     mog.GetModule=function(self,key) return self.modules[key] end
     mog.FilterUpdate=noop;mog.SortList=noop;mog.StopModelUpdater=noop
     local function fromFile(path,pattern)
-        local f=assert(io.open(ROOT..'/Addons/MogIt/'..path));local s=f:read('*a'):gsub('\r\n','\n');f:close();return assert(s:match(pattern))
+        local f=assert(io.open(ROOT..'/Addons/NobleNextMogIt/'..path));local s=f:read('*a'):gsub('\r\n','\n');f:close();return assert(s:match(pattern))
     end
     local code=''
     for _,name in ipairs({'RegisterModule','SetModule','BuildList'}) do code=code..fromFile('Core/Core.lua','(function mog:'..name..'.-\nend)')..'\n' end

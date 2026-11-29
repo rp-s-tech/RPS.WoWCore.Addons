@@ -36,9 +36,9 @@ end
 
 -- Loads a 12.1.5-shaped client surface, pristine upstream MogIt function bodies
 -- extracted from Addons/MogIt (the vendor files are never edited) and then
--- applies Addons/NobleNext_Compat/Init.lua + Patches/MogIt.lua.
+-- applies Addons/NobleNextCompat/Init.lua + Patches/MogIt.lua.
 local function mogitBody(path, pattern)
-    local file = assert(io.open(ROOT.."/Addons/MogIt/"..path,"rb"))
+    local file = assert(io.open(ROOT.."/Addons/NobleNextMogIt/"..path,"rb"))
     local text = file:read("*a"); file:close()
     text = text:gsub("\r\n","\n")
     local body = text:match(pattern)
@@ -153,11 +153,11 @@ local function loadMogItCompat()
     assert(load("local MogIt,mog=...;local L=mog.L;\n"..core))("MogIt",mog)
     assert(load("local MogIt,mog=...;local L=mog.L;\n"..mogitBody("Core/Templates.lua","(function mog%.Set_OnClick.-\n\tend)")))("MogIt",mog)
     assert(load("local MogIt,mog=...;local L=mog.L;\n"..mogitBody("Core/Options.lua","(function mog%.createOptions.-\nend)")))("MogIt",mog)
-    assert(loadfile(ROOT.."/Addons/MogIt/Libs/LibItemInfo-1.0/LibItemInfo-1.0.lua"))()
+    assert(loadfile(ROOT.."/Addons/NobleNextMogIt/Libs/LibItemInfo-1.0/LibItemInfo-1.0.lua"))()
 
     MogIt=mog
-    assert(loadfile(ROOT.."/Addons/NobleNext_Compat/Init.lua"))()
-    assert(loadfile(ROOT.."/Addons/NobleNext_Compat/Patches/MogIt.lua"))()
+    assert(loadfile(ROOT.."/Addons/NobleNextCompat/Init.lua"))()
+    assert(loadfile(ROOT.."/Addons/NobleNextCompat/Patches/MogIt.lua"))()
     t.mog=mog
     t.compat=assert(_G.NobleNextCompat)
     return t
@@ -393,10 +393,12 @@ elseif SCENARIO=="mogit" then
     t.mog:BuildList();t:Flush()
     assert(#t.mog.list==1,"rebuilding must not duplicate sources")
     t.available[1]=false
+    t.bridge:ClearCatalogCache()
     t.mog:BuildList();t:Flush()
     assert(#t.mog.list==0,"uncached category appearances must be safe")
     t.available[1]=true
     C_TransmogCollection.GetAppearanceSources=function() return nil end
+    t.bridge:ClearCatalogCache()
     t.mog:BuildList();t:Flush()
     assert(#t.mog.list==0,"uncached appearance sources must be safe")
 elseif SCENARIO=="compat" then
@@ -564,7 +566,7 @@ elseif SCENARIO=="compat" then
         "legitimate Settings category registrations must pass through")
 
     -- Idempotency: loading the patch file again must not wrap anything twice.
-    assert(loadfile(ROOT.."/Addons/NobleNext_Compat/Patches/MogIt.lua"))()
+    assert(loadfile(ROOT.."/Addons/NobleNextCompat/Patches/MogIt.lua"))()
     local inserted=#t.insertedLinks
     t.shift=true
     mog:Set_OnClick("LeftButton",{items={"item:321:0"}},false)
@@ -573,8 +575,12 @@ elseif SCENARIO=="compat" then
     t.cold[777]=true
     local requested=t.requests[777] or 0
     assert(lib[777]==nil)
-    assert((t.requests[777] or 0)==requested+1,
-        "reloading patches must not double-request LibItemInfo data")
+    assert((t.requests[777] or 0)==requested,
+        "reloading patches must not re-request an already-latched LibItemInfo ID")
+    t.cold[778]=true
+    assert(lib[778]==nil)
+    assert((t.requests[778] or 0)==1,
+        "reloading patches must not double-request new LibItemInfo IDs")
 elseif SCENARIO=="compat_preserve_counting" then
     local startMarker=function() end
     local stopMarker=function() end
@@ -586,8 +592,8 @@ elseif SCENARIO=="compat_preserve_counting" then
     assert(t.compat.Applied["UIDropDownMenu_Counting"])
 elseif SCENARIO=="compat_absent" then
     MogIt=nil
-    assert(loadfile(ROOT.."/Addons/NobleNext_Compat/Init.lua"))()
-    assert(loadfile(ROOT.."/Addons/NobleNext_Compat/Patches/MogIt.lua"))()
+    assert(loadfile(ROOT.."/Addons/NobleNextCompat/Init.lua"))()
+    assert(loadfile(ROOT.."/Addons/NobleNextCompat/Patches/MogIt.lua"))()
     local compat=assert(_G.NobleNextCompat)
     assert(type(compat.Applied)=="table")
     assert(next(compat.Applied)==nil,"no patch may be recorded without MogIt")

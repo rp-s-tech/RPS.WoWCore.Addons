@@ -9,7 +9,7 @@
 ## Version: 0.3.182
 ## Category-enUS: Custom
 ## Dependencies: NobleNextLib
-## OptionalDeps: AIO_Client, HereBeDragons, MogIt
+## OptionalDeps: AIO_Client, HereBeDragons, NobleNextMogIt, MogIt
 ## SavedVariables: NobleNextDB
 ## SavedVariablesPerCharacter: NobleNextCharDB
 NobleNext_Core.lua

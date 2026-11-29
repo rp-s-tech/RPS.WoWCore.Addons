@@ -10,7 +10,10 @@ local function Setup(options)
         row:SetScript('OnShow',template:GetScript('OnShow'))
         env.mog.models[i]=row
     end
-    env.sources={};env.counts={tryOn=0,draw=0,category=0,sources=0,lookups=0,metadata=0}
+    env.sources={};env.counts={tryOn=0,draw=0,category=0,sources=0,lookups=0,metadata=0,scans=0,builds=0}
+    -- A "scan" is one walk of the C++ collection API that the catalog cache exists
+    -- to avoid repeating (GetCategoryAppearances + GetAppearanceSources).
+    hooksecurefunc(env.mog,'BuildList',function() env.counts.builds=env.counts.builds+1 end)
     local appearances,byVisual={},{}
     local sourceCount=options.sourceCount or 1200
     for i=1,sourceCount do
@@ -29,10 +32,12 @@ local function Setup(options)
     local sourceInfo=C_TransmogCollection.GetSourceInfo
     C_TransmogCollection.GetSourceInfo=function(id) env.counts.lookups=env.counts.lookups+1;return sourceInfo(id) end
     C_TransmogCollection.GetCategoryAppearances=function(category)
-        env.counts.category=env.counts.category+1;return category==1 and appearances or {}
+        env.counts.category=env.counts.category+1;env.counts.scans=env.counts.scans+1
+        return category==1 and appearances or {}
     end
     C_TransmogCollection.GetAppearanceSources=function(visual)
-        env.counts.sources=env.counts.sources+1;return byVisual[visual]
+        env.counts.sources=env.counts.sources+1;env.counts.scans=env.counts.scans+1
+        return byVisual[visual]
     end
     local itemName=C_Item.GetItemNameByID
     C_Item.GetItemNameByID=function(id) env.counts.metadata=env.counts.metadata+1;return itemName(id) end
@@ -67,6 +72,12 @@ local function Setup(options)
     end
     function env:Requested()
         local count=0;for _,n in pairs(self.requests) do count=count+n end;return count
+    end
+    function env:Registered(event)
+        for _,frame in ipairs(self.frames) do
+            if frame.events and frame.events[event] then return true end
+        end
+        return false
     end
     return env
 end

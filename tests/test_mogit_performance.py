@@ -87,18 +87,58 @@ assert(t:Catalog());t:Pump(2)
 local module=t.mog:GetModule('NobleNext')
 module.strip.search:Type('Clothing');t:Pump(2)
 assert(t:Requested()>0 and t:Requested()<=24,'name searches must not request 1200 cold items in one frame')
-local before=t.counts.category
+local builds=t.counts.builds
+local scans=t.counts.scans
 local batch={};for item in pairs(t.requests) do batch[#batch+1]=item end
 for _,item in ipairs(batch) do t.cold[item]=false;t:Emit('ITEM_DATA_LOAD_RESULT',item,true) end
 t:Pump(2)
-assert(t.counts.category==before+1,'a batch of item events must rebuild the catalogue only once')
+assert(t.counts.builds==builds+1,'a batch of item events must rebuild the catalogue only once')
+assert(t.counts.scans==scans,'item metadata updates must filter the cached scan instead of rescanning')
 assert(t:Requested()>#batch and t:Requested()<=#batch+24,'the next batch has the same bounded request budget')
 t.bridge:Close();t:Pump(4)
-before=t.counts.category
+builds=t.counts.builds
+scans=t.counts.scans
 for item in pairs(t.requests) do t:Emit('ITEM_DATA_LOAD_RESULT',item,true) end
 t:Pump(4)
-assert(t.counts.category==before,'a detached catalogue must not keep rebuilding after data arrives')
+assert(t.counts.builds==builds and t.counts.scans==scans,'a detached catalogue must not keep rebuilding after data arrives')
 ''')
+
+    def test_collection_catalogue_events_never_rescan_or_rebuild(self):
+        self.check(r'''
+        for _,event in ipairs({'TRANSMOG_COLLECTION_UPDATED','TRANSMOG_COLLECTION_ITEM_UPDATE',
+            'TRANSMOG_COLLECTION_SOURCE_ADDED','TRANSMOG_SEARCH_UPDATED'}) do
+            assert(not t:Registered(event),'the catalogue adapter must not subscribe to '..event)
+        end
+        assert(t:Catalog());t:Pump(4)
+        assert(#t.mog.list==1200)
+        local scans,builds=t.counts.scans,t.counts.builds
+        for _=1,12 do
+            t:Emit('TRANSMOG_COLLECTION_ITEM_UPDATE')
+            t:Emit('TRANSMOG_COLLECTION_UPDATED')
+            t:Emit('TRANSMOG_COLLECTION_SOURCE_ADDED')
+            t:Emit('TRANSMOG_SEARCH_UPDATED')
+            t:Pump(1)
+        end
+        assert(t.counts.scans==scans,'12 frames of collection events must not rescan the C++ appearance API')
+        assert(t.counts.builds==builds,'12 frames of collection events must not rebuild the full list every frame')
+        assert(#t.mog.list==1200,'the open catalogue must stay intact through collection events')
+        ''')
+
+    def test_repeated_builds_and_search_reuse_the_cached_category_scan(self):
+        self.check(r'''
+        assert(t:Catalog());t:Pump(3)
+        local scans=t.counts.scans
+        assert(scans>0,'opening the catalogue must scan the appearance API once')
+        for _=1,5 do t.mog:BuildList() end
+        assert(#t.mog.list==1200)
+        local module=t.mog:GetModule('NobleNext')
+        module.strip.search:Type('Clothing');t:Pump(2)
+        module.strip.search:Type('');t:Pump(2)
+        for _=1,3 do t.mog:BuildList() end
+        t:Pump(3)
+        assert(t.counts.scans==scans,'repeated builds and search filtering must reuse the cached raw scan')
+        assert(#t.mog.list==1200,'clearing the search must restore the cached catalogue')
+        ''')
 
     def test_ready_helper_reuses_actor_completion_until_an_explicit_change(self):
         self.check(r'''

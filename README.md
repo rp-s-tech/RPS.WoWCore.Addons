@@ -28,10 +28,10 @@ NobleNext — комплект аддонов для ролевой игры в 
 | [NobleNextDM](NobleNextDM/NobleNextDM.toc) | Инструменты ведущего приключений |
 | [NobleNextGM](NobleNextGM/NobleNextGM.toc) | Инструменты игрового мастера |
 | [NobleNextDB](NobleNextDB/README.md) | Справочник внешности NPC с подготовкой выбранного образа по запросу |
-| [NobleNext_Compat](NobleNext_Compat/README.md) | Совместимость с клиентом 12.1.5: непривязчивые runtime-патчи для оригинальных MogIt и HereBeDragons |
+| [NobleNextCompat](NobleNextCompat/README.md) | Совместимость с клиентом 12.1.5: непривязчивые runtime-патчи для оригинальных MogIt и HereBeDragons |
 | [AIO_Client](AIO_Client/AIO_Client.toc) | Обмен данными между аддонами и сервером |
 | [HereBeDragons](HereBeDragons/HereBeDragons.toc) | Библиотека карт и координат |
-| [MogIt](MogIt/MogIt.toc) | Каталог внешностей предметов и примерочная |
+| [NobleNextMogIt](NobleNextMogIt/NobleNextMogIt.toc) | Модифицированный каталог внешностей MogIt (v4.1.7, Mod 0.1.0 под 12.1.5) |
 
 NobleNextDM и NobleNextGM используют основной аддон NobleNext и общую библиотеку
 NobleNextLib. Для серверных функций необходимы совместимые обработчики
@@ -39,8 +39,8 @@ NobleNext/AIO на игровом сервере.
 
 Оригиналы MogIt и HereBeDragons хранятся в комплекте чистыми апстрим-копиями и
 никогда не патчатся на месте. Все исправления для клиента 12.1.5 (Interface 120105)
-живут только в NobleNext_Compat и применяются во время работы игры идемпотентно;
-удаление папки NobleNext_Compat возвращает оригиналы к штатному поведению без
+живут только в NobleNextCompat и применяются во время работы игры идемпотентно;
+удаление папки NobleNextCompat возвращает оригиналы к штатному поведению без
 следов правок в файлах.
 
 В разделе «Трансмог» выберите ячейку у модели персонажа и откройте «Каталог MogIt».
@@ -156,7 +156,7 @@ NobleNext ещё не открывали. При открытии из гард�
 Автоматически выбираются папки с TOC, кроме большого справочника `NobleNextDB` и
 чистых апстрим-оригиналов `MogIt` и `HereBeDragons`, чтобы ~900 КБ внешнего кода
 не попадали в review-архив. В PowerShell можно явно выбрать набор:
-`& .\Addons\Export-AddonSources.ps1 -Addon NobleNextLib,NobleNext,NobleNextDM,NobleNextGM,NobleNext_Compat`.
+`& .\Addons\Export-AddonSources.ps1 -Addon NobleNextLib,NobleNext,NobleNextDM,NobleNextGM,NobleNextCompat`.
 Справочник включается явным указанием `-Addon NobleNextDB`; оригиналы — `-Addon MogIt`
 или `-Addon HereBeDragons`; `-OutputPath` задаёт путь ZIP. Существующий архив не
 перезаписывается.
@@ -165,10 +165,10 @@ NobleNext ещё не открывали. При открытии из гард�
 
 В полном workspace `addonSync.ps1` обновляет шесть пакетов NobleNext:
 `NobleNextLib`, `NobleNext`, `NobleNextDM`, `NobleNextGM`, `NobleNextDB` и
-`NobleNext_Compat`. Исходные MogIt и HereBeDragons устанавливаются и обновляются
+`NobleNextCompat`. Исходные MogIt и HereBeDragons устанавливаются и обновляются
 отдельно: поставка NobleNext не копирует, не удаляет и не меняет их папки. Код
 интеграции находится в `NobleNext/Modules/Transmog/MogIt.lua` и подключается через
-API модулей MogIt, а runtime-патчи 12.1.5 — в `NobleNext_Compat`.
+API модулей MogIt, а runtime-патчи 12.1.5 — в `NobleNextCompat`.
 
 Скопируйте каталоги пакетов из таблицы в папку клиента
 `World of Warcraft/_retail_/Interface/AddOns`, сохранив их названия.

@@ -19,9 +19,9 @@ WOW_UI_SOURCE = WORKSPACE / "wow-ui-source"
 NOBLE_PACKAGES = ("NobleNextLib", "NobleNext", "NobleNextDB", "NobleNextDM", "NobleNextGM")
 # Packages whose TOC must declare the 12.1.5 interface id themselves.
 # ``MogIt`` is intentionally absent: it is a byte-identical upstream v4.1.7 copy
-# (`## Interface: 120000`) and must never be edited. ``NobleNext_Compat``
+# (`## Interface: 120000`) and must never be edited. ``NobleNextCompat``
 # declares 120105 and owns the 12.1.5 runtime patches for the pristine vendor.
-SHIPPED_PACKAGES = NOBLE_PACKAGES + ("AIO_Client", "HereBeDragons", "NobleNext_Compat")
+SHIPPED_PACKAGES = NOBLE_PACKAGES + ("AIO_Client", "HereBeDragons", "NobleNextCompat")
 
 
 # Number of preceding lines searched for an existence guard before a call.
@@ -164,9 +164,9 @@ class ApiCompatibility12_1_5(unittest.TestCase):
     def test_compat_addon_owns_dropdown_counting_shim(self):
         # 12.1.5 removed UIDropDownMenu_StartCounting/StopCounting. The pristine
         # upstream MogIt/Libs/Libra/Dropdown.lua still calls them unguarded, so
-        # the no-op shims must live in NobleNext_Compat instead of editing the
+        # the no-op shims must live in NobleNextCompat instead of editing the
         # vendor file.
-        patch = ADDONS / "NobleNext_Compat/Patches/MogIt.lua"
+        patch = ADDONS / "NobleNextCompat/Patches/MogIt.lua"
         self.assertTrue(patch.is_file(), patch)
         code = strip_lua(patch.read_text(encoding="utf-8-sig"))
         for name in ("UIDropDownMenu_StartCounting", "UIDropDownMenu_StopCounting"):
@@ -178,31 +178,30 @@ class ApiCompatibility12_1_5(unittest.TestCase):
                 r"if\s+_G\." + re.escape(name) + r"\s*==\s*nil\s+then",
                 f"{name} must be shimmed only when the client lacks it")
 
-        toc = (ADDONS / "NobleNext_Compat/NobleNext_Compat.toc").read_text(
+        toc = (ADDONS / "NobleNextCompat/NobleNextCompat.toc").read_text(
             encoding="utf-8-sig")
         self.assertIn("Patches/MogIt.lua", toc)
-        init = ADDONS / "NobleNext_Compat/Init.lua"
+        init = ADDONS / "NobleNextCompat/Init.lua"
         self.assertTrue(init.is_file(), init)
         self.assertIn("NobleNextCompat", init.read_text(encoding="utf-8-sig"))
 
-    def test_vendored_mogit_and_herebedragons_stay_pristine_upstream(self):
-        # Both trees are byte-identical upstream copies. The exact 12.1.5
-        # hazards therefore remain present in the sources and are handled at
-        # runtime by NobleNext_Compat; a TOC/version marker edit or an in-place
-        # guard means somebody patched the vendor again.
-        mogit_toc = (ADDONS / "MogIt/MogIt.toc").read_text(encoding="utf-8-sig")
-        self.assertIn("## Interface: 120000", mogit_toc)
-        self.assertNotIn("120105", mogit_toc)
-        self.assertIn("## Version: v4.1.7", mogit_toc)
-        self.assertNotIn("rps", mogit_toc.lower())
+    def test_modified_mogit_and_pristine_herebedragons_contracts(self):
+        # MogIt upstream is archived/unmaintained, so we ship an explicitly
+        # versioned 12.1.5 fork under NobleNextMogIt (v4.1.7-mod.0.1.0);
+        # HereBeDragons stays pure upstream.
+        mogit_toc = (ADDONS / "NobleNextMogIt/NobleNextMogIt.toc").read_text(encoding="utf-8-sig")
+        self.assertIn("120105", mogit_toc)
+        self.assertIn("## Version: v4.1.7-mod.0.1.0", mogit_toc)
 
-        core = (ADDONS / "MogIt/Core/Core.lua").read_text(encoding="utf-8-sig")
-        self.assertIn("sourceItemLink[source] = sourceInfo.itemLink", core)
-        options = (ADDONS / "MogIt/Core/Options.lua").read_text(encoding="utf-8-sig")
-        self.assertIn("Settings.RegisterCanvasLayoutCategory(frame, MogIt)", options)
-        dropdown = (ADDONS / "MogIt/Libs/Libra/Dropdown.lua").read_text(
+        core = (ADDONS / "NobleNextMogIt/Core/Core.lua").read_text(encoding="utf-8-sig")
+        self.assertIn("sourceInfo and sourceInfo.itemLink", core)
+        options = (ADDONS / "NobleNextMogIt/Core/Options.lua").read_text(encoding="utf-8-sig")
+        self.assertNotIn("Settings.RegisterCanvasLayoutCategory(frame, MogIt)", options)
+        preview = (ADDONS / "NobleNextMogIt/Core/Preview.lua").read_text(encoding="utf-8-sig")
+        self.assertIn('f:SetFrameStrata("HIGH")', preview)
+        dropdown = (ADDONS / "NobleNextMogIt/Libs/Libra/Dropdown.lua").read_text(
             encoding="utf-8-sig")
-        self.assertIn("UIDropDownMenu_StopCounting(self:GetParent())", dropdown)
+        self.assertIn("if UIDropDownMenu_StopCounting then", dropdown)
 
         hbd_toc = (ADDONS / "HereBeDragons/HereBeDragons.toc").read_text(
             encoding="utf-8-sig")
@@ -210,14 +209,14 @@ class ApiCompatibility12_1_5(unittest.TestCase):
         self.assertIn("120105", hbd_toc)
 
     def test_compat_addon_toc_declares_contract(self):
-        toc = (ADDONS / "NobleNext_Compat/NobleNext_Compat.toc").read_text(
+        toc = (ADDONS / "NobleNextCompat/NobleNextCompat.toc").read_text(
             encoding="utf-8-sig")
         self.assertIn("## Version: 0.3.182", toc)
         self.assertIn(
-            "## OptionalDeps: MogIt, HereBeDragons, NobleNext", toc)
+            "## OptionalDeps: MogIt, NobleNextMogIt, HereBeDragons, NobleNext", toc)
         for path in ("Init.lua", "Patches/MogIt.lua"):
             self.assertIn(path, [line.strip() for line in toc.splitlines()])
-        readme = (ADDONS / "NobleNext_Compat/README.md").read_text(
+        readme = (ADDONS / "NobleNextCompat/README.md").read_text(
             encoding="utf-8-sig")
         self.assertIn("never edit vendored", readme.lower())
 

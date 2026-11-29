@@ -91,6 +91,9 @@ local function InitPetModule(parent)
     local textBox = ns.CreateNGEditBox(actions, "PetTextBox", 300, 24)
     textBox:SetPoint("TOPLEFT", actions, "TOPLEFT", 14, -34)
     textBox:SetPoint("RIGHT", actions, "RIGHT", -14, 0)
+    -- Long pet speech is split by ns.SendGmWhisper, so do not truncate it here.
+    if textBox.SetMaxLetters then textBox:SetMaxLetters(0) end
+    if textBox.SetMaxBytes then textBox:SetMaxBytes(0) end
     local function speak(command)
         local text = (textBox:GetText() or ""):match("^%s*(.-)%s*$")
         if text == "" then ns.PrintError("Введите реплику или описание действия спутника."); return end

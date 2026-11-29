@@ -216,6 +216,10 @@ local function InitMasterModule(parent)
     ChatScroll:SetPoint("TOPLEFT", ChatHost, "TOPLEFT", 6, -6)
     ChatScroll:SetPoint("BOTTOMRIGHT", ChatHost, "BOTTOMRIGHT", -24, 6)
 
+    -- Speech text is split client-side by ns.SendGmWhisper, so the edit box
+    -- must not truncate long commands; the counter reports the split instead.
+    local currentState = 1
+    local RefreshChatCounter
     local ChatBox = CreateFrame("EditBox", "NobleNext_Edit_ChatBox", ChatScroll)
     ChatBox:SetMultiLine(true)
     ChatBox:SetAutoFocus(false)
@@ -228,12 +232,12 @@ local function InitMasterModule(parent)
     ChatBox:HookScript("OnSizeChanged", function(self, _, height)
         if height and height < 22 then self:SetHeight(22) end
     end)
-    ChatBox:SetMaxLetters(255)
-    local counter = ns.CreateNGLabel(ChatSection, "0 / 255")
+    if ChatBox.SetMaxLetters then ChatBox:SetMaxLetters(0) end
+    if ChatBox.SetMaxBytes then ChatBox:SetMaxBytes(0) end
+    local counter = ns.CreateNGLabel(ChatSection, "0 симв.")
     counter:SetPoint("TOPRIGHT", ChatSection, "TOPRIGHT", -10, -28)
-    ChatBox:SetScript("OnTextChanged", function(self)
-        local _, length = (self:GetText() or ""):gsub("[^\128-\191]", "")
-        counter:SetText(length .. " / 255")
+    ChatBox:SetScript("OnTextChanged", function()
+        if RefreshChatCounter then RefreshChatCounter() end
     end)
     ChatBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     ChatBox:SetScript("OnCursorChanged", ScrollingEdit_OnCursorChanged)
@@ -247,7 +251,6 @@ local function InitMasterModule(parent)
     ChatHost:EnableMouse(true)
     ChatHost:SetScript("OnMouseDown", function() ChatBox:SetFocus() end)
 
-    local currentState = 1
     local UpdateChatOptions
     local ModeLabel = ns.CreateNGLabel(ChatSection, "Режим:")
     ModeLabel:SetPoint("TOPLEFT", ChatHost, "BOTTOMLEFT", 0, -13)
@@ -452,8 +455,33 @@ local function InitMasterModule(parent)
         else
             ChatHint:SetText("Выберите NPC. Дальность реплики или крика определяет сервер; отдельный радиус здесь не используется.")
         end
+        RefreshChatCounter()
         ChatTab:SetHeight(ChatSection:GetHeight() + (hasAudience and OptSection:GetHeight() + 10 or 0)
             + 12 + 26 + 64 + HistorySection:GetHeight())
+    end
+
+    -- Modes 1-4 send one text command that ns.SendGmWhisper splits when it is
+    -- too long; report the resulting part count before the user sends it.
+    local CHAT_SPEECH_PREFIXES = { ".nnsay ", ".nnsayemote ", ".nnemote ", ".nnyell " }
+    local function SpeechChunkCount()
+        local util = ns.Util
+        if currentState < 1 or currentState > 4 then return nil end
+        if not util or type(util.SplitPrefixedMessage) ~= "function" then return nil end
+        local raw = (ChatBox:GetText() or ""):match("^%s*(.-)%s*$")
+        if not raw or raw == "" then return nil end
+        local limit = tonumber(ns.CHAT_CHUNK_BYTES) or 255
+        local chunks = util.SplitPrefixedMessage(CHAT_SPEECH_PREFIXES[currentState], raw:gsub("%s+", " "), limit)
+        if type(chunks) == "table" and #chunks > 1 then return #chunks end
+        return nil
+    end
+    RefreshChatCounter = function()
+        local _, length = (ChatBox:GetText() or ""):gsub("[^\128-\191]", "")
+        local parts = SpeechChunkCount()
+        if parts then
+            counter:SetText(string.format("Длинная реплика: разобьётся на %d частей (с префиксом команды).", parts))
+        else
+            counter:SetText(length .. " симв.")
+        end
     end
     SendBtn:SetScript("OnClick", function()
         local text = (ChatBox:GetText() or ""):match("^%s*(.-)%s*$")

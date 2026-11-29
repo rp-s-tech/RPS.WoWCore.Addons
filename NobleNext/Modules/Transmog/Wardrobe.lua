@@ -386,7 +386,9 @@ function ns.CreateDisplayWardrobe(frame)
         end
         local signature = table.concat(parts, ";")
         local state = projections[target]
-        if state and state.signature == signature and target._nnDressSignature == signature then return target._nnDressResult end
+        if state and state.signature == signature and target._nnDressSignature == signature then
+            return target._nnDressResult
+        end
         if not state or state.signature ~= signature or target._nnDressSignature ~= signature and not state.retrying then
             state = {signature=signature, retries=0}
             projections[target] = state
@@ -420,7 +422,7 @@ function ns.CreateDisplayWardrobe(frame)
                 local primary = source or previewSource(value, targetSlot, false)
                 local alias = primary and fittedSource(primary, targetSlot)
                 local info = alias and C_TransmogCollection.GetSourceInfo(alias)
-                if info then state.items[info.itemID] = true end
+                if info and info.itemID and info.itemID > 0 then state.items[info.itemID] = true end
             end
         end
         target:Undress()
@@ -452,6 +454,14 @@ function ns.CreateDisplayWardrobe(frame)
         local result = not missing and not loading
         if state.pending then result = nil end
         target._nnDressSignature, target._nnDressResult = signature, result
+        -- Request item data AFTER state.pending and signature are committed: in 12.1.5
+        -- RequestLoadItemDataByID can fire ITEM_DATA_LOAD_RESULT synchronously when the
+        -- item is already cached, scheduling the single bounded retryData pass.
+        if state.pending and C_Item and C_Item.RequestLoadItemDataByID then
+            for id in pairs(state.items) do
+                pcall(C_Item.RequestLoadItemDataByID, id)
+            end
+        end
         return result
     end
     local function paintDraft()

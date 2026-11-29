@@ -22,7 +22,7 @@ local mog, module, active, eventFrame
 -- 12.1.5 moved the slot metadata lookup into C_PaperDollInfo.
 local inventorySlot = (C_PaperDollInfo and C_PaperDollInfo.GetInventorySlotInfo) or GetInventorySlotInfo
 local unlinked
-local generation, queued = 0, false
+local generation, queued, rebuilding = 0, false, false
 local itemRequestLimit = 24
 local requestedItems, pendingItems = {}, 0
 local cards = setmetatable({}, {__mode="k"})
@@ -33,6 +33,10 @@ local renderCard, renderFitting, detach
 local fittingModels = setmetatable({}, {__mode="k"})
 local fittingCache = setmetatable({}, {__mode="k"})
 local stripLayout
+-- Raw appearance/source scans are expensive (thousands of C++ calls plus synchronous
+-- TRANSMOG_COLLECTION_* updates), so they are cached per slot/category combination.
+-- Only the cheap name filter runs on subsequent builds or search keystrokes.
+local rawCache = {}
 
 local function sourceInfo(source)
     local api = C_TransmogCollection
@@ -102,18 +106,33 @@ local function later(callback, delay)
 end
 
 local function schedule(rebuild, delay)
-    if not isActive() then return end
+    if not isActive() or rebuilding then return end
     active.rebuild = active.rebuild or rebuild
     if queued then return end
     queued = true
     local token = generation
     later(function()
-        if token ~= generation then return end
+        if token ~= generation then
+            -- A stale timer must always release the queue. Forgetting this after a
+            -- catalogue reopen used to leave schedule() stuck forever.
+            queued = false
+            return
+        end
         queued = false
         if not isActive() then return end
         local needsList = active.rebuild
         active.rebuild = false
-        if needsList then mog:BuildList() else Bridge:Refresh(true) end
+        if needsList then
+            -- In 12.1.5 the collection APIs synchronously emit TRANSMOG_* updates
+            -- while building. Without this guard each synchronous event re-arms a
+            -- fresh full rebuild for the next frame: 1 scan/frame => ~9 FPS.
+            rebuilding = true
+            local ok, err = pcall(function() mog:BuildList() end)
+            rebuilding = false
+            if not ok then error(err, 0) end
+        else
+            Bridge:Refresh(true)
+        end
     end, delay)
 end
 
@@ -133,16 +152,20 @@ local function pumpMetadata()
     end
 end
 
-local function itemName(info)
-    local name = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(info.itemID)
-    if not name and active and not requestedItems[info.itemID] then
-        if pendingItems<itemRequestLimit then requestName(info.itemID)
-        elseif not active.queuedItems[info.itemID] then
-            active.queuedItems[info.itemID]=true
-            active.metadataQueue[#active.metadataQueue+1]=info.itemID
+local function nameFor(itemID)
+    local name = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(itemID)
+    if not name and active and not requestedItems[itemID] then
+        if pendingItems<itemRequestLimit then requestName(itemID)
+        elseif not active.queuedItems[itemID] then
+            active.queuedItems[itemID]=true
+            active.metadataQueue[#active.metadataQueue+1]=itemID
         end
     end
     return name
+end
+
+local function itemName(info)
+    return nameFor(info.itemID)
 end
 
 local function categories(key)
@@ -175,33 +198,90 @@ local function lowerName(text)
     end):gsub("Ё", "ё")
 end
 
-local function buildList()
-    if not active then return unlinked and unlinked.rows or {} end
+local function catalogKey(slot, categoryList)
+    local parts = {slot}
+    for _, category in ipairs(categoryList) do parts[#parts+1] = category.id end
+    return table.concat(parts, ":")
+end
+
+-- The only place that touches the heavy C++ collection API. Runs once per
+-- slot/category combination and returns already sorted rows of
+-- {visual=visualID, ids={sourceID...}, items={itemID...}}.
+local function scanCatalog(categoryList)
     local rows, byVisual, seen = {}, {}, {}
-    local query = lowerName(active.search):match("^%s*(.-)%s*$")
-    for _, category in ipairs(categories(active.slot)) do
+    for _, category in ipairs(categoryList) do
         for _, visual in ipairs(C_TransmogCollection.GetCategoryAppearances(category.id, category.location) or {}) do
-            if not visual.isHideVisual then
+            -- Upstream MogIt only lists appearances displayable on the player. Mocks
+            -- may omit the flag entirely, so only an explicit false is skipped.
+            if not visual.isHideVisual and visual.canDisplayOnPlayer ~= false then
                 for _, source in ipairs(C_TransmogCollection.GetAppearanceSources(visual.visualID, category.id, category.location) or {}) do
                     local id = source.sourceID
                     local info = sourceInfo(id)
                     if info and not seen[id] then
                         seen[id] = true
-                        -- Unfiltered catalogues need source IDs only; loading every item's
-                        -- localized name creates thousands of requests and rebuild events.
-                        local name = query ~= "" and itemName(info)
-                        if query == "" or name and lowerName(name):find(query, 1, true) then
-                            local row = byVisual[visual.visualID]
-                            if not row then row = {visual=visual.visualID};byVisual[visual.visualID]=row;rows[#rows+1]=row end
-                            row[#row+1] = id
+                        local row = byVisual[visual.visualID]
+                        if not row then
+                            row = {visual=visual.visualID, ids={}, items={}}
+                            byVisual[visual.visualID] = row
+                            rows[#rows+1] = row
                         end
+                        row.ids[#row.ids+1] = id
+                        row.items[#row.items+1] = info.itemID
                     end
                 end
             end
         end
     end
     table.sort(rows, function(a,b) return a.visual < b.visual end)
-    for _, row in ipairs(rows) do table.sort(row) end
+    for _, row in ipairs(rows) do
+        local sources = {}
+        for index = 1, #row.ids do sources[index] = {row.ids[index], row.items[index]} end
+        table.sort(sources, function(a,b) return a[1] < b[1] end)
+        for index = 1, #sources do row.ids[index], row.items[index] = sources[index][1], sources[index][2] end
+    end
+    return rows
+end
+
+-- Cheap filter over the cached scan; no GetCategoryAppearances/GetAppearanceSources/
+-- GetSourceInfo calls happen here. Empty searches only copy the raw rows.
+local function filterCatalog(raw, query)
+    local rows = {}
+    if query == "" then
+        for _, rawRow in ipairs(raw) do
+            local row = {visual=rawRow.visual}
+            for index = 1, #rawRow.ids do row[#row+1] = rawRow.ids[index] end
+            rows[#rows+1] = row
+        end
+        return rows
+    end
+    for _, rawRow in ipairs(raw) do
+        local row
+        for index = 1, #rawRow.ids do
+            local name = nameFor(rawRow.items[index])
+            if name and lowerName(name):find(query, 1, true) then
+                row = row or {visual=rawRow.visual}
+                row[#row+1] = rawRow.ids[index]
+            end
+        end
+        if row then rows[#rows+1] = row end
+    end
+    return rows
+end
+
+function Bridge:ClearCatalogCache()
+    for key in pairs(rawCache) do rawCache[key] = nil end
+end
+
+local function buildList()
+    if not active then return unlinked and unlinked.rows or {} end
+    local categoryList = categories(active.slot)
+    local cacheKey = catalogKey(active.slot, categoryList)
+    local raw = rawCache[cacheKey]
+    if not raw then
+        raw = scanCatalog(categoryList)
+        rawCache[cacheKey] = raw
+    end
+    local rows = filterCatalog(raw, lowerName(active.search):match("^%s*(.-)%s*$"))
     if module.strip then module.strip.status:SetText(#rows == 0 and "Нет обликов по выбранным условиям. Данные могут ещё загружаться." or "") end
     return rows
 end
@@ -236,11 +316,23 @@ end
 
 renderFitting = function(preview, force)
     if restoring or not isActive() or not (preview and preview == mog.activePreview and preview:IsVisible()) then return end
+    if preview.SetFrameStrata and (not preview.GetFrameStrata or preview:GetFrameStrata() ~= "HIGH") then
+        preview:SetFrameStrata("HIGH")
+    end
     local model = preview.model and preview.model.model
     if not model then return end
-    if not fittingModels[model] then
+    local firstAttach = not fittingModels[model]
+    if firstAttach then
         fittingModels[model] = true
-        Widgets.BindModelReady(model, function() fittingCache[model]=nil;renderFitting(preview) end)
+        -- Ensure newly created MogIt preview DressUpModels initialize their player
+        -- unit/skin cleanly before Undress/SetItemTransmogInfo (prevents black skin in 12.1.5).
+        if model.SetUnit then pcall(model.SetUnit, model, "player") end
+        Widgets.BindModelReady(model, function() fittingCache[model]=nil;model._nnDressSignature=nil;renderFitting(preview) end)
+    end
+    local ready = (not model.IsVisible or model:IsVisible()) and (not model.IsGeoReady or model:IsGeoReady())
+    if not ready then
+        model._nnPendingProjection = true
+        return nil
     end
     local overrides = {}
     for key, native in pairs(slots) do
@@ -283,9 +375,19 @@ local function previewSource(source)
     local button = preview.slots and preview.slots[native]
     if button and button.icon then button.icon:SetTexture(C_Item.GetItemIconByID(info.itemID)) end
     if ShowUIPanel then ShowUIPanel(mog.view) end
+    -- Render MogIt preview frames on a higher strata than the catalogue so their
+    -- 3D DressUpModels do not share a depth buffer and clip through each other.
+    if preview.SetFrameStrata then preview:SetFrameStrata("HIGH") end
     if preview.Show then preview:Show() end
     if mog.ActivatePreview then mog:ActivatePreview(preview) end
-    renderFitting(preview)
+    if renderFitting(preview) == nil then
+        local token = generation
+        local function retryFitting()
+            if token == generation and isActive() then renderFitting(preview) end
+        end
+        later(retryFitting, 0.05)
+        later(retryFitting, 0.25)
+    end
 end
 
 local function choose(source)
@@ -506,7 +608,8 @@ local function createStrip()
         strip.searchHint:SetShown(self:GetText()=="" and (not self.HasFocus or not self:HasFocus()))
         if active and not active.settingSearch then
             active.search=self:GetText();active.metadataQueue={};active.queuedItems={};active.nextMetadata=1
-            schedule(true)
+            -- Soft debounce: typing must not trigger a catalogue rebuild per keystroke.
+            schedule(true, 0.15)
         end
     end)
     strip.category = Widgets.CreateDropdown(strip, {width=156,defaultText="Все слоты одежды",menu=function(_,root)
@@ -600,7 +703,13 @@ local function install(candidate)
             renderFitting(preview,true)
         end) end
     end
-    for _, event in ipairs({"ITEM_DATA_LOAD_RESULT","GET_ITEM_INFO_RECEIVED","TRANSMOG_COLLECTION_UPDATED","TRANSMOG_COLLECTION_ITEM_UPDATE","TRANSMOG_COLLECTION_SOURCE_ADDED","TRANSMOG_SEARCH_UPDATED"}) do
+    -- Deliberately NOT registered: TRANSMOG_COLLECTION_UPDATED,
+    -- TRANSMOG_COLLECTION_ITEM_UPDATE, TRANSMOG_COLLECTION_SOURCE_ADDED and
+    -- TRANSMOG_SEARCH_UPDATED. The catalogue build does not depend on isCollected,
+    -- and in 12.1.5 buildList() itself synchronously emits those events, so
+    -- subscribing to them causes an endless one-full-rebuild-per-frame loop (~9 FPS
+    -- and tens of MB of garbage). Standard MogIt does not rebuild on them either.
+    for _, event in ipairs({"ITEM_DATA_LOAD_RESULT","GET_ITEM_INFO_RECEIVED"}) do
         pcall(eventFrame.RegisterEvent,eventFrame,event)
     end
 end
@@ -609,6 +718,11 @@ function Bridge:Open(slot,callback,drawCard,options)
     local available = self:IsAvailable()
     if not available or not slots[slot] or type(callback)~="function" or type(drawCard)~="function" then return false end
     install(_G.MogIt)
+    -- Every catalogue session starts from a fresh scan (items/collection state may
+    -- have changed since the previous session); within the session the raw scan is
+    -- reused by repeated builds and search keystrokes. Bridge:ClearCatalogCache()
+    -- exposes the same reset explicitly.
+    self:ClearCatalogCache()
     local previous = active
     local previousUnlinked=unlinked
     local previousModule
@@ -620,7 +734,8 @@ function Bridge:Open(slot,callback,drawCard,options)
     for preview in pairs(projected) do restoreFitting(preview) end
     for preview in pairs(fittings) do clearFitting(preview) end
     generation=generation+1;queued=false
-    active={slot=slot,callback=callback,draw=drawCard,options=options or {},revision=0,selected={},search="",clothingFilter="all",
+    active={slot=slot,callback=callback,draw=drawCard,options=options or {},revision=0,selected={},search="",
+        clothingFilter="all",
         metadataQueue={},queuedItems={},nextMetadata=1,
         module=previousModule,point=point,moved=previous and previous.moved,
         label=previous and previous.label or previousUnlinked and previousUnlinked.label or mog.frame.path and mog.frame.path:GetText()}
@@ -645,7 +760,11 @@ function Bridge:Open(slot,callback,drawCard,options)
     layoutStrip()
     renderFitting(mog.activePreview,true)
     local token=generation
-    later(function() if token==generation and isActive() then Bridge:Refresh(true) end end,0.05)
+    local function refreshPending()
+        if token==generation and isActive() then Bridge:Refresh(true) end
+    end
+    later(refreshPending,0.05)
+    later(refreshPending,0.25)
     return true
 end
 
@@ -673,6 +792,8 @@ eventFrame:RegisterEvent("ADDON_LOADED")
 eventFrame:RegisterEvent("PLAYER_LOGIN")
 eventFrame:SetScript("OnEvent", function(_,event,item,success)
     if event == "ADDON_LOADED" or event == "PLAYER_LOGIN" then
+        -- A new character/session must not reuse another character's catalog scan.
+        if event == "PLAYER_LOGIN" then Bridge:ClearCatalogCache() end
         if Bridge:IsAvailable() then install(_G.MogIt) end
         return
     end
@@ -684,6 +805,4 @@ eventFrame:SetScript("OnEvent", function(_,event,item,success)
         if success~=false and isActive() and active.search:match("%S") then schedule(true, 0.25) end
         return
     end
-    if not isActive() then return end
-    schedule(true)
 end)

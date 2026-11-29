@@ -22,7 +22,7 @@ class RetailCompatRuntime(runtime.LuaRuntimeCase):
         self.check("mogit")
 
     def test_mogit_compat_addon_applies_all_runtime_patches(self):
-        # Pristine upstream MogIt v4.1.7 + NobleNext_Compat/Init.lua +
+        # Pristine upstream MogIt v4.1.7 + NobleNextCompat/Init.lua +
         # Patches/MogIt.lua on a 12.1.5-shaped surface: every runtime patch
         # (dropdown shims, GetItemLinkFromSource, HasItem,
         # AddTransmogCategoryCollection, Set_OnClick, createOptions,

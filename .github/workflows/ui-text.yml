@@ -65,6 +65,7 @@ jobs:
             test_noblenext_data.py \
             test_mogit_wardrobe.py \
             test_rps_native_item_tooltip.py \
+            test_ucm_integration_runtime.py \
             test_ui_controls_runtime.py; do
             python -B -m unittest discover -s tests -p "$pattern"
           done

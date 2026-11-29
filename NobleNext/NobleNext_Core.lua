@@ -907,6 +907,35 @@ function ns.AIOHandle(handlerName, methodName, ...)
     return true
 end
 
+-- Client-side byte budget for one chat message, including the command prefix.
+local CHAT_CHUNK_BYTES = 255
+ns.CHAT_CHUNK_BYTES = CHAT_CHUNK_BYTES
+
+-- Long speech commands are split client-side so every part keeps its command
+-- prefix; ChatThrottleLib (shipped with UnlimitedChatMessage) paces them out
+-- when present. Without it the parts are sent directly with a small delay.
+local function SendSpeechChunks(chunks, target)
+    local throttle = _G.ChatThrottleLib
+    if throttle and type(throttle.SendChatMessage) == "function" then
+        for _, chunk in ipairs(chunks) do
+            throttle:SendChatMessage("ALERT", "NobleNext", chunk, "WHISPER", nil, target)
+        end
+        return
+    end
+    SendChatMessage(chunks[1], "WHISPER", nil, target)
+    if type(C_Timer) == "table" and type(C_Timer.After) == "function" then
+        for i = 2, #chunks do
+            C_Timer.After(0.15 * (i - 1), function()
+                SendChatMessage(chunks[i], "WHISPER", nil, target)
+            end)
+        end
+        return
+    end
+    for i = 2, #chunks do
+        SendChatMessage(chunks[i], "WHISPER", nil, target)
+    end
+end
+
 local persistenceRoutes = {
     { "^npc%s+set%s+phase%s+", "npc-phase " },
     { "^npc%s+set%s+phasegroup%s+", "npc-phasegroup " },
@@ -945,6 +974,19 @@ function ns.SendGmWhisper(cmd)
         return false
     end
     ns.PrintDebug("GM whisper -> " .. text)
+    local util = ns.Util
+    if (#text > ns.CHAT_CHUNK_BYTES or text:find("\n", 1, true)) and util
+        and type(util.ExtractSpeechPrefix) == "function"
+        and type(util.SplitPrefixedMessage) == "function" then
+        local prefix, body = util.ExtractSpeechPrefix(text)
+        if prefix then
+            local chunks = util.SplitPrefixedMessage(prefix, body, ns.CHAT_CHUNK_BYTES)
+            if type(chunks) == "table" and #chunks > 1 then
+                SendSpeechChunks(chunks, target)
+                return true
+            end
+        end
+    end
     SendChatMessage(text, "WHISPER", nil, target)
     return true
 end
