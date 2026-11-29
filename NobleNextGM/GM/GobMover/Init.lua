@@ -41,7 +41,15 @@ local Ui = {
 
 local SyncTargetPresentation
 local RefreshHistoryView
-local SetGobIcon
+
+-- Defined before its first caller: every use resolves this local upvalue, and the
+-- file must never create a _G.SetGobIcon global.
+local gobIcons = {
+    Nearest = "Select", ReadEntry = "Inspect", Object = "Settings", Group = "ObjectGroup",
+}
+local function SetGobIcon(button, icon, title, size, detail)
+    NNL.Widgets.SetActionIcon(button, gobIcons[icon] or icon, { title = title, size = size or 32, detail = detail })
+end
 
 local SpawnId = ns.Util.SpawnId
 
@@ -81,7 +89,7 @@ local function PushRecentRecord(record)
     end
 end
 
-_G.NobleNextGobMover = _G.NobleNextGobMover or _G.NobleNextGoMover or {}
+_G.NobleNextGobMover = _G.NobleNextGobMover or {}
 
 function _G.NobleNextGobMover.SetTarget(guid, name, serverPhaseId, entry, requestId)
     guid = SpawnId(guid)
@@ -131,8 +139,6 @@ end
 function _G.NobleNextGobMover.OnChatRecord(record)
     PushRecentRecord(record)
 end
-
-_G.NobleNextGoMover = _G.NobleNextGobMover
 
 -- Incoming AIO handlers (SetTarget, MineList) live only in
 -- NobleNextLua GM/GobMover/NNGobMoverClient.lua.
@@ -207,7 +213,13 @@ local function SetSearchText(value, sourceBox)
 end
 
 local function SendWorldCommand(cmd, tag)
+    -- Canonical server chat command: exactly one leading dot. Call sites below
+    -- spell the dot explicitly; this guard keeps external/dynamic callers honest.
+    cmd = tostring(cmd or ""):match("^%s*(.-)%s*$")
     if not cmd or cmd == "" then return false end
+    cmd = cmd:gsub("^[%./]+", "")
+    if cmd == "" then return false end
+    cmd = "." .. cmd
     if ns.EnqueueCommand then
         return ns.EnqueueCommand(cmd, { tag = tag or "gobmover:cmd" }) ~= nil
     elseif ns.RunGmCommand then
@@ -235,7 +247,7 @@ function _G.NobleNextGobMover.RequestTarget(guid)
         SyncTargetPresentation()
         ns.PrintError("Выбор объекта не подтверждён. Выберите объект ещё раз.")
     end
-    if not SendWorldCommand(string.format("movego %s %d", tostring(expected or 0), request.id), "gobmover:select") then
+    if not SendWorldCommand(string.format(".movego %s %d", tostring(expected or 0), request.id), "gobmover:select") then
         expire()
         return false
     end
@@ -244,6 +256,9 @@ function _G.NobleNextGobMover.RequestTarget(guid)
 end
 
 --- Relative movement and rotation: AIO for one object, native command for a group.
+--- cs_gobject.cpp exposes only absolute .gobject move / .gobject turn; it has
+--- no delta nudge/rotate for a single object, so the client cannot compute the
+--- transform itself. Group mode has native nudge/rotate/scale commands.
 local function CallEdit(objectMethod, groupBuilder, ...)
     if not RequireTarget() then return end
     for i = 1, select("#", ...) do
@@ -296,9 +311,9 @@ local function SpawnEntryGo(box, isTemp)
         return
     end
     if isTemp then
-        SendWorldCommand("gobject add temp " .. tostring(entry), "gobmover:addtemp")
+        SendWorldCommand(".gobject add temp " .. tostring(entry), "gobmover:addtemp")
     else
-        SendWorldCommand("gobject add " .. tostring(entry), "gobmover:add")
+        SendWorldCommand(".gobject add " .. tostring(entry), "gobmover:add")
     end
 end
 
@@ -310,7 +325,7 @@ local function ReplaceTargetEntry(box)
         ns.PrintError("Для замены укажите новый числовой Entry в поле Entry.")
         return
     end
-    SendWorldCommand(string.format("gobject replace %s %d", tostring(activeGuid), entry), "gobmover:replace")
+    SendWorldCommand(string.format(".gobject replace %s %d", tostring(activeGuid), entry), "gobmover:replace")
 end
 
 local function LookupObjectsByQuery(box)
@@ -330,7 +345,7 @@ local function ConfirmDeleteGuid(guid, name)
         button1 = DELETE or YES,
         button2 = CANCEL or NO,
         OnAccept = function()
-            SendWorldCommand("gobject delete " .. tostring(guid), "gobmover:delete")
+            SendWorldCommand(".gobject delete " .. tostring(guid), "gobmover:delete")
         end,
         timeout = 0,
         whileDead = true,
@@ -416,14 +431,14 @@ end
 
 local function TriggerNudge(dir, stepBox)
     CallEdit("Nudge", function(guid, d, step)
-        return string.format("gobject group nudge %s %s %s", tostring(guid), d, tostring(step))
+        return string.format(".gobject group nudge %s %s %s", tostring(guid), d, tostring(step))
     end, dir, ParseBoxNumber(stepBox))
 end
 
 local function TriggerYaw(sign, rotBox)
     local step = ParseBoxNumber(rotBox)
     CallEdit("RotateYaw", function(guid, deg)
-        return string.format("gobject group rotate %s %s", tostring(guid), tostring(deg))
+        return string.format(".gobject group rotate %s %s", tostring(guid), tostring(deg))
     end, step and (sign * step))
 end
 
@@ -432,7 +447,7 @@ local function TriggerTilt(dPitchSign, dRollSign, rotBox)
     local pitch = (dPitchSign ~= 0) and (step and (dPitchSign * step)) or 0
     local roll = (dRollSign ~= 0) and (step and (dRollSign * step)) or 0
     CallEdit("Tilt", function(guid, p, r)
-        return string.format("gobject group rotate %s 0 %s %s", tostring(guid), tostring(p), tostring(r))
+        return string.format(".gobject group rotate %s 0 %s %s", tostring(guid), tostring(p), tostring(r))
     end, pitch, roll)
 end
 
@@ -447,7 +462,7 @@ local function TriggerScale(scaleBox)
         ns.PrintError("Размер объекта не может превышать 1000000.")
         return
     end
-    local command = editMode == "object" and "gobject set scale" or "gobject group scale"
+    local command = editMode == "object" and ".gobject set scale" or ".gobject group scale"
     SendWorldCommand(string.format("%s %s %.9g", command, tostring(activeGuid), size), "gobmover:scale")
 end
 
@@ -457,7 +472,7 @@ local function TriggerResetRotation()
         ns.PrintError("Сброс поворота доступен только в режиме «Объект».")
         return
     end
-    SendWorldCommand("gobject turn " .. tostring(activeGuid) .. " 0 0 0", "gobmover:turn")
+    SendWorldCommand(".gobject turn " .. tostring(activeGuid) .. " 0 0 0", "gobmover:turn")
 end
 
 local directionIcons = {
@@ -468,13 +483,6 @@ local directionHints = {
     F = "От себя", B = "К себе", L = "Влево", R = "Вправо",
     FL = "От себя влево", FR = "От себя вправо", BL = "К себе влево", BR = "К себе вправо",
 }
-
-local gobIcons = {
-    Nearest = "Select", ReadEntry = "Inspect", Object = "Settings", Group = "ObjectGroup",
-}
-SetGobIcon = function(button, icon, title, size, detail)
-    NNL.Widgets.SetActionIcon(button, gobIcons[icon] or icon, { title = title, size = size or 32, detail = detail })
-end
 
 local function GobCaption(button, text, width, envelope, shortText)
     local caption = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -769,22 +777,22 @@ local function EnsureMiniInspector()
     actSec:SetPoint("TOPRIGHT", spawnSec, "BOTTOMRIGHT", 0, -6)
 
     local goToBtn = MakeGobBtn(actSec, "Тп к GO", 76, 20, nil, function()
-        if RequireTarget() then SendWorldCommand("go gameobject " .. tostring(activeGuid), "gobmover:go") end
+        if RequireTarget() then SendWorldCommand(".go gameobject " .. tostring(activeGuid), "gobmover:go") end
     end)
     goToBtn:SetPoint("TOPLEFT", actSec, "TOPLEFT", 8, -28)
 
     local pullBtn = MakeGobBtn(actSec, "К себе", 76, 20, nil, function()
-        if RequireTarget() then SendWorldCommand("gobject move " .. tostring(activeGuid), "gobmover:movehere") end
+        if RequireTarget() then SendWorldCommand(".gobject move " .. tostring(activeGuid), "gobmover:movehere") end
     end, "Переместить выбранный объект в координаты персонажа (.gobject move)")
     pullBtn:SetPoint("LEFT", goToBtn, "RIGHT", 4, 0)
 
     local useBtn = MakeGobBtn(actSec, "Актив.", 80, 20, nil, function()
-        if RequireTarget() then SendWorldCommand("gobject activate " .. tostring(activeGuid), "gobmover:activate") end
+        if RequireTarget() then SendWorldCommand(".gobject activate " .. tostring(activeGuid), "gobmover:activate") end
     end, "Активировать дверь/объект (.gobject activate)")
     useBtn:SetPoint("LEFT", pullBtn, "RIGHT", 4, 0)
 
     local chkBtn = MakeGobBtn(actSec, "Инфо", 76, 20, nil, function()
-        if RequireTarget() then SendWorldCommand("gobject check " .. tostring(activeGuid), "gobmover:check") end
+        if RequireTarget() then SendWorldCommand(".gobject check " .. tostring(activeGuid), "gobmover:check") end
     end, "Подробности объекта в чат (.gobject check)")
     chkBtn:SetPoint("TOPLEFT", actSec, "TOPLEFT", 8, -50)
 
@@ -911,7 +919,7 @@ local function EnsureMiniHistory()
 
     local nearBtn = MakeGobBtn(toolbar, "Рядом", 54, 20, nil, function()
         Ui.historyMode = "recent"
-        SendWorldCommand("gobject near 25", "gobmover:near")
+        SendWorldCommand(".gobject near 25", "gobmover:near")
         RefreshHistoryView()
     end, "Показать объекты в радиусе 25 ярдов (.gobject near 25)")
     nearBtn:SetPoint("LEFT", loBtn, "RIGHT", 4, 0)
@@ -1009,7 +1017,7 @@ local function EnsureMiniHistory()
             ns.PrintError("Выберите объект с GUID.")
             return
         end
-        SendWorldCommand("go gameobject " .. tostring(guid), "gobmover:hist-go")
+        SendWorldCommand(".go gameobject " .. tostring(guid), "gobmover:hist-go")
     end)
     gotoActionBtn:SetPoint("LEFT", selActionBtn, "RIGHT", 4, 0)
 
@@ -1017,7 +1025,7 @@ local function EnsureMiniHistory()
         local r = Ui.selectedHistoryRow
         if r and r.entry and tonumber(r.entry) > 0 then
             SetEntryText(tostring(r.entry))
-            SendWorldCommand("gobject add " .. tostring(r.entry), "gobmover:add")
+            SendWorldCommand(".gobject add " .. tostring(r.entry), "gobmover:add")
         else
             ns.PrintError("Выберите строку с Entry для спавна.")
         end
@@ -1501,12 +1509,13 @@ local function InitGobMoverModule(parent)
     Title:SetTextColor(ns.COLORS.goldRaw.r, ns.COLORS.goldRaw.g, ns.COLORS.goldRaw.b)
     Title:SetPoint("TOPLEFT", HeaderCard, "TOPLEFT", 12, -8)
 
-    local targetBanner = CreateFrame("Frame", nil, HeaderCard, "BackdropTemplate")
+    local targetBanner = NNL.Widgets.CreateTargetBanner(HeaderCard,
+        {height=38, padding=8, titleY=5, subtitle=false, style="input", font="GameFontHighlightSmall"})
     targetBanner:SetPoint("TOPLEFT", 12, -32)
     targetBanner:SetPoint("TOPRIGHT", -12, -32)
     targetBanner:SetHeight(38)
-    if NNL.Theme and NNL.Theme.Apply then NNL.Theme.Apply(targetBanner, "input") end
-    local NameLabel = targetBanner:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    local NameLabel = targetBanner.Title
+    NameLabel:ClearAllPoints()
     NameLabel:SetText("Цель не выбрана. Нажмите «Ближайший» или «Радар».")
     NameLabel:SetPoint("TOPLEFT", 8, -5)
     NameLabel:SetPoint("BOTTOMRIGHT", -8, 5)
@@ -1768,22 +1777,22 @@ local function InitGobMoverModule(parent)
 
     -- Row 2 of WorldSection: Actions on selected GO
     local GoToBtn = MakeGobBtn(WorldSection, "К объекту", 88, 22, nil, function()
-        if RequireTarget() then SendWorldCommand("go gameobject " .. tostring(activeGuid), "gobmover:go") end
+        if RequireTarget() then SendWorldCommand(".go gameobject " .. tostring(activeGuid), "gobmover:go") end
     end)
     GoToBtn:SetPoint("TOPLEFT", WorldSection, "TOPLEFT", 12, -74)
 
     local MoveHereBtn = MakeGobBtn(WorldSection, "Перенести к себе", 122, 22, nil, function()
-        if RequireTarget() then SendWorldCommand("gobject move " .. tostring(activeGuid), "gobmover:movehere") end
+        if RequireTarget() then SendWorldCommand(".gobject move " .. tostring(activeGuid), "gobmover:movehere") end
     end)
     MoveHereBtn:SetPoint("LEFT", GoToBtn, "RIGHT", 6, 0)
 
     local ActivateBtn = MakeGobBtn(WorldSection, "Активировать", 100, 22, nil, function()
-        if RequireTarget() then SendWorldCommand("gobject activate " .. tostring(activeGuid), "gobmover:activate") end
+        if RequireTarget() then SendWorldCommand(".gobject activate " .. tostring(activeGuid), "gobmover:activate") end
     end)
     ActivateBtn:SetPoint("LEFT", MoveHereBtn, "RIGHT", 6, 0)
 
     local CheckInfoBtn = MakeGobBtn(WorldSection, "Инфо в чат", 90, 22, nil, function()
-        if RequireTarget() then SendWorldCommand("gobject check " .. tostring(activeGuid), "gobmover:check") end
+        if RequireTarget() then SendWorldCommand(".gobject check " .. tostring(activeGuid), "gobmover:check") end
     end)
     CheckInfoBtn:SetPoint("LEFT", ActivateBtn, "RIGHT", 6, 0)
 
@@ -1873,7 +1882,7 @@ local function InitGobMoverModule(parent)
     ChatDumpBtn:SetPoint("LEFT", PhaseMineBtn, "RIGHT", 8, 0)
     ChatDumpBtn:SetScript("OnClick", function()
         if ns.RunGmCommand then
-            ns.RunGmCommand("gobject list my")
+            ns.RunGmCommand(".gobject list my")
         else
             ns.PrintError("RunGmCommand недоступен.")
         end

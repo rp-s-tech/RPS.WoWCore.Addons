@@ -115,6 +115,54 @@ function Layout.CreateSplit(parent, options)
     return host
 end
 
+-- A snapshot is accepted only when the caller has accepted the server response.
+function Layout.CreateFormTracker(options)
+    options = options or {}
+    local fields, tracker = {}, {}
+    function tracker:Register(key, box, normalize)
+        fields[key] = {box=box, normalize=normalize}
+    end
+    function tracker:SetSnapshot(snapshot)
+        for key, entry in pairs(fields) do
+            local value = snapshot and snapshot[key]
+            entry.box._rpsBaseline = value ~= nil and tostring(value) or nil
+        end
+        return self:SyncVisuals()
+    end
+    function tracker:IsDirty()
+        for _, entry in pairs(fields) do
+            local box, normalize = entry.box, entry.normalize
+            local current, baseline = box:GetText() or "", box._rpsBaseline
+            if baseline ~= nil then
+                if normalize then current, baseline = normalize(current), normalize(baseline) end
+                if current ~= baseline then return true end
+            end
+        end
+        return false
+    end
+    function tracker:SyncVisuals()
+        for _, entry in pairs(fields) do
+            local box, normalize = entry.box, entry.normalize
+            local current, baseline = box:GetText() or "", box._rpsBaseline
+            local modified = false
+            if baseline ~= nil then
+                if normalize then current, baseline = normalize(current), normalize(baseline) end
+                modified = current ~= baseline
+            end
+            if box.SetDirtyState then box:SetDirtyState(modified)
+            elseif box.SetTextColor then
+                if modified then box:SetTextColor(1, 0.85, 0.35, 1)
+                else box:SetTextColor(0.95, 0.90, 0.80, 1) end
+            end
+        end
+        local dirty = self:IsDirty()
+        if options.submitButton and options.submitButton.SetActiveState then options.submitButton:SetActiveState(dirty) end
+        if options.onDirtyChanged then options.onDirtyChanged(dirty) end
+        return dirty
+    end
+    return tracker
+end
+
 function Layout.CreateVertical(parent, options)
     options = options or {}
     local frame

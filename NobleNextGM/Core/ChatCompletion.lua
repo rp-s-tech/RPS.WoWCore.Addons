@@ -341,7 +341,8 @@ local function hookEditBox(editBox)
 end
 
 local function hookAllChatEdits()
-    for i = 1, (NUM_CHAT_WINDOWS or 10) do
+    local maxChatWindows = (Constants and Constants.ChatFrameConstants and Constants.ChatFrameConstants.MaxChatWindows) or 10
+    for i = 1, maxChatWindows do
         local eb = _G["ChatFrame" .. i .. "EditBox"]
         if eb then
             hookEditBox(eb)

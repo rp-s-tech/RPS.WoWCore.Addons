@@ -174,7 +174,8 @@ local AIO_ENABLE_PCALL = true -- default true
 
 -- Enables using debug.traceback as the error handler to help locating errors
 -- on server side. Make sure you have default Eluna extensions in place.
--- On client side uses _ERRORMESSAGE function to output errors with trace.
+-- On client side uses geterrorhandler() to output errors with trace.
+-- _ERRORMESSAGE was removed from the client in 12.1.5 and is no longer used.
 -- Requires AIO_ENABLE_PCALL to be true
 local AIO_ENABLE_TRACEBACK = false -- default false
 
@@ -365,6 +366,19 @@ function AIO_debug(...)
     end
 end
 
+-- Reports a client side error when AIO_ENABLE_TRACEBACK is on.
+-- 12.1.5 removed the client-global _ERRORMESSAGE; use the current Lua error
+-- handler when present and fall back to print so the error is never lost.
+local function AIO_ReportClientError(message)
+    local handler = geterrorhandler and geterrorhandler()
+    if handler then
+        if pcall(handler, message) then
+            return
+        end
+    end
+    print(message)
+end
+
 -- returns the amount of varargs from passed varargs
 local function AIO_extractN(...)
     return select("#", ...), ...
@@ -391,7 +405,7 @@ local function AIO_pcall(f, ...)
                 AIO.Handle("AIO", "Error", data[3])
             end
             if AIO_ENABLE_TRACEBACK then
-                _ERRORMESSAGE(data[3])
+                AIO_ReportClientError(data[3])
             else
                 print(data[3])
             end
@@ -480,21 +494,122 @@ if AIO_SERVER and AIO_MAIN_LUA_STATE then
     RegisterPlayerEvent(4, Erase)
 end
 
+-- Client chat restrictions of 12.0.7/12.1.5.
+-- UnitName/UnitFullName may return secret values when the unit identity is
+-- restricted. C_ChatInfo.SendAddonMessage declares SecretArguments =
+-- "NotAllowed", so a secret value must never be passed to it. Only a plain,
+-- non-empty string is ever cached and used as the whisper target.
+local AIO_PlayerName = nil
+
+local function AIO_IsSecret(value)
+    return issecretvalue ~= nil and issecretvalue(value) == true
+end
+
+local function AIO_PlainName(value)
+    if AIO_IsSecret(value) then
+        return nil
+    end
+    if type(value) ~= "string" or value == "" then
+        return nil
+    end
+    return value
+end
+
+-- Refreshes the cached player name. Called on PLAYER_LOGIN (name is reliable
+-- there) and lazily before a send if the cache is still empty.
+local function AIO_RefreshPlayerName()
+    AIO_PlayerName = AIO_PlainName(UnitName and UnitName("player"))
+    return AIO_PlayerName
+end
+
+local function AIO_GetPlayerName()
+    return AIO_PlayerName or AIO_RefreshPlayerName()
+end
+
+-- True while 12.1.5 chat messaging restrictions are active. Sending an addon
+-- message then returns AddOnMessageLockdown and throttles the client, so do not
+-- even try: callers retry when the player leaves combat or with /aio retry.
+local function AIO_InChatLockdown()
+    if C_ChatInfo == nil or type(C_ChatInfo.InChatMessagingLockdown) ~= "function" then
+        return false
+    end
+    return C_ChatInfo.InChatMessagingLockdown() and true or false
+end
+
+-- Enum.SendAddonMessageResult.Success is 0 on 12.x (and 0 is truthy in Lua),
+-- so the result must be compared against the enum instead of its truthiness.
+local function AIO_AddonSendSucceeded(result)
+    local codes = Enum and Enum.SendAddonMessageResult
+    if codes and codes.Success ~= nil then
+        return result == codes.Success
+    end
+    -- Legacy clients: nil/true = sent, false = failed, number 0 = success.
+    if result == nil or result == true then
+        return true
+    end
+    if result == false then
+        return false
+    end
+    return result == 0
+end
+
+-- Human readable enum name for diagnostics (AddOnMessageLockdown, ...).
+local function AIO_AddonResultName(result)
+    if result == nil then
+        return nil
+    end
+    local codes = Enum and Enum.SendAddonMessageResult
+    if codes then
+        for name, value in pairs(codes) do
+            if type(name) == "string" and value == result then
+                return name
+            end
+        end
+    end
+    return tostring(result)
+end
+
 -- Selects a method to send the string to the player depending on whether
--- running on client or server side. From client to server no player needed
+-- running on client or server side. From client to server no player needed.
+-- Returns true on success or false, reason on failure.
 local function AIO_SendAddonMessage(msg, player)
     if AIO_SERVER then
         -- server -> client
         player:SendAddonMessage(AIO_ServerPrefix, msg, 7, player)
-    else
-        -- client -> server
-        C_ChatInfo.SendAddonMessage(AIO_ClientPrefix, AIO_ClientPrefix.."\t"..msg, "WHISPER", UnitName("player"))
+        return true
     end
+    -- client -> server
+    if AIO_InChatLockdown() then
+        return false, "lockdown"
+    end
+    local name = AIO_GetPlayerName()
+    if not name then
+        return false, "player name unavailable"
+    end
+    if C_ChatInfo == nil or type(C_ChatInfo.SendAddonMessage) ~= "function" then
+        return false, "addon messaging unavailable"
+    end
+    -- pcall also covers the SecretArguments = "NotAllowed" hard error should a
+    -- secret value ever slip past the checks above.
+    local sent, result = pcall(C_ChatInfo.SendAddonMessage,
+        AIO_ClientPrefix, AIO_ClientPrefix.."\t"..msg, "WHISPER", name)
+    if not sent then
+        return false, "send error: "..tostring(result)
+    end
+    if AIO_AddonSendSucceeded(result) then
+        return true
+    end
+    local resultName = AIO_AddonResultName(result)
+    if resultName == "AddOnMessageLockdown" then
+        return false, "lockdown"
+    end
+    return false, "send failed: "..tostring(resultName)
 end
 
 -- Sends a string to given players (vararg).
 -- Can have one or more receiver players (no receivers when sending from client -> server)
 -- Splits too long messages into smaller pieces
+-- Returns true on success or false, reason on failure.
 local function AIO_Send(msg, player, ...)
     assert(type(msg) == "string", "#1 string expected")
     assert(not AIO_SERVER or type(player) == 'userdata', "#2 player expected")
@@ -504,10 +619,11 @@ local function AIO_Send(msg, player, ...)
         print("sent:", msg)
     end
 
+    local ok, reason = true, nil
     -- split message to 255 character packets if needed (send long message)
     if #msg <= AIO_MsgLen then
         -- Send short <= AIO_MsgLen msg
-        AIO_SendAddonMessage(AIO_ShortMsg..msg, player)
+        ok, reason = AIO_SendAddonMessage(AIO_ShortMsg..msg, player)
     else
         -- Send long > AIO_MsgLen msg
 
@@ -543,16 +659,24 @@ local function AIO_Send(msg, player, ...)
 
         -- send messages
         for i = 1, parts do
-            AIO_SendAddonMessage(header..AIO_16tostring(i)..ssub(msg, ((i-1)*msglen)+1, (i*msglen)), player)
+            local partOk, partReason = AIO_SendAddonMessage(header..AIO_16tostring(i)..ssub(msg, ((i-1)*msglen)+1, (i*msglen)), player)
+            if not partOk then
+                ok, reason = false, partReason
+                break
+            end
         end
     end
 
     -- More than one receiver, mass send message
     if ... then
         for i = 1, select('#',...) do
-            AIO_Send(msg, select(i, ...))
+            local childOk, childReason = AIO_Send(msg, select(i, ...))
+            if not childOk and ok then
+                ok, reason = false, childReason
+            end
         end
     end
+    return ok, reason
 end
 
 -- Message class metatable
@@ -598,10 +722,11 @@ function msgmt:Assemble()
 end
 
 -- Function to send the message to given players
+-- Returns self, true on success or self, false, reason on failure
 function msgmt:Send(player, ...)
     assert(not AIO_SERVER or player, "#1 player is nil")
-    AIO_Send(self:ToString(), player, ...)
-    return self
+    local ok, reason = AIO_Send(self:ToString(), player, ...)
+    return self, ok, reason
 end
 
 -- Erases the so far built message and returns self
@@ -864,6 +989,10 @@ function AIO.AddAddon(path, name)
     end
 end
 
+-- Client only: re-sends the init request. Assigned in the client block below
+-- so the /aio retry slash command can restart an exhausted retry series.
+local AIO_RetryInit
+
 if AIO_SERVER then
     -- A shorthand for sending a message for a handler.
     function AIO.Handle(player, name, handlername, ...)
@@ -1031,8 +1160,14 @@ else
     local function ONADDONMSG(self, event, prefix, msg, channel, sender)
         if event ~= "CHAT_MSG_ADDON" or prefix ~= AIO_ServerPrefix
             or type(msg) ~= "string" or type(sender) ~= "string" then return end
-        local name = UnitName("player")
-        if name and strsplit("-", sender, 2) == strsplit("-", name, 2) then
+        -- 12.1.5 may deliver restriction-secret values; using one in strsplit
+        -- would raise a "secret value" error, so reject them outright.
+        if AIO_IsSecret(sender) then return end
+        local name = AIO_GetPlayerName()
+        -- Without a non-secret player name the message cannot be authenticated:
+        -- drop it instead of processing potentially spoofed whisper traffic.
+        if not name then return end
+        if strsplit("-", sender, 2) == strsplit("-", name, 2) then
             AIO_HandleIncomingMsg(msg, sender)
         end
     end
@@ -1117,7 +1252,6 @@ else
 				timeout = 0,
 				whileDead = true,
 				hideOnEscape = true,
-				preferredIndex = 3,
 			}
 		end
 		
@@ -1132,7 +1266,94 @@ else
 
     local frame = CreateFrame("FRAME") -- Need a frame to respond to events
     frame:RegisterEvent("ADDON_LOADED") -- Fired when saved variables are loaded
+    frame:RegisterEvent("PLAYER_LOGIN") -- Player name is reliable for caching there
+    frame:RegisterEvent("PLAYER_REGEN_ENABLED") -- Chat lockdown usually ends with combat
     frame:RegisterEvent("PLAYER_LOGOUT") -- Fired when about to log out
+
+    -- Bounded init request retry.
+    -- On 12.1.5 the old "retry every second forever" loop could hammer
+    -- C_ChatInfo.SendAddonMessage during chat messaging lockdown, spam the
+    -- server after a failed login and never tell the player what was wrong.
+    local AIO_INIT_MAX_ATTEMPTS = 10
+    local AIO_INIT_MAX_INTERVAL = 30 -- seconds between attempts
+    local initRetry = {
+        msg = nil, -- the AIO Init request message to re-send
+        timer = 1, -- delay until the next attempt
+        interval = 1, -- current backoff interval
+        attempts = 0, -- attempts in the current retry series
+        reported = false, -- one diagnostic chat message per series
+    }
+
+    local function StopInitRetry()
+        frame:SetScript("OnUpdate", nil)
+        initRetry.timer = nil
+    end
+
+    local function ReportInitProblem(message)
+        if initRetry.reported then
+            return
+        end
+        initRetry.reported = true
+        print("AIO: "..message)
+    end
+
+    -- Starts (or restarts) the bounded init request retry loop.
+    -- reset=true starts a fresh series (PLAYER_LOGIN, leaving combat, /aio retry).
+    local function StartInitRetry(reset)
+        if AIO_INITED or not initRetry.msg then
+            return false
+        end
+        if reset then
+            initRetry.attempts = 0
+            initRetry.interval = 1
+            initRetry.reported = false
+        end
+        initRetry.timer = 0
+        frame:SetScript("OnUpdate", function(_, diff)
+            if AIO_INITED or not initRetry.msg then
+                StopInitRetry()
+                return
+            end
+            if initRetry.timer > diff then
+                initRetry.timer = initRetry.timer - diff
+                return
+            end
+            if AIO_InChatLockdown() then
+                -- Do not call SendAddonMessage under lockdown: it would return
+                -- AddOnMessageLockdown and throttle the client. Wait for
+                -- PLAYER_REGEN_ENABLED or /aio retry instead.
+                StopInitRetry()
+                ReportInitProblem("addon messages are locked down; initialization postponed. Use /aio retry after combat.")
+                return
+            end
+            if initRetry.attempts >= AIO_INIT_MAX_ATTEMPTS then
+                StopInitRetry()
+                ReportInitProblem("initialization failed after "..AIO_INIT_MAX_ATTEMPTS.." attempts. Use /aio retry or relog.")
+                return
+            end
+            initRetry.attempts = initRetry.attempts + 1
+            -- msgmt:Send returns self, ok, reason.
+            local _, ok, reason = initRetry.msg:Send()
+            if not ok and reason == "lockdown" then
+                StopInitRetry()
+                ReportInitProblem("addon messages are locked down; initialization postponed. Use /aio retry after combat.")
+                return
+            end
+            if not ok and initRetry.attempts >= AIO_INIT_MAX_ATTEMPTS then
+                StopInitRetry()
+                ReportInitProblem("initialization failed after "..AIO_INIT_MAX_ATTEMPTS.." attempts ("
+                    ..tostring(reason or "no server reply").."). Use /aio retry or relog.")
+                return
+            end
+            -- Keep probing while the server has not answered yet (Init reply
+            -- sets AIO_INITED and the next tick stops the loop).
+            initRetry.interval = math.min(initRetry.interval * 1.5, AIO_INIT_MAX_INTERVAL)
+            initRetry.timer = initRetry.interval
+        end)
+        return true
+    end
+    -- Exposed to the /aio retry command defined below.
+    AIO_RetryInit = StartInitRetry
 
     -- message to request initialization of UI
     function frame:OnEvent(event, addon)
@@ -1171,7 +1392,7 @@ else
             end
 
             -- Request initialization of UI if not done yet
-            -- works by timer for every second. Timer shut down after inited.
+            -- The request is retried with a bounded backoff, see StartInitRetry.
             -- initmsg consists of the version and all known crc codes for cached addons.
             local rem = {}
             local addons = {}
@@ -1186,28 +1407,19 @@ else
                 AIO_sv_Addons[name] = nil -- remove invalid addons
             end
 
-            local initmsg = AIO.Msg():Add("AIO", "Init", AIO_VERSION, addons)
-
-            local reset = 1
-            local timer = reset
-            local function ONUPDATE(self, diff)
-                if AIO_INITED then
-                    self:SetScript("OnUpdate", nil)
-                    initmsg = nil
-                    reset = nil
-                    timer = nil
-                    return
-                end
-                if timer < diff then
-                    initmsg:Send()
-                    timer = reset
-                    reset = reset * 1.5
-                else
-                    timer = timer - diff
-                end
+            initRetry.msg = AIO.Msg():Add("AIO", "Init", AIO_VERSION, addons)
+            StartInitRetry(true)
+        elseif event == "PLAYER_LOGIN" then
+            -- UnitName is reliable here and may be secret earlier/later during
+            -- restricted content: cache only a plain string for send targets.
+            AIO_RefreshPlayerName()
+            StartInitRetry(true)
+        elseif event == "PLAYER_REGEN_ENABLED" then
+            -- Leaving combat usually ends chat messaging lockdown; give the
+            -- init request a fresh bounded series instead of staying stalled.
+            if not AIO_INITED and not AIO_InChatLockdown() then
+                StartInitRetry(true)
             end
-            frame:SetScript("OnUpdate", ONUPDATE)
-            -- initmsg:Send()
         elseif event == "PLAYER_LOGOUT" then
             -- On logout we must store all global namespace to saved vars
             AIO_sv = {} -- discard vars that no longer exist
@@ -1297,8 +1509,16 @@ if AIO_MAIN_LUA_STATE then
             AIO_RESET()
             ReloadUI()
         end
+        helps.retry = "re-sends the AIO initialization request (use after chat lockdown or a failed login)"
+        function cmds.retry()
+            if AIO_RetryInit and AIO_RetryInit(true) then
+                print("AIO: initialization retry requested")
+            else
+                print("AIO: already initialized")
+            end
+        end
     end
-    helps.trace = "toggles using debug.traceback or _ERRORMESSAGE"
+    helps.trace = "toggles using debug.traceback or geterrorhandler"
     function cmds.trace(player)
         AIO_ENABLE_TRACEBACK = not AIO_ENABLE_TRACEBACK
         pprint(player, "using trace is now", AIO_ENABLE_TRACEBACK and "on" or "off")

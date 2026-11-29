@@ -35,7 +35,8 @@ local function guidKey(value)
 end
 local function safeText(value)
     if secret(value) or type(value) ~= "string" or #value > 4096 then return end
-    return (value:gsub("%c", " "):gsub("|", "||"))
+    -- The C runtime locale can treat 0x98/0xAD as control bytes, corrupting Cyrillic UTF-8.
+    return (value:gsub("[\127%z\1-\31]", " "):gsub("|", "||"))
 end
 
 -- Shared by the native line/comparison filter; template links never establish RP identity.

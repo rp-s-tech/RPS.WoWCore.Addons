@@ -1,6 +1,20 @@
+local function LoadFormLibrary(ns)
+    ns.NNL = ns.NNL or {}
+    ns.NNL.Layout, ns.NNL.Theme = {}, ns.NNL.Theme or {}
+    ns.NNL.Widgets = ns.NNL.Widgets or {}
+    ns.NNL.Theme.Apply = ns.NNL.Theme.Apply or function() end
+    local previous = LibStub
+    LibStub = function() return ns.NNL end
+    assert(loadfile(ROOT.."/Addons/NobleNextLib/Layout/Layout.lua"))()
+    local section = ns.NNL.Widgets.CreateSection
+    assert(loadfile(ROOT.."/Addons/NobleNextLib/Widgets/Section.lua"))()
+    ns.NNL.Widgets.CreateSection = section
+    LibStub = previous
+end
 local cases = {}
 local function Setup()
     local boxes, buttons, dropdowns, requests, events = {}, {}, {}, {}, {}
+    local labels = {}
     local function Frame()
         local f = {shown=true,text="",scripts={}}
         function f:SetAllPoints() end
@@ -28,7 +42,7 @@ local function Setup()
     local R={handlers={}, Bind=function() return true end}
     R.Send=function(...) requests[#requests+1]={...} end
     local ns={RPSClient=R,NNL={Widgets={}},PrintError=function(text) events.error=text end}
-    ns.CreateNGLabel=function(_,text) local f=Frame(); f.text=text; return f end
+    ns.CreateNGLabel=function(_,text) local f=Frame(); f.text=text; labels[#labels+1]=f; return f end
     ns.CreateNGEditBox=function() local f=Frame(); boxes[#boxes+1]=f; return f end
     ns.CreateNGButton=function(_,text) local f=Frame(); buttons[text]=f; return f end
     ns.NNL.Widgets.CreateDropdown=function(_,options)
@@ -44,9 +58,10 @@ local function Setup()
     end
     ns.Subscribe=function(_,key,fn) events[key]=fn end
     ns.RegisterModule=function(_,build) events.build=build end
+    LoadFormLibrary(ns)
     assert(loadfile(ROOT.."/Addons/NobleNextDM/GM/Items/Init.lua"))("NobleNextDM",ns)
     local panel=events.build(Frame()); panel.scripts.OnShow()
-    local t={R=R,boxes=boxes,buttons=buttons,dropdowns=dropdowns,requests=requests,events=events}
+    local t={R=R,boxes=boxes,buttons=buttons,dropdowns=dropdowns,requests=requests,events=events,labels=labels}
     function t:State(target,stats,requestId)
         R.handlers.ItemEnchantState(nil,{stats=stats or {{key="accuracy",label="Меткость",limit=20},{key="maxHealth",label="ОЗ",limit=1000}},
             requestId=requestId,catalog={{id=18017,kind="enchant",name="Test ability",effects={{trigger="use",spell_id=16591}}}},
@@ -72,6 +87,12 @@ function cases.save_retry()
 end
 function cases.target_and_catalog()
     local t=Setup(); t:State(); t.dropdowns[1]:Choose(1)
+    -- Server refusals must surface their own text instead of the misleading "Игрок не найден.".
+    local status=t.labels[1]
+    t.R.handlers.ItemEnchantState(nil,{state=nil,error="permission_denied"})
+    assert(status.text:find("Недостаточно прав доступа",1,true) and not status.text:find("Игрок не найден",1,true))
+    t.R.handlers.ItemEnchantState(nil,{state=nil,error="rate_limited"})
+    assert(status.text:find("Слишком частые запросы",1,true))
     t.R.target={isPlayer=true,guid="Player-1-2"}; t.events.rps_dm_items()
     assert(t.boxes[2]:GetText()=="" and t.boxes[3]:GetText()=="", "clear old item on target switch")
     t:State("Player-1-1"); t.dropdowns[1]:GenerateMenu()

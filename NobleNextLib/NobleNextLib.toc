@@ -25,6 +25,7 @@ Widgets/ActionIcon.lua
 Widgets/EditBox.lua
 Widgets/Dropdown.lua
 Widgets/Section.lua
+Widgets/Model.lua
 Widgets/StateView.lua
 Widgets/Confirm.lua
 Layout/Layout.lua

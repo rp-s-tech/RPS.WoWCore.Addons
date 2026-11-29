@@ -37,7 +37,7 @@ local function OnGoSpawned(guid, name, entry)
     ns.LastSpawnedGoGuid = guid
     ns.LastSpawnedGoName = name
     ns.LastSpawnedGoEntry = entry
-    local mover = _G.NobleNextGobMover or _G.NobleNextGoMover
+    local mover = _G.NobleNextGobMover
     local accepted = not (mover and mover.SetTarget) or mover.SetTarget(guid, name, nil, entry) ~= false
     if accepted and ns.SelectionContext and ns.SelectionContext.SetGo then
         ns.SelectionContext.SetGo(guid, entry, name)
@@ -95,14 +95,6 @@ function ns.CreateNGButton(parent, text, width, height, options)
     for key, value in pairs(options or {}) do config[key] = value end
     config.text, config.width, config.height = text, width, height
     return NNL.Widgets.CreateButton(parent, config)
-end
-
-function ns.CreateNGIconButton(parent, name, width, height)
-    return NNL.Widgets.CreateIconButton(parent, {
-        name = (parent:GetName() or "NobleNext") .. "_IconBtn_" .. tostring(name):gsub("[^%w_]", "_"),
-        width = width,
-        height = height,
-    })
 end
 
 function ns.CreateNGLabel(parent, text, outline)
@@ -221,6 +213,10 @@ function ns.ResetLayout()
     ns.Print("Размер окна сброшен (/nn resetlayout).")
 end
 
+-- SetAllowShrink is exposed before BuildShell assigns the window; the forward
+-- declaration keeps its shrink limits pointed at the local shell, not a global.
+local shell
+
 function ns.SetAllowShrink(enabled)
     ALLOW_SHRINK = enabled and true or false
     if enabled then
@@ -255,10 +251,12 @@ local MODULE_DEFAULTS = {
     ["Точки маршрута"] = { id = "Точки_маршрута", order = 335, group = "creatures", groupOrder = 30, groupLabel = "Существа", icon = "Interface/AddOns/NobleNext/Assets/Icons/Route" },
     ["Мастер"] = { id = "master", order = 400, group = "director", groupOrder = 40, groupLabel = "Режиссёр", icon = "Interface/AddOns/NobleNext/Assets/Icons/Rulebook", slash = "/nnmaster" },
     ["Команды"] = { id = "commands", order = 410, group = "director", groupOrder = 40, groupLabel = "Режиссёр", icon = "Interface/AddOns/NobleNext/Assets/Icons/Info", slash = "/nn commands" },
-    ["Трансмог"] = { id = "transmog", order = 500, group = "client", groupOrder = 50, groupLabel = "Клиент", icon = "Interface/AddOns/NobleNext/Assets/Icons/Equipment", slash = "/nn transmog" },
+    -- Player-facing modules sort first (groupOrder 5 < Мир/Объекты/Существа/Режиссёр).
+    ["Трансмог"] = { id = "transmog", order = 10, group = "player", groupOrder = 5, groupLabel = "Игрок", icon = "Interface/AddOns/NobleNext/Assets/Icons/Equipment", slash = "/nn transmog" },
+    ["Ауры и эмоции"] = { id = "aurasemotes", order = 20, group = "player", groupOrder = 5, groupLabel = "Игрок", icon = "Interface/AddOns/NobleNext/Assets/Icons/Crystal", slash = "/nnaura" },
     -- Ids keep the values derived from the title before these entries existed.
-    ["Бой 3d6"] = { id = "Бой_3d6", order = 510, group = "client", groupOrder = 50, groupLabel = "Клиент", icon = "Interface/AddOns/NobleNext/Assets/Icons/BattleDice" },
-    ["Предметы RP"] = { id = "Предметы_rp", order = 520, group = "client", groupOrder = 50, groupLabel = "Клиент", icon = "Interface/AddOns/NobleNext/Assets/Icons/Treasure" },
+    ["Бой 3d6"] = { id = "Бой_3d6", order = 510, group = "combat", groupOrder = 45, groupLabel = "Боёвка и RP", icon = "Interface/AddOns/NobleNext/Assets/Icons/BattleDice" },
+    ["Предметы RP"] = { id = "Предметы_rp", order = 520, group = "combat", groupOrder = 45, groupLabel = "Боёвка и RP", icon = "Interface/AddOns/NobleNext/Assets/Icons/Treasure" },
 }
 
 local function ResolveModuleId(nameOrId)
@@ -346,9 +344,114 @@ function ns.RegisterModule(nameOrSpec, initFunc, tooltip, requiredLevel, owner)
 end
 
 -- ---------------------------------------------------------------------------
+-- Module visibility (default-hidden staff/DM/GM functionality)
+-- ---------------------------------------------------------------------------
+local function VisibilityMap(create)
+    local db = type(NobleNextDB) == "table" and NobleNextDB or nil
+    local ui = db and type(db.ui) == "table" and db.ui or nil
+    if create and not db then
+        NobleNextDB = {}
+        db = NobleNextDB
+    end
+    if create and not ui then
+        db.ui = {}
+        ui = db.ui
+    end
+    if not ui then return nil end
+    if create and type(ui.modulesVisible) ~= "table" then ui.modulesVisible = {} end
+    return type(ui.modulesVisible) == "table" and ui.modulesVisible or nil
+end
+
+function ns.IsStaffModule(mod)
+    if type(mod) == "string" then
+        local id = ResolveModuleId(mod)
+        mod = id and ns.modules[id] or nil
+    end
+    return mod ~= nil and (tonumber(mod.requiredLevel) or 0) >= 1
+end
+
+function ns.IsModuleVisible(nameOrId)
+    local id = ResolveModuleId(nameOrId) or nameOrId
+    local mod = type(id) == "string" and ns.modules[id] or nil
+    if not mod then return false end
+    local map = VisibilityMap(false)
+    local value = map and map[id]
+    if type(value) == "boolean" then return value end
+    return not ns.IsStaffModule(mod)
+end
+
+function ns.SetModuleVisible(nameOrId, visible)
+    if type(visible) ~= "boolean" then return false end
+    local id = ResolveModuleId(nameOrId) or nameOrId
+    local mod = type(id) == "string" and ns.modules[id] or nil
+    if not mod then return false end
+    local map = VisibilityMap(true)
+    if not map then return false end
+    local changed = ns.IsModuleVisible(id) ~= visible
+    map[id] = visible
+    if changed then
+        if ns.ApplyAccessVisibility then ns.ApplyAccessVisibility() end
+        if ns.Emit then
+            ns.Emit("MODULES_VISIBILITY_CHANGED", id, visible)
+            ns.Emit("QUICK_ACTIONS_CHANGED")
+        end
+        if ns.LauncherEditMode and ns.LauncherEditMode.NotifyChanged then
+            ns.LauncherEditMode:NotifyChanged()
+        end
+    end
+    return true
+end
+
+function ns.SetAllStaffModulesVisible(visible)
+    visible = visible and true or false
+    local map = VisibilityMap(true)
+    if not map then return false end
+    local changed = false
+    for id, mod in pairs(ns.modules) do
+        if ns.IsStaffModule(mod) and ns.IsModuleVisible(id) ~= visible then
+            map[id] = visible
+            changed = true
+        end
+    end
+    if changed then
+        if ns.ApplyAccessVisibility then ns.ApplyAccessVisibility() end
+        if ns.Emit then
+            ns.Emit("MODULES_VISIBILITY_CHANGED")
+            ns.Emit("QUICK_ACTIONS_CHANGED")
+        end
+        if ns.LauncherEditMode and ns.LauncherEditMode.NotifyChanged then
+            ns.LauncherEditMode:NotifyChanged()
+        end
+    end
+    return true
+end
+
+function ns.GetConfigurableModules()
+    local result = {}
+    for id, mod in pairs(ns.modules) do
+        result[#result+1] = {
+            id = id,
+            title = mod.title,
+            groupLabel = mod.groupLabel,
+            requiredLevel = tonumber(mod.requiredLevel) or 0,
+            isStaff = ns.IsStaffModule(mod),
+            visible = ns.IsModuleVisible(id),
+            order = tonumber(mod.order) or 500,
+        }
+    end
+    table.sort(result, function(a, b)
+        if a.isStaff ~= b.isStaff then return not a.isStaff end
+        if a.requiredLevel ~= b.requiredLevel then return a.requiredLevel < b.requiredLevel end
+        if a.order ~= b.order then return a.order < b.order end
+        return tostring(a.id) < tostring(b.id)
+    end)
+    return result
+end
+
+-- ---------------------------------------------------------------------------
 -- Shell (NobleNextLib Window + Navigation sidebar)
 -- ---------------------------------------------------------------------------
-local shell
+-- shell is forward-declared above ns.SetAllowShrink.
 local sidebar
 local contentFrame
 local currentModuleId
@@ -388,10 +491,6 @@ function ns.PopoutModule(nameOrId)
     local module = id and ns.modules[id]
     if not module then
         ns.PrintError("Модуль для мини-окна не выбран.")
-        return false
-    end
-    if not ns.Access.Allows(module.requiredLevel or 0) then
-        ns.PrintError("Сервер не подтвердил доступ к этому модулю.")
         return false
     end
 
@@ -555,7 +654,7 @@ local function BuildShell()
         onPopout = function()
             if currentModuleId then
                 ns.PopoutModule(currentModuleId)
-            elseif ns.Access.Allows(2) and _G.NobleNextGobMover and _G.NobleNextGobMover.OpenMiniSuite then
+            elseif _G.NobleNextGobMover and _G.NobleNextGobMover.OpenMiniSuite then
                 shell:Hide()
                 _G.NobleNextGobMover.OpenMiniSuite()
             end
@@ -594,18 +693,18 @@ function ns._RebuildSidebar()
     if not sidebar then return end
     local items = {}
     for _, mod in pairs(ns.modules) do
-        if ns.Access.Allows(mod.requiredLevel or 0) then
-        table.insert(items, {
-            id = mod.id,
-            title = mod.title,
-            tooltip = mod.tooltip,
-            icon = mod.icon,
-            slash = mod.slash,
-            order = mod.order,
-            group = mod.group,
-            groupOrder = mod.groupOrder,
-            groupLabel = mod.groupLabel,
-        })
+        if ns.IsModuleVisible(mod.id) then
+            table.insert(items, {
+                id = mod.id,
+                title = mod.title,
+                tooltip = mod.tooltip,
+                icon = mod.icon,
+                slash = mod.slash,
+                order = mod.order,
+                group = mod.group,
+                groupOrder = mod.groupOrder,
+                groupLabel = mod.groupLabel,
+            })
         end
     end
     table.sort(items, function(a, b)
@@ -614,6 +713,9 @@ function ns._RebuildSidebar()
         return tostring(a.id) < tostring(b.id)
     end)
     sidebar:SetItems(items)
+    if menuHint and #items > 0 then
+        menuHint:SetText("Выберите раздел в меню слева.")
+    end
     if currentModuleId then
         sidebar:Select(currentModuleId, true)
     end
@@ -629,10 +731,6 @@ function ns.ShowModule(name)
     if not module then
         ns.PrintError("Модуль не найден: " .. tostring(name))
         return
-    end
-    if not ns.Access.Allows(module.requiredLevel or 0) then
-        ns.PrintError("Сервер не подтвердил доступ к этому модулю.")
-        return false
     end
 
     -- An external module owns its real window and selection.
@@ -718,13 +816,13 @@ function ns.ToggleMainFrame()
         -- The launcher restores only embedded pages. Opening an external window
         -- is a separate, explicit action; external modules must not hijack /nn/minimap.
         if last and ns.modules[last] and not ns.modules[last].open
-            and ns.Access.Allows(ns.modules[last].requiredLevel or 0) then
+            and ns.IsModuleVisible(last) then
             ns.ShowModule(last)
             return
         end
         local first
         for id, mod in pairs(ns.modules) do
-            if not mod.open and ns.Access.Allows(mod.requiredLevel or 0)
+            if not mod.open and ns.IsModuleVisible(id)
                 and (not first or (mod.order or 500) < (ns.modules[first].order or 500)) then
                 first = id
             end
@@ -733,14 +831,17 @@ function ns.ToggleMainFrame()
             ns.ShowModule(first)
             return
         end
-        if menuHint then menuHint:Show() end
+        if menuHint then
+            menuHint:SetText("Нет видимых разделов. Включите их в настройках NobleNext: Настройки -> Модификация -> NobleNext.")
+            menuHint:Show()
+        end
     end
     shell:Show()
 end
 
 function ns.ApplyAccessVisibility()
     for id, mod in pairs(ns.modules) do
-        if not ns.Access.Allows(mod.requiredLevel or 0) then
+        if not ns.IsModuleVisible(id) then
             if mod.frame then mod.frame:Hide() end
             if popoutWindows[id] then popoutWindows[id]:Hide() end
             if id == "gobmover" and _G.NobleNextGobMover and _G.NobleNextGobMover.CloseMiniSuite then
@@ -754,6 +855,9 @@ function ns.ApplyAccessVisibility()
     end
     ns._RebuildSidebar()
 end
+
+-- Kept as an alias for callers that prefer the module-oriented name.
+ns.ApplyModuleVisibility = ns.ApplyAccessVisibility
 
 -- Build shell/menu after modules register (same tick end).
 C_Timer.After(0, function()
@@ -774,10 +878,6 @@ function ns.IsAIOReady()
 end
 
 function ns.AIOHandle(handlerName, methodName, ...)
-    if not ns.Access.Allows(1) then
-        ns.PrintError("Сервер не подтвердил доступ к служебным действиям.")
-        return false
-    end
     if type(handlerName) ~= "string" or handlerName == "" then
         ns.PrintError("AIOHandle: пустое имя handler.")
         return false
@@ -792,9 +892,16 @@ function ns.AIOHandle(handlerName, methodName, ...)
         return false
     end
     ns.PrintDebug(string.format("AIO -> %s.%s", handlerName, methodName))
-    local ok, err = pcall(AIO.Handle, handlerName, methodName, ...)
+    -- AIO.Handle returns (msg, sendOk, reason): sendOk is false when the message
+    -- could not leave the client (lockdown, secret name, C_ChatInfo failure).
+    local ok, msgOrErr, sendOk, reason = pcall(AIO.Handle, handlerName, methodName, ...)
     if not ok then
-        ns.PrintError(string.format("AIO %s.%s: %s", handlerName, methodName, tostring(err)))
+        ns.PrintError(string.format("AIO %s.%s: %s", handlerName, methodName, tostring(msgOrErr)))
+        return false
+    end
+    if sendOk == false then
+        ns.PrintError(string.format("AIO %s.%s: сообщение не отправлено (%s)",
+            handlerName, methodName, tostring(reason or msgOrErr or "unknown")))
         return false
     end
     return true
@@ -825,10 +932,6 @@ local function normalizeGmCommand(cmd)
 end
 
 function ns.SendGmWhisper(cmd)
-    if not ns.Access.Allows(1) then
-        ns.PrintError("Сервер не подтвердил доступ к служебным командам.")
-        return false
-    end
     local text = normalizeGmCommand(cmd)
     if not text then return false end
     if not SendChatMessage or not UnitName then
@@ -836,7 +939,8 @@ function ns.SendGmWhisper(cmd)
         return false
     end
     local target = UnitName("player")
-    if not target or target == "" then
+    if issecretvalue and issecretvalue(target) then target = nil end
+    if type(target) ~= "string" or target == "" then
         ns.PrintError("Не удалось определить имя персонажа для whisper.")
         return false
     end
@@ -853,14 +957,18 @@ end
 -- Slash command
 -- ---------------------------------------------------------------------------
 function ns.PrintStatus()
-    local access=ns.Access.GetStatus()
-    ns.Print("Комплект "..tostring(NNL.VERSION).."; доступ: "..access.state
-        .."; GM-уровень: "..tostring(access.level or "неизвестен").."; источник: "..tostring(access.source or "—")
-        .."; причина: "..tostring(access.reason).."; осталось: "..math.ceil(access.expiresIn).." сек.")
+    local access=ns.Access and ns.Access.GetStatus() or {}
+    local visible, total = 0, 0
+    for id in pairs(ns.modules or {}) do
+        total = total + 1
+        if ns.IsModuleVisible(id) then visible = visible + 1 end
+    end
+    ns.Print("Комплект "..tostring(NNL.VERSION).."; доступ: "..tostring(access.state or "open")
+        ..". Права проверяет сервер; видимых разделов: "..visible.." из "..total..".")
     for _,package in ipairs(ns.Extensions and ns.Extensions.GetStatus() or {}) do
         ns.Print(package.name..": "..package.state..(package.reason and (" ("..package.reason..")") or ""))
     end
-    ns.Print("/nn status retry — повторить проверку доступа и загрузку расширений.")
+    ns.Print("Разделы и ГМ-функционал: /nn settings. Расширения: /nn status retry.")
     local launcher = ns.MinimapLauncher
     local button = launcher and launcher.button
     ns.Print("Иконка: " .. (not button and "не создана" or (button:IsShown() and "показана" or "скрыта"))
@@ -873,9 +981,6 @@ local function NobleNextSlashHandler(msg)
     cmd = (cmd or ""):lower()
     rest = rest or ""
     if cmd == "" or cmd == "menu" then
-        if ns.Access.GetLevel()==nil then
-            ns.Print("Служебные разделы ожидают подтверждения уровня. /nn status — состояние проверки.")
-        end
         ns.ToggleMainFrame()
     elseif cmd == "minimap" then
         local launcher = ns.MinimapLauncher
@@ -893,17 +998,12 @@ local function NobleNextSlashHandler(msg)
     elseif cmd == "scale" or cmd == "settings" then
         if ns.OpenUISettings then ns.OpenUISettings() end
     elseif cmd == "status" then
-        if rest:lower()=="retry" then
-            if not ns.Access.Request() then
-                ns.Print("Проверка уже выполняется либо ещё действует интервал повторного запроса (20 сек.).")
-            end
-            if ns.Extensions then ns.Extensions.LoadAllowed() end
+        if rest:lower()=="retry" and ns.Extensions then
+            ns.Extensions.LoadAllowed()
         end
         ns.PrintStatus()
     elseif cmd == "commands" or cmd == "cmds" then
-        if not ns.Access.Allows(2) then
-            ns.PrintError("Справочник мастера требует GM-уровень 2 или выше.")
-        elseif ns.ShowCommandsBrowser then
+        if ns.ShowCommandsBrowser then
             ns.ShowCommandsBrowser(rest)
         else
             ns.PrintError("Браузер команд не загружен (GM/Commands/Browser.lua).")
@@ -919,10 +1019,11 @@ local function NobleNextSlashHandler(msg)
     elseif cmd == "resetlayout" then
         ns.ResetLayout()
     elseif cmd == "help" then
-        ns.Print("Команды: /nn, /nn status, /nn resetlayout, /nn transmog. Служебные разделы открываются по уровню, подтверждённому сервером.")
+        ns.Print("Команды: /nn, /nn status, /nn settings, /nn resetlayout, /nn transmog.")
         ns.Print("Иконка: /nn minimap reset | lock | edit. ЛКМ — быстрые действия. ПКМ — главное окно. Shift+ПКМ — все действия и настройки.")
-        if ns.Access.Allows(1) then ns.Print("ДМ: /nnmaster, /nnarmy, /nnpet, /nnphases") end
-        if ns.Access.Allows(2) then ns.Print("ГМ: /nn commands, /nngobmover, /nngobgroup, /nnnpc, /nnpoi, /nntele, /nnwaypoints") end
+        ns.Print("ДМ: /nnmaster, /nnarmy, /nnpet, /nnphases, /nn commands")
+        ns.Print("ГМ: /nngobmover, /nngobgroup, /nnnpc, /nnpoi, /nntele, /nnwaypoints")
+        ns.Print("Служебные разделы скрыты по умолчанию: Настройки -> Модификация -> NobleNext.")
         ns.Print("Отладка AIO: /nn debug")
     end
 end

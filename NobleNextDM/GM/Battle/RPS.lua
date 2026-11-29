@@ -68,21 +68,12 @@ end
 
 local function Build(parent)
     local panel = CreateFrame("Frame", nil, parent); panel:SetAllPoints(parent)
-    local targetBox = CreateFrame("Frame", nil, panel, "BackdropTemplate")
-    if ns.NNL and ns.NNL.Theme then ns.NNL.Theme.Apply(targetBox, "card") end
+    local targetBox = ns.NNL.Widgets.CreateTargetBanner(panel,
+        {icon=ICONS.target, font="GameFontNormalLarge", titleY=10, rightInset=170})
     targetBox:SetPoint("TOPLEFT", panel, "TOPLEFT", 8, -8)
     targetBox:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -8, -8)
     targetBox:SetHeight(78)
-    local portrait = Icon(targetBox, ICONS.target, 38)
-    portrait:SetPoint("LEFT", targetBox, "LEFT", 10, 0)
-    local targetTitle = targetBox:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    targetTitle:SetPoint("TOPLEFT", targetBox, "TOPLEFT", 58, -10)
-    targetTitle:SetPoint("TOPRIGHT", targetBox, "TOPRIGHT", -170, -10)
-    targetTitle:SetJustifyH("LEFT")
-    local status = ns.CreateNGLabel(targetBox, "")
-    status:SetPoint("TOPLEFT", targetTitle, "BOTTOMLEFT", 0, -3)
-    status:SetPoint("TOPRIGHT", targetTitle, "BOTTOMRIGHT", 0, -3)
-    status:SetJustifyH("LEFT")
+    local portrait, targetTitle, status = targetBox.Icon, targetBox.Title, targetBox.Subtitle
     local function ResourceBar(y)
         local bar = CreateFrame("StatusBar", nil, targetBox)
         bar:SetSize(144, 16)
@@ -127,6 +118,8 @@ local function Build(parent)
     end
     local content = CreateFrame("Frame", nil, scroll); content:SetSize(430, 550); scroll:SetScrollChild(content)
     local fields, statFields, groups = {}, {}, {}
+    local tracker = ns.NNL.Layout.CreateFormTracker()
+    local function NormalizeField(value) return tonumber(value) or value end
     local schema = {
         { "Ресурсы", ICONS.resources, {
             { "curHealth", "Текущие ОЗ", 10 },
@@ -242,19 +235,9 @@ local function Build(parent)
     local refresh = ns.CreateNGButton(statsBox, "Обновить", 110, 26, { variant = "secondary" }); refresh:SetPoint("LEFT", save, "RIGHT", 8, 0)
     local round = ns.CreateNGButton(statsBox, "Новый раунд цели", 160, 26); round:SetPoint("LEFT", refresh, "RIGHT", 8, 0)
     RefreshDraft = function()
-        local changed = false
-        for _, box in pairs(fields) do
-            local value, baseline = box:GetText(), box._rpsBaseline
-            local equal = value == baseline or (tonumber(value) ~= nil and tonumber(value) == tonumber(baseline))
-            local modified = shown ~= nil and baseline ~= nil and not equal
-            changed = changed or modified
-            if box.SetTextColor then
-                if modified then box:SetTextColor(1, 0.85, 0.35, 1)
-                else box:SetTextColor(0.95, 0.90, 0.80, 1) end
-            end
-        end
-        dirty = changed
-        if save.SetActiveState then save:SetActiveState(changed and not pending) end
+        for key, box in pairs(fields) do tracker:Register(key, box, NormalizeField) end
+        dirty = tracker:SyncVisuals()
+        if save.SetActiveState then save:SetActiveState(dirty and not pending) end
         for _, chip in ipairs(chips) do
             if chip.SetActiveState then chip:SetActiveState(chip.field:GetText():lower() == chip.value) end
         end

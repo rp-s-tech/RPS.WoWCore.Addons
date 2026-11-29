@@ -18,16 +18,16 @@ local function insertChatLink(text, link)
     if type(full) ~= "string" or full == "" then
         return false
     end
-    if ChatEdit_InsertLink and ChatEdit_InsertLink(full) then
-        return true
+    -- 12.1.5: ChatEdit_InsertLink / ChatEdit_GetActiveWindow are gone. The
+    -- shared utility activates the native send box (ChatFrameUtil) and fills it.
+    if ns.Util and ns.Util.InsertTextIntoChat then
+        return ns.Util.InsertTextIntoChat(full)
     end
-    local edit = ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow()
-    if edit and edit.InsertLink then
-        edit:InsertLink(full)
-        return true
-    end
-    if edit and edit.SetText then
-        edit:SetText((edit:GetText() or "") .. full)
+    local box = ChatFrame1EditBox
+    if box and box.SetText then
+        if box.Show then box:Show() end
+        box:SetText(full)
+        if box.SetFocus then box:SetFocus() end
         return true
     end
     return false

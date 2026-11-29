@@ -79,7 +79,8 @@ local function beginSearch()
     if not allowed() or pending then return end
     local query = mode == "nearby" and "" or queryText(ui.query:GetText())
     local _, length = query:gsub("[^\128-\191]", "")
-    if mode == "lookup" and (length < 2 or query:find("%c") or query:find("|", 1, true)) then
+    -- Explicit ASCII control range: the C runtime locale may flag 0x98/0xAD inside Cyrillic UTF-8.
+    if mode == "lookup" and (length < 2 or query:find("[\127%z\1-\31]") or query:find("|", 1, true)) then
         setStatus("Введите слова из названия объекта, минимум два символа, без ссылок и переносов строк.")
         return
     end
@@ -116,7 +117,8 @@ end
 
 local function spawn(temporary)
     if not allowed() or pending or not selected then return end
-    local command = (temporary and "gobject add temp " or "gobject add ") .. tostring(selected.entry)
+    -- Spawn actions are native GM commands; keep the canonical leading dot.
+    local command = (temporary and ".gobject add temp " or ".gobject add ") .. tostring(selected.entry)
     if ns.RunGmCommand(command) then
         setStatus("Команда установки отправлена. Подтверждение сервера появится в чате.")
     else

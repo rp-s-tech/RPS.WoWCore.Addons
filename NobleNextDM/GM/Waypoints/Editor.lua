@@ -11,10 +11,7 @@ local function TargetGuid()
     return guid
 end
 
-local function Integer(text, minimum, maximum)
-    local n = tonumber(text)
-    if n and n == math.floor(n) and n >= minimum and n <= maximum then return n end
-end
+local Integer = ns.Util.Integer
 
 local function InitEditor(parent)
     local f = CreateFrame("Frame", nil, parent)
@@ -24,17 +21,18 @@ local function InitEditor(parent)
     local rows, actions = {}, {}
     local request, render
 
-    local banner = CreateFrame("Frame", nil, f, "BackdropTemplate")
+    local banner = ns.NNL.Widgets.CreateTargetBanner(f)
     banner:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -8)
     banner:SetPoint("TOPRIGHT", f, "TOPRIGHT", -12, -8)
     banner:SetHeight(78)
-    ns.NNL.Theme.Apply(banner, "card")
-    local title = ns.CreateNGLabel(banner, "")
+    local title = banner.Title
+    title:ClearAllPoints()
     title:SetPoint("TOPLEFT", banner, "TOPLEFT", 10, -6)
     title:SetPoint("TOPRIGHT", banner, "TOPRIGHT", -10, -6)
     title:SetJustifyH("LEFT")
     title:SetWordWrap(false)
-    local guid = ns.CreateNGLabel(banner, "")
+    local guid = banner.Subtitle
+    guid:ClearAllPoints()
     guid:SetPoint("TOPLEFT", banner, "TOPLEFT", 10, -24)
     guid:SetPoint("TOPRIGHT", banner, "TOPRIGHT", -10, -24)
     guid:SetJustifyH("LEFT")

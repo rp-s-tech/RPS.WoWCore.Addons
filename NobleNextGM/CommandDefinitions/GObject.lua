@@ -8,6 +8,13 @@
 
 local _, ns = ...
 
+-- Catalog reflects the commands registered by RPS.WoWCore. `.gobject pick` and
+-- `.gobject replace[ radius]` come from the Epsilon-era command set and are NOT
+-- registered by cs_gobject.cpp / custom_*.cpp in this server tree; they stay in
+-- the reference list as planned/non-executable entries so the browser never
+-- advertises them as runnable.
+
+
 local function withGobAlias(pathTokens, extraAliases)
     local alias = { "gob" }
     for i = 2, #pathTokens do
@@ -144,7 +151,8 @@ ns.CommandDefinitions.RegisterMany({
         console = false,
         responseMode = "system",
         examples = { ".gobject pick", ".gobject pick 185519 20", ".gobject pick 185519 20 --live" },
-        executable = true,
+        -- Epsilon-era command; cs_gobject.cpp in RPS.WoWCore does not register it.
+        executable = false,
     },
     {
         path = { "gobject", "target" },
@@ -302,7 +310,8 @@ ns.CommandDefinitions.RegisterMany({
         console = false,
         responseMode = "system",
         examples = { ".gobject replace radius 100 200", ".gobject replace radius 100 200 8 confirm" },
-        executable = true,
+        -- Epsilon-era command; cs_gobject.cpp in RPS.WoWCore does not register it.
+        executable = false,
     },
     {
         path = { "gobject", "replace" },
@@ -318,7 +327,8 @@ ns.CommandDefinitions.RegisterMany({
         console = false,
         responseMode = "system",
         examples = { ".gobject replace 12345 185519" },
-        executable = true,
+        -- Epsilon-era command; cs_gobject.cpp in RPS.WoWCore does not register it.
+        executable = false,
     },
     {
         path = { "gobject", "visibility" },

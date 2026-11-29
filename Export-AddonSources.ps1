@@ -5,14 +5,18 @@ Creates a compact ZIP of addon source files for code review and AI analysis.
 .DESCRIPTION
 Includes only Lua, XML and TOC files. Excludes hidden/service directories,
 tests, tools, caches, generated archives, binary assets and symbolic links.
-NobleNextDB is a large data catalog and is excluded from automatic selection.
+NobleNextDB is a large data catalog, and MogIt/HereBeDragons are pristine
+upstream originals that are not owned by NobleNext; all three are excluded from
+automatic selection. Pass -Addon explicitly to include one of them anyway.
 This is a source review archive, not an installable addon distribution.
 .EXAMPLE
 .\Export-AddonSources.ps1
 .EXAMPLE
-.\Export-AddonSources.ps1 -Addon NobleNextLib,NobleNext,NobleNextDM,NobleNextGM
+.\Export-AddonSources.ps1 -Addon NobleNextLib,NobleNext,NobleNextDM,NobleNextGM,NobleNext_Compat
 .EXAMPLE
 .\Export-AddonSources.ps1 -Addon NobleNextDB -OutputPath D:\Exports\catalog.zip
+.EXAMPLE
+.\Export-AddonSources.ps1 -Addon MogIt -OutputPath D:\Exports\mogit-upstream.zip
 #>
 [CmdletBinding()]
 param(
@@ -36,6 +40,9 @@ $excludedDirectories = @(
     'build', 'dist', 'coverage', 'htmlcov', 'archives', 'backups'
 )
 $extensions = @('.lua', '.xml', '.toc')
+# Large generated catalog plus pristine upstream originals: never auto-selected.
+# They remain available through an explicit -Addon request.
+$automaticExclusions = @('NobleNextDB', 'MogIt', 'HereBeDragons')
 
 function Test-SourceDirectory($Directory) {
     return -not ($Directory.Attributes -band [IO.FileAttributes]::ReparsePoint) `
@@ -46,7 +53,7 @@ function Test-SourceDirectory($Directory) {
 if (-not $Addon) {
     $Addon = @(Get-ChildItem -LiteralPath $sourcePath -Directory -Force |
         Where-Object {
-            (Test-SourceDirectory $_) -and $_.Name -ne 'NobleNextDB' -and
+            (Test-SourceDirectory $_) -and $_.Name -notin $automaticExclusions -and
             @(Get-ChildItem -LiteralPath $_.FullName -File -Filter '*.toc').Count -gt 0
         } | Select-Object -ExpandProperty Name)
 }

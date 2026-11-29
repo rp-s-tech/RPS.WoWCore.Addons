@@ -59,3 +59,35 @@ function Widgets.CreateSectionLegacy(parent, titleText, width, height)
         divider = false,
     })
 end
+
+function Widgets.CreateTargetBanner(parent, options)
+    options = options or {}
+    local banner = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+    banner:SetHeight(options.height or 78)
+    if Theme.Apply then Theme.Apply(banner, options.style or "card") end
+    local padding = options.padding or 10
+    local left = padding
+    if options.icon then
+        local icon = banner:CreateTexture(nil, "ARTWORK")
+        icon:SetSize(options.iconSize or 38, options.iconSize or 38)
+        icon:SetTexture(options.icon)
+        icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        icon:SetPoint("LEFT", banner, "LEFT", padding, 0)
+        banner.Icon, left = icon, padding + (options.iconSize or 38) + 10
+    end
+    local title = banner:CreateFontString(nil, "OVERLAY", options.font or "GameFontHighlight")
+    title:SetPoint("TOPLEFT", banner, "TOPLEFT", left, -(options.titleY or 6))
+    title:SetPoint("TOPRIGHT", banner, "TOPRIGHT", -(options.rightInset or padding), -(options.titleY or 6))
+    title:SetJustifyH("LEFT")
+    if title.SetWordWrap then title:SetWordWrap(false) end
+    banner.Title = title
+    if options.subtitle ~= false then
+        local subtitle = banner:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        subtitle:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -3)
+        subtitle:SetPoint("TOPRIGHT", title, "BOTTOMRIGHT", 0, -3)
+        subtitle:SetJustifyH("LEFT")
+        if subtitle.SetWordWrap then subtitle:SetWordWrap(false) end
+        banner.Subtitle = subtitle
+    end
+    return banner
+end

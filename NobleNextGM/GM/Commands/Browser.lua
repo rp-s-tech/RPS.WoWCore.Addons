@@ -123,11 +123,12 @@ local function executeDef(def)
     local format = ns.CommandDefinitions and ns.CommandDefinitions.Format
     local ok, formatted = false, nil
     if type(format) == "function" then ok, formatted = pcall(format, def, {}) end
-    local cmd = ok and type(formatted) == "string" and trim(formatted):gsub("^%.", "") or ""
-    if cmd == "" then
+    local body = ok and type(formatted) == "string" and trim(formatted):gsub("^[%./]+", "") or ""
+    if body == "" then
         ns.PrintError("Не удалось собрать команду. Используйте «Вставить шаблон» и заполните аргументы.")
         return false
     end
+    local cmd = "." .. body
     local sent
     if ns.EnqueueCommand then
         sent = ns.EnqueueCommand(cmd, { tag = "cmdbrowser:exec", requiredLevel = def.requiredLevel })
@@ -139,7 +140,7 @@ local function executeDef(def)
     end
     if not sent then return false end
     if ns.Print then
-        ns.Print("Отправлено: ." .. cmd)
+        ns.Print("Отправлено: " .. cmd)
     end
     return true
 end
@@ -442,20 +443,36 @@ local function InitCommandsModule(parent)
     return f
 end
 
+-- NobleNext_Core keeps modules keyed by stable id ("commands"); the title is
+-- only a legacy lookup in ns.modulesByTitle. Never index ns.modules by title.
+local MODULE_ID = "commands"
+
+local function GetCommandsModule()
+    if ns.modules and ns.modules[MODULE_ID] then
+        return ns.modules[MODULE_ID]
+    end
+    local id = ns.modulesByTitle and ns.modulesByTitle[MODULE_NAME]
+    if id and ns.modules then
+        return ns.modules[id]
+    end
+    return nil
+end
+
 function ns.ShowCommandsBrowser(search)
     if not allowed() then return false end
     search = trim(search)
-    local module = ns.modules[MODULE_NAME]
+    local module = GetCommandsModule()
     if module and module.frame and Ui.SearchBox then
         if search ~= "" then
             Ui.SearchBox:SetText(search)
         end
         ns.ShowModule(MODULE_NAME)
         refreshList(Ui.SearchBox:GetText())
-        return
+        return true
     end
     Ui._pendingFilter = (search ~= "") and search or nil
     ns.ShowModule(MODULE_NAME)
+    return true
 end
 
 ns.RegisterModule(MODULE_NAME, InitCommandsModule, "Справочник GM-команд (gobject/lookup/npc/poi/tele/...)")

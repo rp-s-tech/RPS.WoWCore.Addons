@@ -18,7 +18,13 @@ local BTN = {
 }
 
 local function SendCmd(cmd, tag)
-    cmd = tostring(cmd or ""):gsub("^%.", "")
+    -- Chat-action callbacks send the same canonical dotted server commands as
+    -- the NPC panel. Never trim the dot here: a caller may dispatch through
+    -- EnqueueCommand directly and must not rely on transport normalization.
+    cmd = tostring(cmd or "")
+    if cmd == "" then
+        return
+    end
     if ns.EnqueueCommand then
         ns.EnqueueCommand(cmd, { tag = tag or "npcchat" })
     elseif ns.RunGmCommand then
@@ -130,7 +136,7 @@ local function ConfirmNpcDelete(guid)
         button1 = DELETE or YES,
         button2 = CANCEL or NO,
         OnAccept = function()
-            local cmd = FormatCmd("npc delete", { guid = guid, [1] = guid }, "npc delete " .. guid)
+            local cmd = FormatCmd("npc delete", { guid = guid, [1] = guid }, ".npc delete " .. guid)
             SendCmd(cmd, "npcchat:del")
         end,
         timeout = 0,
@@ -153,7 +159,7 @@ local function HandleNpcAction(action, guid, entry)
 
     if action == "add" then
         if entry then
-            local cmd = FormatCmd("npc add", { entry = entry, [1] = entry }, "npc add " .. entry)
+            local cmd = FormatCmd("npc add", { entry = entry, [1] = entry }, ".npc add " .. entry)
             SendCmd(cmd, "npcchat:add")
             if ns.SelectionContext then
                 ns.SelectionContext.SetNpc(nil, entry, nil)
@@ -178,7 +184,7 @@ local function HandleNpcAction(action, guid, entry)
     end
 
     if action == "move" then
-        local cmd = FormatCmd("npc move", { guid = guid, [1] = guid }, "npc move " .. guid)
+        local cmd = FormatCmd("npc move", { guid = guid, [1] = guid }, ".npc move " .. guid)
         SendCmd(cmd, "npcchat:move")
         if ns.SelectionContext then
             ns.SelectionContext.SetNpc(guid, entry, nil)
@@ -187,7 +193,7 @@ local function HandleNpcAction(action, guid, entry)
     end
 
     if action == "go" then
-        local cmd = FormatCmd("go creature", { creature = guid, [1] = guid }, "go creature " .. guid)
+        local cmd = FormatCmd("go creature", { creature = guid, [1] = guid }, ".go creature " .. guid)
         SendCmd(cmd, "npcchat:go")
         return
     end
@@ -202,7 +208,7 @@ local function HandleNpcAction(action, guid, entry)
         if ns.SelectionContext then
             ns.SelectionContext.SetNpc(guid, entry, nil)
         end
-        SendCmd(FormatCmd("npc info", {}, "npc info"), "npcchat:info")
+        SendCmd(FormatCmd("npc info", {}, ".npc info"), "npcchat:info")
         return
     end
 end

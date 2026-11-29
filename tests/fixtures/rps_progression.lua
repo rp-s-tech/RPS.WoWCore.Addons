@@ -1,3 +1,16 @@
+local function LoadFormLibrary(ns)
+    ns.NNL = ns.NNL or {}
+    ns.NNL.Layout, ns.NNL.Theme = {}, ns.NNL.Theme or {}
+    ns.NNL.Widgets = ns.NNL.Widgets or {}
+    ns.NNL.Theme.Apply = ns.NNL.Theme.Apply or function() end
+    local previous = LibStub
+    LibStub = function() return ns.NNL end
+    assert(loadfile(ROOT.."/Addons/NobleNextLib/Layout/Layout.lua"))()
+    local section = ns.NNL.Widgets.CreateSection
+    assert(loadfile(ROOT.."/Addons/NobleNextLib/Widgets/Section.lua"))()
+    ns.NNL.Widgets.CreateSection = section
+    LibStub = previous
+end
 -- R04: native levels/XP (D01/D02). Server: real Init + 06 with a native GiveXP double that calls the MAP hooks.
 -- Client: RPSClient + Progression module + DM «Бой 3d6» XP control.
 local cases = {}
@@ -663,6 +676,7 @@ end
 function cases.client_dm()
     local C = Client()
     local H, R, ns = C.H, C.R, C.ns
+    LoadFormLibrary(ns)
     assert(loadfile(ROOT .. "/Addons/NobleNextDM/GM/Battle/RPS.lua"))("NobleNextDM", ns)
     local panel = assert(C.modules["Бой 3d6"])(C.Frame("Frame"))
     local grant, amount, reason
@@ -721,6 +735,7 @@ function cases.client_pending_reload()
     local C = Client()
     local target="Player-1-0000000B"
     NobleNextCharDB={rpsPendingXpGrant={id="saved-request",args={target,15,"Квест","saved-request"},name="Игрок"}}
+    LoadFormLibrary(C.ns)
     assert(loadfile(ROOT.."/Addons/NobleNextDM/GM/Battle/RPS.lua"))("NobleNextDM",C.ns)
     local panel=assert(C.modules["Бой 3d6"])(C.Frame("Frame"))
     local watch

@@ -11,10 +11,21 @@ local inventorySlot = C_PaperDollInfo and C_PaperDollInfo.GetInventorySlotInfo o
 local pending
 local sequence = 0
 local function request(command, done)
+    -- 12.1.5: UnitName("player") can be a secret value while the unit identity
+    -- is restricted. C_ChatInfo.SendAddonMessage declares SecretArguments =
+    -- "NotAllowed", so guard before creating the token and fail without sending.
+    local playerName = UnitName and UnitName("player")
+    if issecretvalue and issecretvalue(playerName) then
+        playerName = nil
+    end
+    if type(playerName) ~= "string" or playerName == "" then
+        done(nil, "Имя игрока недоступно.")
+        return
+    end
     sequence = (sequence + 1) % 4096
     local token = { echo = ("~%03x"):format(sequence), lines = {}, done = done }
     pending = token
-    local ok, result = pcall(C_ChatInfo.SendAddonMessage, "TrinityCore", "i" .. token.echo .. command, "WHISPER", UnitName("player"))
+    local ok, result = pcall(C_ChatInfo.SendAddonMessage, "TrinityCore", "i" .. token.echo .. command, "WHISPER", playerName)
     if not ok or result == false or (type(result) == "number" and result ~= 0) then
         pending = nil
         done(nil, "Команда не отправлена.")
@@ -90,6 +101,18 @@ local clothingSlots = {chest = "ChestSlot", shirt = "ShirtSlot", waist = "WaistS
 -- The UI lists slots around the model. Dress the underlayers before the pieces covering them.
 local slotByKey = {}
 for _, slot in ipairs(slots) do slotByKey[slot[1]] = slot end
+local wardrobeWear
+function ns.WearDisplayItem(key, item, variant)
+    local slot = slotByKey[key]
+    if not slot or type(item) ~= "number" or item < 1 or item > 4294967295 or item % 1 ~= 0
+        or type(variant) ~= "number" or variant < 0 or variant > 65535 or variant % 1 ~= 0 then return false end
+    if wardrobeWear then return wardrobeWear(key, item, variant, slot[2]) end
+    if pending then ns.Print("Дождитесь ответа сервера по экипировке."); return false end
+    request(("display %s %d v%d"):format(key, item, variant), function(lines, err)
+        ns.Print(err or (lines and lines[1]) or ("Надето: " .. slot[2] .. " (" .. item .. ":" .. variant .. ")."))
+    end)
+    return true
+end
 local dressOrder = {"shirt", "legs", "chest", "feet", "tabard", "waist", "wrists", "hands",
     "back", "head", "shoulders", "mainhand", "offhand"}
 
@@ -125,8 +148,8 @@ local function previewSource(value, slotID, secondary, savedSource)
         return base and base.appearanceID
     end
     if matchesSource(savedSource, id, variant) then return savedSource end
-    if variant and MogIt and MogIt.GetNobleNextSourceID then
-        local source = MogIt:GetNobleNextSourceID(id, variant)
+    if variant and ns.MogItBridge then
+        local source = ns.MogItBridge:GetSourceID(id, variant)
         if source then return source end
     end
     local equipped = equippedTransmog(slotID)
@@ -278,12 +301,7 @@ function ns.CreateDisplayWardrobe(frame)
     local field = widgets.CreateEditBox(inspector, {width=220})
     field:SetPoint("TOPLEFT", 12, -150)
     field:SetMaxLetters(22)
-    field:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("ID предмета или ID:вариант")
-        GameTooltip:Show()
-    end)
-    field:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    widgets.SetTooltip(field, "ID предмета или ID:вариант", nil, "ANCHOR_TOP")
 
     local draft, buttons = {}, {}
     local current, selected, busy, revision = nil, nil, false, 0
@@ -348,16 +366,33 @@ function ns.CreateDisplayWardrobe(frame)
     -- Render the same complete snapshot on the main model, the outfit tiles
     -- and recycled MogIt cards. The card override never changes the draft.
     local picker, retryTimer, retryData
-    local needsData, retryCount = false, 0
-    local function dataPending()
-        needsData = true
-        if not retryTimer and retryCount < 4 then
-            retryTimer = C_Timer.NewTimer(0.15 * 2^retryCount, retryData)
-        end
-        return nil
-    end
-    local function dressPreview(target, gear, overrides)
+    local projections = setmetatable({}, {__mode="k"})
+    local retryModels = setmetatable({}, {__mode="k"})
+    local function dressPreview(target, gear, overrides, managed)
         if not current then return false end
+        if target.IsVisible and not target:IsVisible() or target.IsGeoReady and not target:IsGeoReady() then
+            target._nnDressSignature = nil
+            target._nnDressResult = nil
+            target._nnPendingProjection = true
+            return nil
+        end
+        local parts = {}
+        for _, slot in ipairs(slots) do
+            local key = slot[1]
+            local value = gear[key]
+            if value == nil then value = current[key] end
+            parts[#parts+1] = key .. "=" .. tostring(value) .. ":" ..
+                tostring(gear.previewSources and gear.previewSources[key]) .. ":" .. tostring(overrides and overrides[key])
+        end
+        local signature = table.concat(parts, ";")
+        local state = projections[target]
+        if state and state.signature == signature and target._nnDressSignature == signature then return target._nnDressResult end
+        if not state or state.signature ~= signature or target._nnDressSignature ~= signature and not state.retrying then
+            state = {signature=signature, retries=0}
+            projections[target] = state
+        end
+        state.gear, state.overrides, state.items, state.managed = gear, overrides, {}, managed
+        state.pending = false
         local function entry(key)
             local source = overrides and overrides[key]
             if not source and overrides and key == "lshoulder" and gear.lshoulder == gear.shoulders then
@@ -372,6 +407,22 @@ function ns.CreateDisplayWardrobe(frame)
             if v == nil then v = current[key] end
             return slotValue(key, v), gear.previewSources and gear.previewSources[key]
         end
+        local function waiting(value, source, key)
+            local id = appearance(value)
+            if not id and source then
+                local info = C_TransmogCollection.GetSourceInfo(source)
+                id = info and info.itemID
+            end
+            if id and id > 0 then state.items[id] = true end
+            local native = key and clothingSlots[key] and nativeClothingSlot(value)
+            local targetSlot = key and inventorySlot(slotByKey[key][3])
+            if native and inventorySlot(clothingSlots[native]) ~= targetSlot then
+                local primary = source or previewSource(value, targetSlot, false)
+                local alias = primary and fittedSource(primary, targetSlot)
+                local info = alias and C_TransmogCollection.GetSourceInfo(alias)
+                if info then state.items[info.itemID] = true end
+            end
+        end
         target:Undress()
         local missing, loading = false, false
         local left, leftSource = entry("lshoulder")
@@ -382,7 +433,11 @@ function ns.CreateDisplayWardrobe(frame)
                 ok = drawSlot(target, key, v, source, left, leftSource)
             end
             if not ok then
-                if ok == nil then loading = true else missing = true end
+                if ok == nil then
+                    loading = true
+                    waiting(v, source, key)
+                    if key == "shoulders" then waiting(left, leftSource) end
+                else missing = true end
                 -- Keep the previous layer when a pending/rejected item cannot be drawn.
                 local baseline = overrides and gear or current
                 if v ~= baseline[key] or key == "shoulders" and left ~= baseline.lshoulder then
@@ -392,8 +447,12 @@ function ns.CreateDisplayWardrobe(frame)
                 end
             end
         end
-        if loading then return dataPending() end
-        return not missing
+        state.pending = loading and state.retries == 0
+        target._nnPendingProjection = state.pending
+        local result = not missing and not loading
+        if state.pending then result = nil end
+        target._nnDressSignature, target._nnDressResult = signature, result
+        return result
     end
     local function paintDraft()
         if current and model:IsVisible() then
@@ -403,36 +462,58 @@ function ns.CreateDisplayWardrobe(frame)
     end
     retryData = function()
         if retryTimer then retryTimer:Cancel(); retryTimer = nil end
-        if not needsData or not frame:IsVisible() then return end
-        needsData = false
-        retryCount = retryCount + 1
-        paintDraft()
+        local ready = retryModels
+        retryModels = setmetatable({}, {__mode="k"})
+        if not frame:IsVisible() then return end
+        local changed = {}
+        for target, state in pairs(ready) do
+            if projections[target] == state and state.pending and state.retries == 0
+                and target._nnDressSignature == state.signature and (not target.IsVisible or target:IsVisible()) then
+                state.retries, state.retrying = 1, true
+                target._nnDressSignature = nil
+                if not state.managed then dressPreview(target, state.gear, state.overrides) end
+                changed[target] = true
+            end
+        end
+        if changed[model] then paintDraft() end
         if picker then picker:Repaint() end
-        if MogIt and MogIt.RefreshNobleNextCatalog then MogIt:RefreshNobleNextCatalog() end
-        if not needsData then retryCount = 0 end
+        if ns.MogItBridge and next(changed) then ns.MogItBridge:Refresh(true, changed) end
+        for target in pairs(changed) do
+            local state = projections[target]
+            if state then state.retrying = nil end
+        end
     end
     frame:RegisterEvent("ITEM_DATA_LOAD_RESULT")
-    frame:RegisterEvent("TRANSMOG_COLLECTION_ITEM_UPDATE")
+    frame:RegisterEvent("GET_ITEM_INFO_RECEIVED")
     frame:HookScript("OnEvent", function(_, event, itemID, success)
-        if event == "ITEM_DATA_LOAD_RESULT" and itemID and pendingItemNames[itemID] == true then
+        if (event ~= "ITEM_DATA_LOAD_RESULT" and event ~= "GET_ITEM_INFO_RECEIVED") or not itemID then return end
+        if pendingItemNames[itemID] == true then
             pendingItemNames[itemID] = success and "loaded" or "failed"
             if frame:IsVisible() and appearance(draft[active[1]]) == itemID then updateInspector() end
         end
-        if needsData and not retryTimer and frame:IsVisible() then
-            retryCount = 0
-            dataPending()
+        if not frame:IsVisible() then return end
+        local failed = {}
+        for target, state in pairs(projections) do
+            if state.pending and state.retries == 0 and state.items[itemID]
+                and target._nnDressSignature == state.signature and (not target.IsVisible or target:IsVisible()) then
+                if success == false then
+                    state.pending = false
+                    target._nnPendingProjection, target._nnDressResult = false, false
+                    retryModels[target] = nil
+                    failed[target] = true
+                elseif success == true then retryModels[target] = state end
+            end
         end
+        if next(retryModels) and not retryTimer then retryTimer = C_Timer.NewTimer(0.4, retryData) end
+        if ns.MogItBridge and next(failed) then ns.MogItBridge:Refresh(true, failed) end
     end)
-    local awaitingDraftModel
-    model:SetScript("OnModelLoaded", function()
-        if awaitingDraftModel then
-            awaitingDraftModel = false
-            paintDraft()
-        end
-    end)
+    local function draftModelReady()
+        paintDraft()
+    end
+    local requestDraftModel = widgets.BindModelReady(model, draftModelReady)
     local previewTimer
     local function schedulePreview()
-        retryCount = 0
+        model._nnDressSignature = nil
         if previewTimer then previewTimer:Cancel() end
         previewTimer = C_Timer.NewTimer(0.12, function()
             previewTimer = nil
@@ -451,15 +532,14 @@ function ns.CreateDisplayWardrobe(frame)
                 model:SetShown(changed)
                 if changed then
                     if switching then
-                        awaitingDraftModel = true
                         model:RefreshUnit()
+                        requestDraftModel()
                     end
                     paintDraft()
                 else
-                    awaitingDraftModel = false
                     wornModel:RefreshUnit()
                 end
-                if MogIt and MogIt.RefreshNobleNextCatalog then MogIt:RefreshNobleNextCatalog() end
+                if ns.MogItBridge then ns.MogItBridge:Refresh() end
             end
         end)
     end
@@ -477,10 +557,11 @@ function ns.CreateDisplayWardrobe(frame)
         local changed = current and draft[slot[1]] ~= current[slot[1]]
         b.border:SetVertexColor(1, changed and 0.78 or 1, changed and 0.25 or 1)
         b.changed:SetShown(current and draft[slot[1]] ~= current[slot[1]] or false)
+        widgets.SetTooltip(b, slot[2], draft[slot[1]] or "Ячейка пуста")
     end
     local function closeCatalog()
         revision = revision + 1
-        if MogIt and MogIt.CloseNobleNextCatalog then MogIt:CloseNobleNextCatalog() end
+        if ns.MogItBridge then ns.MogItBridge:Close() end
     end
     local function selectSlot(slot)
         field:ClearFocus()
@@ -497,8 +578,9 @@ function ns.CreateDisplayWardrobe(frame)
         field:SetEnabled(editable)
         hideButton:SetEnabledEx(editable and active[1] ~= "mainhand" and active[1] ~= "offhand")
         resetButton:SetEnabledEx(editable)
-        catalog:SetEnabledEx(editable and MogIt and MogIt.OpenNobleNextCatalog ~= nil,
-            not value and "Сначала наденьте предмет в эту ячейку." or "Для выбора из каталога включите MogIt.")
+        local available, reason = false, "Для выбора из каталога включите MogIt."
+        if ns.MogItBridge then available, reason = ns.MogItBridge:IsAvailable() end
+        catalog:SetEnabledEx(editable and available, not value and "Сначала наденьте предмет в эту ячейку." or reason)
     end
     for i, slot in ipairs(slots) do
         local b = CreateFrame("Button", nil, scene)
@@ -531,13 +613,6 @@ function ns.CreateDisplayWardrobe(frame)
         updateIcon(slot)
         b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
         b:SetScript("OnClick", function() if not busy then selectSlot(slot) end end)
-        b:SetScript("OnEnter", function(self)
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText(slot[2])
-            GameTooltip:AddLine(draft[slot[1]] or "Ячейка пуста", 1, 1, 1)
-            GameTooltip:Show()
-        end)
-        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
     end
     local function setDraft(value, key)
         key = key or active[1]
@@ -562,18 +637,21 @@ function ns.CreateDisplayWardrobe(frame)
     end
     hideButton = button(inspector, "Скрыть", 12, -180, 106, function() choose("-1") end, "subtle")
     resetButton = button(inspector, "Сбросить", 124, -180, 108, function() choose("0") end, "subtle")
+    local apply
     catalog = button(inspector, "Каталог MogIt", 12, -210, 220, function()
         if busy or not current or not current[active[1]] then return end
-        if not MogIt or not MogIt.OpenNobleNextCatalog then return end
+        if not ns.MogItBridge or not ns.MogItBridge:IsAvailable() then return end
         revision = revision + 1
         local openedAt = revision
-        local opened = MogIt:OpenNobleNextCatalog(active[1], function(item, variant)
+        local opened = ns.MogItBridge:Open(active[1], function(item, variant)
             if revision == openedAt and frame:IsVisible() then choose(item .. ":" .. variant) end
         end, function(cardModel, sourceID, overrides)
             if revision ~= openedAt or not current then return false end
             if sourceID then overrides = { [active[1]] = sourceID } end
-            return dressPreview(cardModel, draft, overrides)
-        end)
+            return dressPreview(cardModel, draft, overrides, true)
+        end, {label=active[2], apply=function() if apply then apply() end end,
+            isDraft=function(item, variant) return draft[active[1]] == item .. ":" .. variant end,
+            owner=ns._shell and ns._shell.frame})
         SetNote(opened and "Alt + ЛКМ по предмету в MogIt — примерить вариант." or "Для этой ячейки каталог недоступен.")
     end, "primary")
     catalog:SetHeight(28)
@@ -625,15 +703,8 @@ function ns.CreateDisplayWardrobe(frame)
             if wornSlot and wornSlot ~= "" and not err then updateDraftPresentation() end
         end)
     end
-    -- MogIt calls this when the wardrobe has been initialized. Before that it uses
-    -- the same native command directly, without creating or opening this panel.
-    function ns.WearDisplayItem(key, item, variant)
-        local slotLabel
-        for _, slot in ipairs(slots) do
-            if slot[1] == key then slotLabel = slot[2]; break end
-        end
-        if not slotLabel or type(item) ~= "number" or item < 1 or item > 4294967295 or item % 1 ~= 0
-            or type(variant) ~= "number" or variant < 0 or variant > 65535 or variant % 1 ~= 0 then return false end
+    -- Once the panel exists, wear keeps unrelated draft slots and refreshes its snapshot.
+    wardrobeWear = function(key, item, variant, slotLabel)
         if busy then ns.Print("Дождитесь ответа сервера по экипировке."); return false end
         busy = true
         if updateDraftPresentation then updateDraftPresentation() end
@@ -650,7 +721,7 @@ function ns.CreateDisplayWardrobe(frame)
         end)
         return true
     end
-    local function apply()
+    apply = function()
         if busy or not current then return end
         local changes, primaryChanged = {}, false
         for _, slot in ipairs(slots) do
@@ -673,7 +744,7 @@ function ns.CreateDisplayWardrobe(frame)
         local function nextSlot(i)
             local change = changes[i]
             if not change then refresh("Облик обновлён по данным сервера."); return end
-            SetNote("Применение: " .. change[3])
+            SetNote("Применение образа: осталось " .. (#changes - i + 1) .. " ячеек. " .. change[3])
             request("display " .. change[1] .. " " .. change[2], function(lines, err)
                 if err or lines[1] then
                     refresh(change[3] .. " — " .. (err or lines[1]), nil, true); return
@@ -710,12 +781,7 @@ function ns.CreateDisplayWardrobe(frame)
     placeholder:SetPoint("LEFT", 6, 0)
     placeholder:SetText("Название наряда")
     nameBox:HookScript("OnTextChanged", function(self) placeholder:SetShown(self:GetText() == "") end)
-    nameBox:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Название наряда")
-        GameTooltip:Show()
-    end)
-    nameBox:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    widgets.SetTooltip(nameBox, "Название наряда", nil, "ANCHOR_TOP")
     picker = ns.CreateDisplayOutfitPicker(frame, outfits, function(name)
         if busy or not current or not outfits[name] then return false end
         selected = name
@@ -745,7 +811,8 @@ function ns.CreateDisplayWardrobe(frame)
             name = "Наряд #" .. number
             nameBox:SetText(name)
         end
-        if name:find("[|%c]") then SetNote("Введите название наряда."); return end
+        -- Explicit ASCII control range: the C runtime locale may flag 0x98/0xAD inside Cyrillic UTF-8.
+        if name:find("[\127|%z\1-\31]") then SetNote("Введите название наряда."); return end
         busy = true
         if updateDraftPresentation then updateDraftPresentation() end
         readGear(function(gear, err)
@@ -831,7 +898,7 @@ function ns.CreateDisplayWardrobe(frame)
     frame:HookScript("OnHide", function()
         if pulse then pulse:Stop() end
         closeCatalog()
-        needsData, retryCount = false, 0
+        retryModels = setmetatable({}, {__mode="k"})
         if retryTimer then retryTimer:Cancel(); retryTimer = nil end
     end)
     frame:HookScript("OnShow", function()

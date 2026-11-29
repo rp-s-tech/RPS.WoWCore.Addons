@@ -70,9 +70,7 @@ local VERB_LABELS = {
     reload = "Перезагрузка кеша",
 }
 
-local function Trim(v)
-    return tostring(v or ""):match("^%s*(.-)%s*$")
-end
+local Trim = ns.Util.Trim
 
 local function PositiveGuid(v)
     return ns.Util.SpawnId(type(v) == "string" and Trim(v) or v)
@@ -103,7 +101,7 @@ local function SetStatus(text, level)
 end
 
 local function TryGobMoverGuid()
-    local mover = _G.NobleNextGobMover or _G.NobleNextGoMover
+    local mover = _G.NobleNextGobMover
     if mover and type(mover.GetTarget) == "function" then
         return PositiveGuid(mover.GetTarget())
     end
@@ -703,17 +701,8 @@ local function MakeBtn(parent, text, width, verb, onClick)
         if btn.SetMotionScriptsWhileDisabled then
             btn:SetMotionScriptsWhileDisabled(true)
         end
-        btn:SetScript("OnEnter", function(self)
-            if self:IsEnabled() then
-                return
-            end
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:AddLine("Действие недоступно", 1, 0.35, 0.35)
-            GameTooltip:AddLine(self.disabledReason or "Проверьте активный контекст.", 0.8, 0.8, 0.8, true)
-            GameTooltip:Show()
-        end)
-        btn:SetScript("OnLeave", function()
-            GameTooltip:Hide()
+        NNL.Widgets.SetTooltip(btn, function(self)
+            if not self:IsEnabled() then return "Действие недоступно", self.disabledReason or "Проверьте активный контекст." end
         end)
     end
     btn:SetScript("OnClick", onClick)
@@ -793,17 +782,19 @@ function Panel.Init(parent)
         return tf
     end
 
-    Ui.contextFrame = ns.CreateNGSection(f, nil, nil, 66)
+    Ui.contextFrame = NNL.Widgets.CreateTargetBanner(f, {height=66})
     Ui.contextFrame:SetPoint("TOPLEFT", f, "TOPLEFT", 10, -6)
     Ui.contextFrame:SetPoint("TOPRIGHT", f, "TOPRIGHT", -10, -6)
     Ui.contextFrame:SetHeight(66)
 
-    Ui.contextGroupText = Ui.contextFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    Ui.contextGroupText = Ui.contextFrame.Title
+    Ui.contextGroupText:ClearAllPoints()
     Ui.contextGroupText:SetPoint("TOPLEFT", Ui.contextFrame, "TOPLEFT", 12, -14)
     Ui.contextGroupText:SetPoint("TOPRIGHT", Ui.contextFrame, "TOPRIGHT", -12, -14)
     Ui.contextGroupText:SetJustifyH("LEFT")
 
-    Ui.contextObjectText = Ui.contextFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    Ui.contextObjectText = Ui.contextFrame.Subtitle
+    Ui.contextObjectText:ClearAllPoints()
     Ui.contextObjectText:SetPoint("TOPLEFT", Ui.contextFrame, "TOPLEFT", 12, -40)
     Ui.contextObjectText:SetPoint("TOPRIGHT", Ui.contextFrame, "TOPRIGHT", -12, -40)
     Ui.contextObjectText:SetJustifyH("LEFT")
@@ -1624,10 +1615,8 @@ function Panel.Init(parent)
             dlg.title:SetText(string.format("Состав: %s «%s»", key, name))
         end
         if dlg.publicDD and info then
-            local v = info.isPublic and "1" or "0"
-            dlg.publicValue = v
-            UIDropDownMenu_SetSelectedValue(dlg.publicDD, v)
-            UIDropDownMenu_SetText(dlg.publicDD, info.isPublic and "Публичный" or "Приватный")
+            dlg.publicValue = info.isPublic and "1" or "0"
+            dlg.publicDD:GenerateMenu()
         end
     end
 
@@ -1656,25 +1645,23 @@ function Panel.Init(parent)
 
         local pubLbl = ns.CreateNGLabel(f, "Доступ:")
         pubLbl:SetPoint("TOPLEFT", 14, -42)
-        f.publicDD = CreateFrame("Frame", "NobleNextGobBlueprintPublicDD", f, "UIDropDownMenuTemplate")
-        f.publicDD:SetPoint("TOPLEFT", 70, -38)
-        UIDropDownMenu_SetWidth(f.publicDD, 130)
-        UIDropDownMenu_Initialize(f.publicDD, function()
-            for _, entry in ipairs({
-                { value = "0", label = "Приватный" },
-                { value = "1", label = "Публичный" },
-            }) do
-                local info = UIDropDownMenu_CreateInfo()
-                info.text = entry.label
-                info.value = entry.value
-                info.func = function()
-                    f.publicValue = entry.value
-                    UIDropDownMenu_SetSelectedValue(f.publicDD, entry.value)
-                    UIDropDownMenu_SetText(f.publicDD, entry.label)
+        f.publicDD = NNL.Widgets.CreateDropdown(f, {
+            name = "NobleNextGobBlueprintPublicDD",
+            width = 130,
+            defaultText = "Приватный",
+            menu = function(_, rootDescription)
+                for _, entry in ipairs({
+                    { value = "0", label = "Приватный" },
+                    { value = "1", label = "Публичный" },
+                }) do
+                    rootDescription:CreateRadio(entry.label,
+                        function(value) return f.publicValue == value end,
+                        function(value) f.publicValue = value end,
+                        entry.value)
                 end
-                UIDropDownMenu_AddButton(info)
-            end
-        end)
+            end,
+        })
+        f.publicDD:SetPoint("TOPLEFT", 70, -38)
         local applyPublic = MakeBtn(f, "Применить", 90, nil, function()
             local key = SelectedBlueprintName()
             if not key then
@@ -2046,6 +2033,10 @@ function Panel.Init(parent)
     end)
     bpRenameBtn:SetPoint("LEFT", Ui.blueprintRenameBox, "RIGHT", 8, 0)
     Ui.buttons.blueprint_rename = bpRenameBtn
+    local renameTracker = NNL.Layout.CreateFormTracker({submitButton=bpRenameBtn})
+    renameTracker:Register("name", Ui.blueprintRenameBox, Trim)
+    renameTracker:SetSnapshot({name=""})
+    Ui.blueprintRenameBox:HookScript("OnTextChanged", function() renameTracker:SyncVisuals() end)
 
     Ui.blueprintInfoText = libSec:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     Ui.blueprintInfoText:SetPoint("LEFT", bpRenameBtn, "RIGHT", 12, 0)

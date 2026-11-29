@@ -80,6 +80,16 @@ end
 local columnWidth, rowHeight = 212, 30
 local listHeight = 5 * rowHeight + 16
 
+-- Suffix tells the user which quick actions are staff/DM functionality. They
+-- stay unchecked by default; this dialog is one of the explicit opt-ins.
+local function actionLabel(action)
+    local title = display(action.title)
+    if title == "" then title = display(action.id) end
+    if (action.requiredLevel or 0) >= 2 then return title .. " [ГМ]" end
+    if (action.requiredLevel or 0) >= 1 then return title .. " [ДМ]" end
+    return title
+end
+
 function Edit:RefreshControls()
     if not self.dialog or not self.dialog:IsShown() or self.refreshing then return end
     self.refreshing = true
@@ -113,7 +123,7 @@ function Edit:RefreshControls()
             dialog.checks[index] = check
         end
         check.actionId = action.id
-        check:SetLabelText(display(action.title))
+        check:SetLabelText(actionLabel(action))
         check.Button:SetChecked(action.visible == true)
         check:Show()
         check:SetControlEnabled(enabled)
@@ -231,7 +241,7 @@ function Edit:CreateUI()
     actionSlider("actionSize", "Размер быстрых кнопок", 0, 32, 64)
     actionSlider("actionGap", "Интервал между кнопками", 240, 0, 24)
     local actionsLabel = dialog:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    actionsLabel:SetText("Быстрые действия по ЛКМ")
+    actionsLabel:SetText("Быстрые действия по ЛКМ (пометки [ДМ] и [ГМ] скрыты по умолчанию)")
     local list = CreateFrame("Frame", nil, dialog, "InsetFrameTemplate")
     list:SetHeight(listHeight)
     dialog.Scroll = Lib.Scroll.CreateFrame(list)
@@ -417,7 +427,7 @@ function ns.InitializeLauncherEditMode(launcher)
         end
     end)
     if ns.Subscribe then
-        for _, event in ipairs({"ACCESS_CHANGED", "QUICK_ACTIONS_CHANGED"}) do
+        for _, event in ipairs({"ACCESS_CHANGED", "QUICK_ACTIONS_CHANGED", "MODULES_VISIBILITY_CHANGED"}) do
             ns.Subscribe(event, "NobleNextLauncherSettings", function() Edit:RefreshControls() end)
         end
     end

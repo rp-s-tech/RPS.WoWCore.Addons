@@ -5,6 +5,7 @@
 ## Version: 0.3.182
 ## Category-enUS: Custom
 ## Dependencies: NobleNext
+## OptionalDeps: AIO_Client
 ## LoadOnDemand: 1
 Bootstrap.lua
 CommandDefinitions/Pet.lua

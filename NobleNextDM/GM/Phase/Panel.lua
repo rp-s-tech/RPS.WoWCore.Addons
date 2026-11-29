@@ -185,17 +185,7 @@ local function renderCatalogRow(button, row)
     button.meta:SetText(metaLine)
     button._nnTipName = name
     button._nnTipMeta = metaLine .. " | " .. (ROLE_NAMES[role] or role)
-    button:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:AddLine(self._nnTipName or "Фаза", 1, 0.82, 0)
-        if self._nnTipMeta then
-            GameTooltip:AddLine(self._nnTipMeta, 0.85, 0.85, 0.85, true)
-        end
-        GameTooltip:Show()
-    end)
-    button:SetScript("OnLeave", function()
-        GameTooltip:Hide()
-    end)
+    ns.NNL.Widgets.SetTooltip(button, name, button._nnTipMeta)
 
     if button.SetBackdropColor then
         if selected then
@@ -735,21 +725,19 @@ local function createDetailContent(host, name, minHeight)
     return content, scroll
 end
 
-local function initSimpleDropdown(dropdown, width, getEntries, onPick)
-    UIDropDownMenu_SetWidth(dropdown, width)
-    UIDropDownMenu_Initialize(dropdown, function()
+-- Native DropdownButton: the caller owns the current value; getValue() drives the
+-- radio selection and onPick() stores the choice. GenerateMenu() refreshes the
+-- displayed text after an external selection change.
+local function initSimpleDropdown(dropdown, getEntries, getValue, onPick)
+    dropdown:SetupMenu(function(_, rootDescription)
         for _, entry in ipairs(getEntries() or {}) do
-            local info = UIDropDownMenu_CreateInfo()
-            info.text = entry.label
-            info.value = entry.value
-            info.func = function()
-                onPick(entry.value, entry.label)
-                UIDropDownMenu_SetSelectedValue(dropdown, entry.value)
-                UIDropDownMenu_SetText(dropdown, entry.label)
-            end
-            UIDropDownMenu_AddButton(info)
+            rootDescription:CreateRadio(entry.label,
+                function(value) return getValue() == value end,
+                function(value) onPick(value) end,
+                entry.value)
         end
     end)
+    dropdown:GenerateMenu()
 end
 
 local PhaseDlg = { publicValue = "0", roleValue = "viewer" }
@@ -789,14 +777,19 @@ local function ensurePhaseDialog()
 
     local pubLabel = ns.CreateNGLabel(f, "Публичность:")
     pubLabel:SetPoint("TOPLEFT", 4, -82)
-    PhaseDlg.publicDD = CreateFrame("Frame", "NobleNextPhasePublicDD", f, "UIDropDownMenuTemplate")
-    PhaseDlg.publicDD:SetPoint("TOPLEFT", -12, -96)
-    UIDropDownMenu_SetWidth(PhaseDlg.publicDD, 140)
-    initSimpleDropdown(PhaseDlg.publicDD, 140, function()
+    PhaseDlg.publicDD = ns.NNL.Widgets.CreateDropdown(f, {
+        name = "NobleNextPhasePublicDD",
+        width = 140,
+        defaultText = "Приватная",
+    })
+    PhaseDlg.publicDD:SetPoint("TOPLEFT", 4, -96)
+    initSimpleDropdown(PhaseDlg.publicDD, function()
         return {
             { value = "0", label = "Приватная" },
             { value = "1", label = "Публичная" },
         }
+    end, function()
+        return PhaseDlg.publicValue
     end, function(value)
         PhaseDlg.publicValue = value
     end)
@@ -871,7 +864,7 @@ local function ensurePhaseDialog()
     descriptionHint:SetWordWrap(true)
     descriptionHint:SetText("Описание задаётся при создании фазы. Здесь оно доступно только для просмотра.")
     local function reflowSettings()
-        UIDropDownMenu_SetWidth(PhaseDlg.publicDD, math.max(60, f:GetWidth() - 122))
+        PhaseDlg.publicDD:SetWidth(math.max(60, f:GetWidth() - 122))
         f:SetHeight(math.max(340, 248 + PhaseDlg.hint:GetStringHeight()
             + PhaseDlg.description:GetStringHeight() + descriptionHint:GetStringHeight()))
     end
@@ -892,8 +885,7 @@ local function ensurePhaseDialog()
             PhaseDlg.nameBox:SetText(info.name or "")
             PhaseDlg.description:SetText(info.description and info.description ~= "" and info.description or "Описание не задано.")
             PhaseDlg.publicValue = info.public == "1" and "1" or "0"
-            UIDropDownMenu_SetSelectedValue(PhaseDlg.publicDD, PhaseDlg.publicValue)
-            UIDropDownMenu_SetText(PhaseDlg.publicDD, PhaseDlg.publicValue == "1" and "Публичная" or "Приватная")
+            PhaseDlg.publicDD:GenerateMenu()
             reflowSettings()
         end
     end
@@ -920,10 +912,13 @@ local function ensureMembersDialog()
 
     local roleLabel = ns.CreateNGLabel(f, "Роль:")
     roleLabel:SetPoint("TOPLEFT", 4, -84)
-    MembersDlg.roleDD = CreateFrame("Frame", "NobleNextPhaseRoleDD", f, "UIDropDownMenuTemplate")
+    MembersDlg.roleDD = ns.NNL.Widgets.CreateDropdown(f, {
+        name = "NobleNextPhaseRoleDD",
+        width = 100,
+        defaultText = "Гость",
+    })
     MembersDlg.roleDD:SetPoint("TOPLEFT", 40, -78)
-    UIDropDownMenu_SetWidth(MembersDlg.roleDD, 100)
-    initSimpleDropdown(MembersDlg.roleDD, 100, function()
+    local function roleEntries()
         local info = MembersDlg.phaseId and P.State.details[MembersDlg.phaseId]
             and P.State.details[MembersDlg.phaseId].info
         local entries = {
@@ -934,6 +929,9 @@ local function ensureMembersDialog()
             entries[#entries + 1] = { value = "manager", label = "Управляющий" }
         end
         return entries
+    end
+    initSimpleDropdown(MembersDlg.roleDD, roleEntries, function()
+        return MembersDlg.roleValue
     end, function(value)
         MembersDlg.roleValue = value
     end)
@@ -1039,8 +1037,7 @@ local function ensureMembersDialog()
             local info = selectedInfo()
             if role == "manager" and not (info and info.can_grant_manager == "1") then role = "viewer" end
             MembersDlg.roleValue = role
-            UIDropDownMenu_SetSelectedValue(MembersDlg.roleDD, role)
-            UIDropDownMenu_SetText(MembersDlg.roleDD, ROLE_NAMES[role] or role)
+            MembersDlg.roleDD:GenerateMenu()
         end,
         renderRow = function(button, row)
             local label = button.label or button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -1070,7 +1067,7 @@ local function ensureMembersDialog()
         grant:SetWidth(width)
         revoke:SetWidth(width)
         setRole:SetWidth(math.max(1, f:GetWidth() - 8))
-        UIDropDownMenu_SetWidth(MembersDlg.roleDD, math.max(60, f:GetWidth() - 86))
+        MembersDlg.roleDD:SetWidth(math.max(60, f:GetWidth() - 86))
         local minHeight = 290 + MembersDlg.hint:GetStringHeight()
         if f:GetHeight() < minHeight then f:SetHeight(minHeight) end
     end
@@ -1088,20 +1085,7 @@ local function ensureMembersDialog()
         if not info or (MembersDlg.roleValue == "manager" and info.can_grant_manager ~= "1") then
             MembersDlg.roleValue = "viewer"
         end
-        initSimpleDropdown(MembersDlg.roleDD, 110, function()
-            local entries = {
-                { value = "viewer", label = "Гость" },
-                { value = "editor", label = "Редактор" },
-            }
-            if info and info.can_grant_manager == "1" then
-                entries[#entries + 1] = { value = "manager", label = "Управляющий" }
-            end
-            return entries
-        end, function(value)
-            MembersDlg.roleValue = value
-        end)
-        UIDropDownMenu_SetSelectedValue(MembersDlg.roleDD, MembersDlg.roleValue or "viewer")
-        UIDropDownMenu_SetText(MembersDlg.roleDD, ROLE_NAMES[MembersDlg.roleValue or "viewer"])
+        MembersDlg.roleDD:GenerateMenu()
         grant:SetEnabled(info and info.can_invite == "1")
         revoke:SetEnabled(info and info.can_revoke == "1")
         setRole:SetEnabled(info and info.can_set_role == "1")

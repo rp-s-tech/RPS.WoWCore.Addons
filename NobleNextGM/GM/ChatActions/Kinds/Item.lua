@@ -14,8 +14,13 @@ local ITEM_BTN = {
 }
 
 local function SendCmd(cmd)
+    -- Canonical server command with an explicit leading dot (see .additem).
+    cmd = tostring(cmd or "")
+    if cmd == "" then
+        return
+    end
     if ns.EnqueueCommand then
-        ns.EnqueueCommand(cmd, { tag = "gobchat" })
+        ns.EnqueueCommand(cmd, { tag = "itemchat" })
     elseif ns.RunGmCommand then
         ns.RunGmCommand(cmd)
     else
@@ -88,11 +93,11 @@ local function HandleItemAction(action, itemId)
         return
     end
     if action == "add" then
-        SendCmd("additem " .. itemId .. " 1")
+        SendCmd(".additem " .. itemId .. " 1")
         return
     end
     if action == "destroy" then
-        SendCmd("additem " .. itemId .. " -1")
+        SendCmd(".additem " .. itemId .. " -1")
         return
     end
 end

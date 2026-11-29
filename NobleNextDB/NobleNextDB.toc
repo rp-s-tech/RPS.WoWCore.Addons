@@ -67,3 +67,5 @@ creature_templates/earthen_alliance/earthen_alliance_male.lua
 creature_templates/earthen_alliance/earthen_alliance_female.lua
 creature_templates/haranir_horde/haranir_horde_male.lua
 creature_templates/haranir_horde/haranir_horde_female.lua
+auras_emotes/Auras.lua
+auras_emotes/Emotes.lua

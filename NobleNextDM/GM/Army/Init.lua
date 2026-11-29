@@ -132,9 +132,22 @@ end
 -- ---------------------------------------------------------------------------
 -- Server -> Client callbacks
 -- ---------------------------------------------------------------------------
+-- NobleNext_Core keeps modules keyed by stable id ("army"); the title is only
+-- a legacy lookup in ns.modulesByTitle. Never index ns.modules by the title.
+local function GetArmyModule()
+    if ns.modules and ns.modules.army then
+        return ns.modules.army
+    end
+    local id = ns.modulesByTitle and ns.modulesByTitle["Армия"]
+    if id and ns.modules then
+        return ns.modules[id]
+    end
+    return nil
+end
+
 function _G.NobleNextArmy.OnSelectNewNPCs(NPCTable)
     local list = NPCTable or {}
-    local module = ns.modules and ns.modules["Армия"]
+    local module = GetArmyModule()
     if module and module.frame and module.frame.UpdateCounter then
         module.frame.UpdateCounter(#list)
     end
@@ -142,14 +155,7 @@ function _G.NobleNextArmy.OnSelectNewNPCs(NPCTable)
 end
 
 function _G.NobleNextArmy.OnUnselectAll()
-    local module = ns.modules and ns.modules["Армия"]
-    if module and module.frame and module.frame.UpdateCounter then
-        module.frame.UpdateCounter(0)
-    end
-end
-
-function _G.NobleNextArmy.OnDelete()
-    local module = ns.modules and ns.modules["Армия"]
+    local module = GetArmyModule()
     if module and module.frame and module.frame.UpdateCounter then
         module.frame.UpdateCounter(0)
     end

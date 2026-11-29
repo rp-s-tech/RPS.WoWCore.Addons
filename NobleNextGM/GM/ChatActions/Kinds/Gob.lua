@@ -23,8 +23,22 @@ for _, def in pairs(BTN) do
     ACTION_TIP[def.action] = def.tip
 end
 
+-- Server commands are canonical GM commands: .gobject add, .gobject delete,
+-- .go gameobject, .gobject activate, .gobject check. The transport
+-- (CommandQueue -> normalizeGmCommand) keeps exactly one leading dot, so send
+-- the dotted form explicitly to make the wire contract unambiguous.
+local function CanonicalCommand(cmd)
+    cmd = tostring(cmd or ""):match("^%s*(.-)%s*$")
+    if cmd == "" then return nil end
+    cmd = cmd:gsub("^[%./]+", "")
+    if cmd == "" then return nil end
+    return "." .. cmd
+end
+
 local function SendCmd(cmd)
     if not R.IsAllowed or not R.IsAllowed() then return end
+    cmd = CanonicalCommand(cmd)
+    if not cmd then return end
     if ns.EnqueueCommand then
         ns.EnqueueCommand(cmd, { tag = "gobchat" })
     elseif ns.RunGmCommand then
@@ -41,7 +55,7 @@ local function SetGobMoverTarget(guid, name, entry)
         return
     end
     name = name or ("GO " .. tostring(guid))
-    local mover = _G.NobleNextGobMover or _G.NobleNextGoMover
+    local mover = _G.NobleNextGobMover
     if mover and mover.SetTarget and mover.SetTarget(guid, name, nil, entry) == false then return end
     if ns.SelectionContext and ns.SelectionContext.SetGo then
         ns.SelectionContext.SetGo(guid, entry, name)
@@ -214,7 +228,7 @@ local function HandleGobAction(action, guid, entry)
     end
 
     if action == "sel" or action == "move" then
-        local mover = _G.NobleNextGobMover or _G.NobleNextGoMover
+        local mover = _G.NobleNextGobMover
         if mover and mover.RequestTarget then mover.RequestTarget(guid) end
         if action == "move" then OpenGobMover() end
         return
@@ -290,7 +304,7 @@ local function Match(msg)
 end
 
 local function NotifyChatRecord(record)
-    local mover = _G.NobleNextGobMover or _G.NobleNextGoMover
+    local mover = _G.NobleNextGobMover
     if mover and type(mover.OnChatRecord) == "function" then
         pcall(mover.OnChatRecord, record)
     end
@@ -347,42 +361,88 @@ R.RegisterKind("gob", {
 })
 
 -- Tooltips for short Sel/Add/Move/Go/Del/Act/Info labels in chat.
-if not R._gobTooltipHooked and type(hooksecurefunc) == "function" then
-    R._gobTooltipHooked = true
-    local function showTip(link)
-        if not R.IsAllowed or not R.IsAllowed() then return end
-        if type(link) ~= "string" or not link:find("addon:NobleNext:gob:", 1, true) then
-            return
-        end
-        local action = link:match("addon:NobleNext:gob:([^:]+):")
-        local tip = action and ACTION_TIP[action]
-        if not tip or not GameTooltip then
-            return
-        end
-        GameTooltip:SetOwner(UIParent, "ANCHOR_CURSOR")
-        GameTooltip:ClearLines()
-        GameTooltip:AddLine(tip, 1, 0.82, 0)
-        R._gobTooltipShown = true
-        GameTooltip:Show()
+-- 12.1.5 removed the ChatFrame_OnHyperlinkEnter/Leave globals. ChatFrameMixin
+-- now triggers EventRegistry "ChatFrame.OnHyperlinkEnter" (chatFrame, link,
+-- text, region, ...) and "ChatFrame.OnHyperlinkLeave" (chatFrame); see
+-- Blizzard_ChatFrameBase/Shared/ChatFrame.lua:27-33. EventRegistry function
+-- callbacks receive the registered owner as their first argument.
+local TOOLTIP_OWNER = "NobleNextChatActionsGob"
+
+local function showTip(link)
+    if not R.IsAllowed or not R.IsAllowed() then return end
+    if type(link) ~= "string" or not link:find("addon:NobleNext:gob:", 1, true) then
+        return
     end
-    local function hideTip()
-        if R._gobTooltipShown and GameTooltip then
-            GameTooltip:Hide()
-        end
-        R._gobTooltipShown = nil
+    local action = link:match("addon:NobleNext:gob:([^:]+):")
+    local tip = action and ACTION_TIP[action]
+    if not tip or not GameTooltip then
+        return
     end
-    if ChatFrame_OnHyperlinkEnter then
+    GameTooltip:SetOwner(UIParent, "ANCHOR_CURSOR")
+    GameTooltip:ClearLines()
+    GameTooltip:AddLine(tip, 1, 0.82, 0)
+    R._gobTooltipShown = true
+    GameTooltip:Show()
+end
+
+local function hideTip()
+    if R._gobTooltipShown and GameTooltip then
+        GameTooltip:Hide()
+    end
+    R._gobTooltipShown = nil
+end
+
+local function RegisterTooltipEvents()
+    if R._gobTooltipHooked then
+        return true
+    end
+    if EventRegistry and type(EventRegistry.RegisterCallback) == "function" then
+        if type(EventRegistry.UnregisterCallback) == "function" then
+            pcall(function()
+                EventRegistry:UnregisterCallback("ChatFrame.OnHyperlinkEnter", TOOLTIP_OWNER)
+                EventRegistry:UnregisterCallback("ChatFrame.OnHyperlinkLeave", TOOLTIP_OWNER)
+            end)
+        end
+        EventRegistry:RegisterCallback("ChatFrame.OnHyperlinkEnter", function(_, _chatFrame, link)
+            showTip(link)
+        end, TOOLTIP_OWNER)
+        EventRegistry:RegisterCallback("ChatFrame.OnHyperlinkLeave", function()
+            hideTip()
+        end, TOOLTIP_OWNER)
+        R._gobTooltipHooked = true
+        return true
+    end
+    -- Legacy clients (before 12.1.5) only expose the global handlers.
+    if type(hooksecurefunc) == "function" and type(ChatFrame_OnHyperlinkEnter) == "function" then
         hooksecurefunc("ChatFrame_OnHyperlinkEnter", function(_, link)
             showTip(link)
         end)
+        if type(ChatFrame_OnHyperlinkLeave) == "function" then
+            hooksecurefunc("ChatFrame_OnHyperlinkLeave", function()
+                hideTip()
+            end)
+        end
+        R._gobTooltipHooked = true
+        return true
     end
-    if ChatFrame_OnHyperlinkLeave then
-        hooksecurefunc("ChatFrame_OnHyperlinkLeave", function()
-            hideTip()
+    return false
+end
+
+if not RegisterTooltipEvents() then
+    -- ChatFrame/EventRegistry may not exist yet when the extension loads.
+    if type(CreateFrame) == "function" and not R._gobTooltipFrame then
+        local frame = CreateFrame("Frame")
+        R._gobTooltipFrame = frame
+        frame:RegisterEvent("ADDON_LOADED")
+        frame:RegisterEvent("PLAYER_LOGIN")
+        frame:SetScript("OnEvent", function()
+            if RegisterTooltipEvents() then
+                frame:UnregisterAllEvents()
+            end
         end)
     end
-    if ns.Subscribe then ns.Subscribe("ACCESS_CHANGED", "gob-chat-tooltip", hideTip) end
 end
+if ns.Subscribe then ns.Subscribe("ACCESS_CHANGED", "gob-chat-tooltip", hideTip) end
 
 -- Back-compat surface for GobChat callers / Docs
 ns.GobChat = ns.GobChat or {}

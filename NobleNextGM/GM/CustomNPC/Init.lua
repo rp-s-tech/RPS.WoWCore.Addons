@@ -62,16 +62,24 @@ local RACE_RU = {
     [70] = "Драктир",
 }
 
-local function Trim(value)
-    return tostring(value or ""):match("^%s*(.-)%s*$")
-end
+local Trim = ns.Util.Trim
 
 local function SendCNPCommand(command)
-    if ns.RunGmCommand then
-        ns.RunGmCommand(command)
-    else
-        ns.PrintError("RunGmCommand недоступен.")
+    -- Custom NPC actions are native `.cnpc` server commands. Route them through
+    -- the serial GM command queue (same transport as the chat panel); the
+    -- command text keeps its canonical leading dot.
+    command = tostring(command or "")
+    if command == "" then
+        return false
     end
+    if ns.EnqueueCommand then
+        return ns.EnqueueCommand(command, { tag = "customnpc:cmd" }) ~= nil
+    end
+    if ns.RunGmCommand then
+        return ns.RunGmCommand(command) ~= false
+    end
+    ns.PrintError("RunGmCommand недоступен.")
+    return false
 end
 
 local function ExtractItemToken(text)
@@ -127,6 +135,13 @@ local function InitCustomNpcModule(parent)
     local f = CreateFrame("Frame", nil, parent)
     f:SetAllPoints(parent)
     f:Hide()
+    local formTrackers = {}
+    local function BindField(key, box, action, normalize)
+        local tracker = NNL.Layout.CreateFormTracker({submitButton=action})
+        tracker:Register(key, box, normalize)
+        formTrackers[key] = tracker
+        box:HookScript("OnTextChanged", function() tracker:SyncVisuals() end)
+    end
 
     local State = {
         key = nil,
@@ -213,6 +228,9 @@ local function InitCustomNpcModule(parent)
     end
 
     local function UpdateContext()
+        if not State.detailReady then
+            for _, tracker in pairs(formTrackers) do tracker:SetSnapshot(nil) end
+        end
         local name = State.name or "без имени"
         local entry = State.entry and tostring(State.entry) or "-"
         local models = tonumber(State.modelCount) or 1
@@ -740,6 +758,13 @@ local function InitCustomNpcModule(parent)
         end
 
         State.hydrating = false
+        if not skipFaceRefresh then
+            for key, tracker in pairs(formTrackers) do
+                local value = ({name=State.name or "", subname=State.subName or "",
+                    displayId=State.displayId and tostring(State.displayId) or "", scale=State.scale or 1})[key]
+                tracker:SetSnapshot({[key]=value})
+            end
+        end
         SetLookApplyEnabled(State.canEdit, "Нет права изменять этого НИПа.")
         UpdateContext()
         UpdateModelsVisibility()
@@ -883,6 +908,69 @@ local function InitCustomNpcModule(parent)
         end
     end
 
+    -- World actions are plain native `.cnpc` commands and do not need an AIO
+    -- EditorResult round-trip: the server answers in chat. Catalog/detail reads
+    -- (GetNpcList / GetNpcDetail / GetModelList) stay on AIO because the
+    -- command replies are unstructured chat text.
+    local WORLD_ACTION_COMMANDS = {
+        refresh = function(key, variation) return string.format(".cnpc refresh %s %d", key, variation) end,
+        refresh_all = function(key) return ".cnpc refresh " .. key end,
+        reload = function(key) return ".cnpc reload " .. key end,
+        spawn = function(key) return ".cnpc spawn " .. key end,
+        temp = function(key) return ".cnpc spawn temp " .. key end,
+        apply = function(key, variation) return string.format(".cnpc apply %d %s", variation, key) end,
+        delete = function(key) return ".cnpc delete " .. key end,
+    }
+
+    local function RunWorldAction(action)
+        local build = WORLD_ACTION_COMMANDS[action]
+        if not build then return end
+        if State.worldPending then
+            SetStatus(nil, "Дождитесь ответа сервера.")
+            return
+        end
+        local key = RequireEditable()
+        if not key then return end
+        local command = build(key, State.variation or 1)
+        if not SendCNPCommand(command) then
+            SetStatus(false, "Не удалось отправить команду: " .. command)
+            return
+        end
+        -- Native commands confirm in chat only. Block an accidental double
+        -- click (duplicate spawn/delete) for a short window.
+        local token = {}
+        State.worldPending = token
+        C_Timer.After(1.5, function()
+            if State.worldPending == token then
+                State.worldPending = nil
+            end
+        end)
+        if action == "delete" then
+            State.worldPending = nil
+            State.key, State.name, State.entry, State.models = nil, nil, nil, {}
+            State.canEdit, State.detailReady = false, false
+            State.detailRequest = (State.detailRequest or 0) + 1
+            State.modelCount = 1
+            ClearFaceBrowser("NPC удалён.")
+            if f.ModelList then f.ModelList:SetRows({}) end
+            UpdateContext()
+            UpdateModelsVisibility()
+            ShowTab("catalog")
+            RefreshList()
+            SetStatus(nil, "Удаление отправлено: " .. command)
+        elseif action == "reload" then
+            -- The template is re-read from DB; model indexes can change, so
+            -- reconcile the model list before enabling mutations again.
+            State.detailReady, State.refreshModelDetail = false, true
+            State.detailRequest = (State.detailRequest or 0) + 1
+            UpdateModelsVisibility()
+            RequestModelList()
+            SetStatus(nil, "Перечитывание NPC из базы: " .. command)
+        else
+            SetStatus(nil, "Отправлено: " .. command)
+        end
+    end
+
     local function RenderNpcList()
         local filter = Trim(State.filter):lower()
         local filtered = {}
@@ -913,16 +1001,10 @@ local function InitCustomNpcModule(parent)
         if State.closed or not pending or payload.requestId ~= pending.requestId or payload.key ~= State.key
             or tonumber(payload.variation) ~= State.variation or payload.operation ~= pending.operation then return end
         State.editorPending = nil
-        if payload.ok == true and payload.operation == "delete" then
-            State.key, State.name, State.entry, State.models = nil, nil, nil, {}
-            State.canEdit, State.detailReady = false, false
-            if f.ModelList then f.ModelList:SetRows({}) end
-            ShowTab("catalog")
-            RefreshList()
-        elseif payload.operation == "reload" then
-            State.detailReady, State.refreshModelDetail = false, true
-            RequestModelList()
-        elseif type(payload.detail) == "table" then
+        -- World actions (spawn/delete/reload/refresh/apply) run as native
+        -- `.cnpc` commands in RunWorldAction; this AIO reply only belongs to
+        -- appearance/equipment/model mutations that need a fresh detail.
+        if type(payload.detail) == "table" then
             ApplyNpcDetail(payload.detail)
         else
             RequestNpcDetail()
@@ -1023,17 +1105,12 @@ local function InitCustomNpcModule(parent)
     end
 
     local function SetFaceTooltip(button, row, choice)
-        button:SetScript("OnEnter", function(self)
-            if not GameTooltip then return end
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText(FaceName(row, choice))
-            if choice then
-                for _, color in ipairs(FaceSwatches(row)) do GameTooltip:AddLine(color[4], color[1], color[2], color[3]) end
-            end
-            if row.available == false then GameTooltip:AddLine(FaceLockReason(row.reason), 1, 0.8, 0.3, true) end
-            GameTooltip:Show()
-        end)
-        button:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+        local lines = {}
+        if choice then
+            for _, color in ipairs(FaceSwatches(row)) do lines[#lines+1] = {color[4], color[1], color[2], color[3]} end
+        end
+        if row.available == false then lines[#lines+1] = {FaceLockReason(row.reason), 1, 0.8, 0.3} end
+        NNL.Widgets.SetTooltip(button, FaceName(row, choice), lines)
     end
 
     RefreshFaceHeader = function()
@@ -1229,12 +1306,15 @@ local function InitCustomNpcModule(parent)
     end
 
     -- Header / context
-    local Title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    local context = NNL.Widgets.CreateTargetBanner(f, {height=44, font="GameFontNormalLarge", rightInset=350})
+    context:SetPoint("TOPLEFT", 2, -2); context:SetPoint("TOPRIGHT", -2, -2)
+    local Title = context.Title
     Title:SetText("Мои НИПы")
     Title:SetTextColor(ns.COLORS.goldRaw.r, ns.COLORS.goldRaw.g, ns.COLORS.goldRaw.b)
     Title:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -8)
 
-    f.ContextText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.ContextText = context.Subtitle
+    f.ContextText:ClearAllPoints()
     f.ContextText:SetPoint("TOPLEFT", Title, "BOTTOMLEFT", 0, -4)
     f.ContextText:SetPoint("RIGHT", f, "RIGHT", -12, 0)
     f.ContextText:SetJustifyH("LEFT")
@@ -1244,7 +1324,7 @@ local function InitCustomNpcModule(parent)
 
     f.RefreshAppearance = ns.CreateNGButton(f, "Обновить образ в мире", 182, 24)
     f.RefreshAppearance:SetPoint("TOPRIGHT", f, "TOPRIGHT", -12, -6)
-    f.RefreshAppearance:SetScript("OnClick", function() RunEditorAction("WorldAction", "refresh") end)
+    f.RefreshAppearance:SetScript("OnClick", function() RunWorldAction("refresh") end)
     LookApplyButtons[#LookApplyButtons + 1] = f.RefreshAppearance
     f.RefreshDetails = ns.CreateNGButton(f, "Обновить данные", 130, 24)
     f.RefreshDetails:SetPoint("RIGHT", f.RefreshAppearance, "LEFT", -6, 0)
@@ -1653,6 +1733,7 @@ local function InitCustomNpcModule(parent)
     f.NameBox = ns.CreateNGEditBox(Identity, "CustomNpc_Name", 200, 22)
     f.NameBox:SetPoint("TOPLEFT", Identity, "TOPLEFT", 90, -30)
     local SetNameBtn = ns.CreateNGButton(Identity, "Применить имя", 120, 22)
+    BindField("name", f.NameBox, SetNameBtn, Trim)
     SetNameBtn:SetPoint("TOPRIGHT", Identity, "TOPRIGHT", -12, -30)
     f.NameBox:SetPoint("RIGHT", SetNameBtn, "LEFT", -8, 0)
     SetNameBtn:SetScript("OnClick", function()
@@ -1671,6 +1752,7 @@ local function InitCustomNpcModule(parent)
     f.SubNameBox = ns.CreateNGEditBox(Identity, "CustomNpc_SubName", 200, 22)
     f.SubNameBox:SetPoint("TOPLEFT", Identity, "TOPLEFT", 90, -58)
     local SetSubBtn = ns.CreateNGButton(Identity, "Применить подпись", 130, 22)
+    BindField("subname", f.SubNameBox, SetSubBtn, Trim)
     SetSubBtn:SetPoint("TOPRIGHT", Identity, "TOPRIGHT", -12, -58)
     f.SubNameBox:SetPoint("RIGHT", SetSubBtn, "LEFT", -8, 0)
     SetSubBtn:SetScript("OnClick", function()
@@ -1987,6 +2069,7 @@ local function InitCustomNpcModule(parent)
     f.DisplayBox = ns.CreateNGEditBox(Advanced, "CustomNpc_Display", 80, 22)
     f.DisplayBox:SetPoint("TOPLEFT", Advanced, "TOPLEFT", 170, -30)
     local DisplayBtn = ns.CreateNGButton(Advanced, "Задать", 70, 22)
+    BindField("displayId", f.DisplayBox, DisplayBtn, function(value) return tonumber(value) or value end)
     DisplayBtn:SetPoint("LEFT", f.DisplayBox, "RIGHT", 6, 0)
     DisplayBtn:SetScript("OnClick", function()
         local key = RequireEditable()
@@ -2008,6 +2091,7 @@ local function InitCustomNpcModule(parent)
     f.ScaleBox:SetPoint("TOPLEFT", Advanced, "TOPLEFT", 170, -60)
     f.ScaleBox:SetText("1")
     local ScaleBtn = ns.CreateNGButton(Advanced, "Задать", 70, 22)
+    BindField("scale", f.ScaleBox, ScaleBtn, function(value) return tonumber(value) or value end)
     ScaleBtn:SetPoint("LEFT", f.ScaleBox, "RIGHT", 6, 0)
     ScaleBtn:SetScript("OnClick", function()
         local key = RequireEditable()
@@ -2215,7 +2299,7 @@ local function InitCustomNpcModule(parent)
     TempSpawn:SetScript("OnClick", function()
         local key = RequireEditable()
         if not key then return end
-        RunEditorAction("WorldAction", "temp")
+        RunWorldAction("temp")
     end)
 
     local PermSpawn = ns.CreateNGButton(Service, "Постоянный спавн", 140, 24)
@@ -2228,11 +2312,11 @@ local function InitCustomNpcModule(parent)
                 text = "Постоянный спавн NPC \"" .. key .. "\" в БД?",
                 onAccept = function()
                     if State.key ~= key then SetStatus(false, "Выбран другой NPC. Повторите действие.");return end
-                    RunEditorAction("WorldAction", "spawn")
+                    RunWorldAction("spawn")
                 end,
             })
         else
-            RunEditorAction("WorldAction", "spawn")
+            RunWorldAction("spawn")
         end
     end)
 
@@ -2241,7 +2325,7 @@ local function InitCustomNpcModule(parent)
     ReloadBtn:SetScript("OnClick", function()
         local key = RequireEditable()
         if not key then return end
-        RunEditorAction("WorldAction", "reload")
+        RunWorldAction("reload")
     end)
 
     local RefreshBtn2 = ns.CreateNGButton(Service, "Обновить все образы", 170, 24)
@@ -2249,13 +2333,13 @@ local function InitCustomNpcModule(parent)
     RefreshBtn2:SetScript("OnClick", function()
         local key = RequireEditable()
         if not key then return end
-        RunEditorAction("WorldAction", "refresh_all")
+        RunWorldAction("refresh_all")
     end)
 
     local ApplyBtn = ns.CreateNGButton(Service, "Применить к выбранному в мире", 220, 24)
     ApplyBtn:SetPoint("TOPLEFT", Service, "TOPLEFT", 12, -106)
     ApplyBtn:SetScript("OnClick", function()
-        RunEditorAction("WorldAction", "apply")
+        RunWorldAction("apply")
     end)
 
     local CatalogBtn = ns.CreateNGButton(Service, "Загрузить каталог рас", 160, 24)
@@ -2272,7 +2356,7 @@ local function InitCustomNpcModule(parent)
                 text = "Удалить custom NPC \"" .. key .. "\"?\nБудет отправлено: .cnpc delete " .. key,
                 onAccept = function()
                     if State.key ~= key then SetStatus(false, "Выбран другой NPC. Повторите удаление.");return end
-                    RunEditorAction("WorldAction", "delete")
+                    RunWorldAction("delete")
                 end,
             })
         else
@@ -2335,6 +2419,7 @@ local function InitCustomNpcModule(parent)
     f:HookScript("OnHide", function()
         State.closed = true
         State.editorPending = nil
+        State.worldPending = nil
         State.refreshModelDetail = State.refreshModelDetail or State.modelPending
         State.modelPending = false
         State.modelRequest = State.modelRequest + 1

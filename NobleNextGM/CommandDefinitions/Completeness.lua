@@ -10,7 +10,7 @@ local _, ns = ...
 ---------------------------------------------------------------------------
 
 ns.CommandDefinitionExpectedCounts = {
-    gobject    = 58,
+    gobject    = 63,
     npc        = 46,
     go         = 18,
     tele       = 8,
@@ -24,20 +24,21 @@ ns.CommandDefinitionExpectedCounts = {
     setgrouptime = 1,
     wp         = 9,
     -- NobleNext top-level waypoint helpers + npcsetstate
-    wpmove = 1, wpwalk = 1, wpwait = 1, wpemote = 1, wpclear = 1, wpgo = 1, wpstop = 1, npcsetstate = 1,
+    wpmove = 1, wpwalk = 1, wpwait = 1, wpemote = 1, wpclear = 1, wpgo = 1, wpstop = 1,
+    wplist = 1, wpremove = 1, wpswap = 1, npcsetstate = 1,
     pet        = 8,
     npccontrol = 1,
     deleteselected = 1,
-    rps        = 23,
-    total      = 233,
+    rps        = 26,
+    total      = 244,
 }
 
 ---------------------------------------------------------------------------
--- Canonical user command paths (233)
+-- Canonical user command paths (244)
 ---------------------------------------------------------------------------
 
 ns.CommandDefinitionExpectedPaths = {
-    -- gobject vanilla (17) — cs_gobject.cpp
+    -- gobject vanilla (20) — cs_gobject.cpp
     "gobject activate",
     "gobject delete",
     "gobject info",
@@ -88,7 +89,7 @@ ns.CommandDefinitionExpectedPaths = {
     "gobject group relocate",
     "gobject group reload",
     "gobject group cleanup",
-    -- GobBlueprint (9) — custom_gobblueprint_commands.cpp
+    -- GobBlueprint (15) — custom_gobblueprint_commands.cpp
     "gobject blueprint help",
     "gobject blueprint list",
     "gobject blueprint info",
@@ -98,6 +99,12 @@ ns.CommandDefinitionExpectedPaths = {
     "gobject blueprint delete",
     "gobject blueprint rename",
     "gobject blueprint status",
+    "gobject blueprint set-public",
+    "gobject blueprint member add",
+    "gobject blueprint member remove",
+    "gobject blueprint member replace",
+    "gobject blueprint member setroot",
+    "gobject blueprint member setcenter",
 
     -- npc (46) — cs_npc.cpp active leaves
     "npc add formation",
@@ -242,7 +249,7 @@ ns.CommandDefinitionExpectedPaths = {
     "daytime",
     "setgrouptime",
 
-    -- waypoints vanilla (9) + NobleNext helpers (8)
+    -- waypoints vanilla (9) + NobleNext helpers (11): wplist/wpremove/wpswap
     "wp add",
     "wp load",
     "wp modify",
@@ -259,6 +266,9 @@ ns.CommandDefinitionExpectedPaths = {
     "wpclear",
     "wpgo",
     "wpstop",
+    "wplist",
+    "wpremove",
+    "wpswap",
     "npcsetstate",
 
     -- pet (8)
@@ -275,7 +285,7 @@ ns.CommandDefinitionExpectedPaths = {
     "npccontrol",
     "deleteselected",
 
-    -- RP World Maps / logical phases (22) — CommandDefinitions/RpPhase.lua
+    -- RP World Maps / logical phases (26) — CommandDefinitions/RpPhase.lua
     "rps phase help",
     "rps phase create",
     "rps phase list",
@@ -299,8 +309,11 @@ ns.CommandDefinitionExpectedPaths = {
     "rps phase goto",
     "rps pha set owner",
 
-
-    -- Client-only panel opener (1)
+    -- Persistence helpers (4) — .rps persist *
+    "rps persist npc-bake",
+    "rps persist wp-bake",
+    "rps persist go-bake",
+    "rps persist go-list",
 }
 
 ---------------------------------------------------------------------------
@@ -334,6 +347,34 @@ local function countByFamily(paths)
     return counts
 end
 
+--- Frozen family ledger must stay in sync with the canonical path list.
+--- ExpectedCounts is part of the self-check, so stale numbers fail the run
+--- instead of silently drifting away from the registered catalog.
+local function checkExpectedCounts(expectedCounts, paths)
+    local mismatches = {}
+    if type(expectedCounts) ~= "table" then
+        return true, mismatches
+    end
+    local counts = countByFamily(paths)
+    for family, expected in pairs(expectedCounts) do
+        if family ~= "total" then
+            local actual = counts[family] or 0
+            if actual ~= expected then
+                mismatches[#mismatches + 1] = string.format("%s: ExpectedCounts=%d paths=%d", family, expected, actual)
+            end
+        end
+    end
+    for family, actual in pairs(counts) do
+        if expectedCounts[family] == nil then
+            mismatches[#mismatches + 1] = string.format("%s: absent from ExpectedCounts (%d paths)", family, actual)
+        end
+    end
+    if expectedCounts.total ~= nil and expectedCounts.total ~= #paths then
+        mismatches[#mismatches + 1] = string.format("total: ExpectedCounts=%d paths=%d", expectedCounts.total, #paths)
+    end
+    return #mismatches == 0, mismatches
+end
+
 --- Local fallback when AssertComplete is missing.
 local function runLocalCompletenessCheck()
     local expected = ns.CommandDefinitionExpectedPaths
@@ -352,13 +393,17 @@ local function runLocalCompletenessCheck()
         end
     end
 
-    local ok = #missing == 0
+    local familyCounts = countByFamily(expected)
+    local countsOk, countMismatches = checkExpectedCounts(ns.CommandDefinitionExpectedCounts, expected)
+    local ok = #missing == 0 and countsOk
     local result = {
         ok = ok,
         expected = #expected,
         present = present,
         missing = missing,
-        familyCounts = countByFamily(expected),
+        familyCounts = familyCounts,
+        expectedCountsOk = countsOk,
+        countMismatches = countMismatches,
         usedAssertComplete = false,
         ran = true,
     }
@@ -390,7 +435,7 @@ local function mergeAssertComplete(result)
         end
     end
 
-    result.ok = #result.missing == 0
+    result.ok = #result.missing == 0 and result.expectedCountsOk ~= false
     result.present = result.expected - #result.missing
     return result
 end
@@ -421,6 +466,13 @@ local function reportResult(result)
         chatPrint(prefix .. "AssertComplete: " .. (result.assertCompleteOk and "ok" or "missing defs"))
     else
         chatPrint(prefix .. "AssertComplete API missing — used local fallback")
+    end
+
+    if result.expectedCountsOk == false then
+        chatPrint(prefix .. "|cffff6666ExpectedCounts mismatches|r:")
+        for i = 1, #(result.countMismatches or {}) do
+            chatPrint(prefix .. "  " .. result.countMismatches[i])
+        end
     end
 
     for i = 1, #result.missing do

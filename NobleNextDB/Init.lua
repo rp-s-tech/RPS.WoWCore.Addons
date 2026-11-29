@@ -128,6 +128,54 @@ function API.GetClasses()
     return manifest.classes
 end
 
+-- Aura/emote catalogs are declarative and immutable at runtime: the generated
+-- auras_emotes files only register their list once, and consumers read it through
+-- the accessors below. Returned tables are shared, so callers must not modify them.
+-- Ids are unique for auras but the emote catalog intentionally contains a few
+-- preset duplicates (same id, different about text), so the list keeps every entry
+-- in source order while the index resolves a duplicated id to the last entry.
+local auras, aurasById = {}, {}
+local emotes, emotesById = {}, {}
+
+local function buildCatalog(list, label)
+    assert(type(list) == "table", "Invalid " .. label .. " catalog")
+    local entries, entriesById = {}, {}
+    for index = 1, #list do
+        local entry = list[index]
+        assert(type(entry) == "table", "Invalid " .. label .. " entry")
+        local id = tonumber(entry.id)
+        assert(id and id % 1 == 0 and id >= 0, "Invalid " .. label .. " id")
+        entries[index], entriesById[id] = entry, entry
+    end
+    return entries, entriesById
+end
+
+function API.RegisterAuras(list)
+    auras, aurasById = buildCatalog(list, "aura")
+end
+
+function API.GetAuras()
+    return auras
+end
+
+function API.GetAura(id)
+    id = tonumber(id)
+    return id and aurasById[id] or nil
+end
+
+function API.RegisterEmotes(list)
+    emotes, emotesById = buildCatalog(list, "emote")
+end
+
+function API.GetEmotes()
+    return emotes
+end
+
+function API.GetEmote(id)
+    id = tonumber(id)
+    return id and emotesById[id] or nil
+end
+
 -- Mirror the NPC requirement projection in RolePlayCustomNpcOps.cpp, not player unlocks.
 -- Source ReqType maps to native Flags; bit 0 is ChrCustomizationReqFlag::HasRequirements.
 local specialRaceBits = { [34] = 11, [35] = 12, [36] = 13, [37] = 14, [52] = 16,

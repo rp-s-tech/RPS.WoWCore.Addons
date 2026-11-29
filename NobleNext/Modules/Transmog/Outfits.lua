@@ -33,8 +33,10 @@ function ns.CreateDisplayOutfitPicker(parent, outfits, onSelect, drawPreview)
             if name then
                 card.label:SetText(name)
                 card.awaitingModel = true
+                card.model._nnDressSignature = nil
                 card.model:ClearModel()
                 card.model:SetUnit("player")
+                card.requestModel()
                 card:Paint()
             end
         end
@@ -108,8 +110,8 @@ function ns.CreateDisplayOutfitPicker(parent, outfits, onSelect, drawPreview)
                     self.label:SetText(self.partial and (self.outfit .. " (!)") or self.outfit)
                 end
             end
-            card.model:SetScript("OnModelLoaded", function()
-                if card.awaitingModel then
+            card.requestModel = lib.Widgets.BindModelReady(card.model, function()
+                if card.outfit then
                     card.awaitingModel = nil
                     card:Paint()
                 end

@@ -108,6 +108,16 @@ local function IsNpcTarget()
     return UnitExists("target") and not UnitIsPlayer("target")
 end
 
+-- NobleNextGM is load-on-demand, so NPC and teleport panels may be absent here.
+local function FindRegisteredModule(name)
+    local modules = ns.modules
+    if type(modules) ~= "table" then return nil end
+    if type(modules[name]) == "table" then return modules[name] end
+    local byTitle = ns.modulesByTitle
+    local id = type(byTitle) == "table" and byTitle[name] or nil
+    return id and type(modules[id]) == "table" and modules[id] or nil
+end
+
 local function HasAudience(radius)
     if radius == 0 and IsInGroup and not IsInGroup() then
         ns.PrintError("Для отправки группе вступите в группу или укажите радиус 1-90 ярдов.")
@@ -765,10 +775,42 @@ local function InitMasterModule(parent)
     ArmyBtn:SetScript("OnClick", function() ns.ShowModule("Армия") end)
     local NpcPanelBtn = ns.CreateNGButton(MoveSection, "Панель NPC", 120, 24)
     NpcPanelBtn:SetPoint("TOPLEFT", ArmyBtn, "TOPRIGHT", 15, 0)
-    NpcPanelBtn:SetScript("OnClick", function() ns.ShowModule("NPC") end)
     local TelePanelBtn = ns.CreateNGButton(MoveSection, "Телепорты", 90, 24)
     TelePanelBtn:SetPoint("TOPLEFT", NpcPanelBtn, "TOPRIGHT", 10, 0)
-    TelePanelBtn:SetScript("OnClick", function() ns.ShowModule("Tele") end)
+
+    -- NPC and teleport panels come from the optional NobleNextGM addon.
+    local ToolModuleButtons = {
+        { button = NpcPanelBtn, module = "NPC", label = "Существа" },
+        { button = TelePanelBtn, module = "Tele", label = "Телепорты" },
+    }
+    local function ToolModuleReason(entry)
+        return "Модуль «" .. entry.label .. "» недоступен: включите аддон NobleNextGM."
+    end
+    local function RefreshToolModuleButtons()
+        for _, entry in ipairs(ToolModuleButtons) do
+            local available = FindRegisteredModule(entry.module) ~= nil
+            local button = entry.button
+            if button.SetEnabledEx then
+                if available then
+                    button:SetEnabledEx(true)
+                else
+                    button:SetEnabledEx(false, ToolModuleReason(entry))
+                end
+            elseif button.SetEnabled then
+                button:SetEnabled(available)
+            end
+        end
+    end
+    local function OpenToolModule(entry)
+        if not FindRegisteredModule(entry.module) then
+            RefreshToolModuleButtons()
+            ns.PrintError(ToolModuleReason(entry))
+            return
+        end
+        ns.ShowModule(entry.module)
+    end
+    NpcPanelBtn:SetScript("OnClick", function() OpenToolModule(ToolModuleButtons[1]) end)
+    TelePanelBtn:SetScript("OnClick", function() OpenToolModule(ToolModuleButtons[2]) end)
 
     local HistSection = CreateSection(ToolsTab, "История GO / NPC (чат)", 620, 100)
     HistSection:SetPoint("TOPLEFT", MoveSection, "BOTTOMLEFT", 0, -10)
@@ -827,6 +869,7 @@ local function InitMasterModule(parent)
                 if prevOnShow then
                     prevOnShow(...)
                 end
+                RefreshToolModuleButtons()
                 RefreshHistoryLabel()
             end)
         end

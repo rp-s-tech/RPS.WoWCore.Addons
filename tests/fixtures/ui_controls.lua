@@ -71,6 +71,7 @@ if case == "buttons" then
 elseif case == "hover" then
     local tooltip = {}
     GameTooltip = {
+        SetText = function(_, text) tooltip[#tooltip+1] = text end,
         SetOwner=function() end, Show=function() end, Hide=function() end,
         AddLine=function(_, text) table.insert(tooltip, text) end,
     }

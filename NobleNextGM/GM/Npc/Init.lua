@@ -6,7 +6,13 @@ local _, ns = ...
 local Ui = {}
 
 local function SendCmd(cmd, tag)
-    cmd = tostring(cmd or ""):gsub("^%.", "")
+    -- Invariant: the panel builds canonical server commands with one leading
+    -- dot. The queue/whisper transport normalizes the wire form, but callers
+    -- must never depend on that hidden rewrite.
+    cmd = tostring(cmd or "")
+    if cmd == "" then
+        return
+    end
     if ns.EnqueueCommand then
         ns.EnqueueCommand(cmd, { tag = tag or "npcpanel" })
     elseif ns.RunGmCommand then
@@ -75,7 +81,7 @@ local function ConfirmDelete(guid)
         button1 = DELETE or YES,
         button2 = CANCEL or NO,
         OnAccept = function()
-            SendCmd(FormatCmd("npc delete", { guid = guid, [1] = guid }, "npc delete " .. guid), "npcpanel:del")
+            SendCmd(FormatCmd("npc delete", { guid = guid, [1] = guid }, ".npc delete " .. guid), "npcpanel:del")
         end,
         timeout = 0,
         whileDead = true,
@@ -181,7 +187,7 @@ local function InitNpcModule(parent)
             ns.PrintError("Укажите GUID NPC.")
             return
         end
-        SendCmd(FormatCmd("npc move", { guid = g, [1] = g }, "npc move " .. g), "npcpanel:move")
+        SendCmd(FormatCmd("npc move", { guid = g, [1] = g }, ".npc move " .. g), "npcpanel:move")
         ns.SelectionContext.SetNpc(g, ResolveEntry(), nil)
         UpdateContextLabel()
     end)
@@ -192,7 +198,7 @@ local function InitNpcModule(parent)
             ns.PrintError("Укажите GUID NPC.")
             return
         end
-        SendCmd(FormatCmd("go creature", { creature = g, [1] = g }, "go creature " .. g), "npcpanel:go")
+        SendCmd(FormatCmd("go creature", { creature = g, [1] = g }, ".go creature " .. g), "npcpanel:go")
     end)
 
     delBtn:SetScript("OnClick", function()
@@ -209,7 +215,7 @@ local function InitNpcModule(parent)
         if g and ns.SelectionContext then
             ns.SelectionContext.SetNpc(g, ResolveEntry(), nil)
         end
-        SendCmd(FormatCmd("npc info", {}, "npc info"), "npcpanel:info")
+        SendCmd(FormatCmd("npc info", {}, ".npc info"), "npcpanel:info")
     end)
 
     addBtn:SetScript("OnClick", function()
@@ -218,11 +224,11 @@ local function InitNpcModule(parent)
             ns.PrintError("Укажите entry для .npc add.")
             return
         end
-        SendCmd(FormatCmd("npc add", { entry = e, [1] = e }, "npc add " .. e), "npcpanel:add")
+        SendCmd(FormatCmd("npc add", { entry = e, [1] = e }, ".npc add " .. e), "npcpanel:add")
     end)
 
     nearBtn:SetScript("OnClick", function()
-        SendCmd(FormatCmd("npc near", {}, "npc near"), "npcpanel:near")
+        SendCmd(FormatCmd("npc near", {}, ".npc near"), "npcpanel:near")
         C_Timer.After(0.4, RefreshNearList)
     end)
 

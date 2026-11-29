@@ -5,6 +5,7 @@
 ## Version: 0.3.182
 ## Category-enUS: Custom
 ## Dependencies: NobleNext, NobleNextDM
+## OptionalDeps: AIO_Client, NobleNextDB
 ## LoadOnDemand: 1
 Bootstrap.lua
 CommandDefinitions/_Manifest.lua
@@ -26,7 +27,6 @@ Libs/HereBeDragons/LibStub/LibStub.lua
 Libs/HereBeDragons/CallbackHandler-1.0/CallbackHandler-1.0.lua
 Libs/HereBeDragons/HereBeDragons-2.0.lua
 Libs/HereBeDragons/HereBeDragons-Pins-2.0.lua
-Libs/HereBeDragons/HereBeDragons-Migrate.lua
 GM/POI/Types.lua
 GM/POI/Icons.lua
 GM/POI/Cache.lua

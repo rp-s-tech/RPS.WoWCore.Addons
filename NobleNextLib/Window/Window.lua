@@ -6,6 +6,18 @@ local Window = Lib.Window
 local LOGO = "Interface\\AddOns\\NobleNext\\Assets\\LogoMip"
 local responsiveWindows = setmetatable({}, {__mode="k"})
 
+-- The Settings panel owns both window scales and presents them as 85%..150%
+-- steppers sliders. Clamp here as well so stale SavedVariables (the old
+-- 0.75..1.25 / 0.70..1.15 ranges) or extensions cannot request a scale the
+-- panel cannot display, while 150% still reaches the frames.
+local SCALE_MIN, SCALE_MAX = 0.85, 1.50
+
+function Window.ClampScale(value, fallback)
+    value = tonumber(value) or fallback
+    if value ~= value then value = fallback end
+    return math.max(SCALE_MIN, math.min(SCALE_MAX, value))
+end
+
 local function ScreenScale(frame)
     if frame.GetEffectiveScale and UIParent.GetEffectiveScale then
         return frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
@@ -48,7 +60,12 @@ function Window.ApplyResponsiveScale(frame, options, fitOnly)
     local w, h = frame:GetWidth(), frame:GetHeight()
     local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
     if w > 0 and h > 0 and sw > 24 and sh > 24 then
-        local requested = options.mapper and (prefs.miniWindowScale or 0.85) or (prefs.mainWindowScale or 1)
+        local requested
+        if options.mapper then
+            requested = Window.ClampScale(prefs.miniWindowScale, 0.85)
+        else
+            requested = Window.ClampScale(prefs.mainWindowScale, 1)
+        end
         local margin = Window.GetDensity() == "compact" and 0.92 or 1
         local scale = math.min(requested, (sw - 24) * margin / w, (sh - 24) * margin / h)
         local owner = options.owner
@@ -73,7 +90,9 @@ function Window.ApplyResponsiveScale(frame, options, fitOnly)
             end
         end
     end
-    if options.scaleButton then options.scaleButton:SetText(math.floor((prefs.miniWindowScale or 0.85)*100+0.5).."%") end
+    if options.scaleButton then
+        options.scaleButton:SetText(math.floor(Window.ClampScale(prefs.miniWindowScale, 0.85)*100+0.5).."%")
+    end
     frame._nnFitting = nil
 end
 
@@ -484,8 +503,8 @@ function Window.CreateMini(options)
         titleFS:SetPoint("RIGHT", scaleButton, "LEFT", -4, 0)
         scaleButton:SetScript("OnClick", function()
             if Window.setMiniScale then
-                local value = Window.GetPreferences().miniWindowScale or 0.85
-                Window.setMiniScale(value == 0.85 and 1 or 0.85)
+                local value = Window.ClampScale(Window.GetPreferences().miniWindowScale, 0.85)
+                Window.setMiniScale(value == SCALE_MIN and 1 or SCALE_MIN)
             end
         end)
         responsive.scaleButton = scaleButton

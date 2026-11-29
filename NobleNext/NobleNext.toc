@@ -24,7 +24,9 @@ Core/LauncherBootstrap.lua
 NobleNext.lua
 Core/Extensions.lua
 Modules/RoleplayMessages/Init.lua
+Modules/AurasEmotes/Init.lua
 Modules/Transmog/Outfits.lua
+Modules/Transmog/MogIt.lua
 Modules/Transmog/Wardrobe.lua
 Modules/Transmog/Init.lua
 Modules/ItemTooltip/StarterOutfit.lua

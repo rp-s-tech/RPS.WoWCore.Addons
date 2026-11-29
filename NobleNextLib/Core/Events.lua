@@ -159,6 +159,13 @@ end
 -- ---------------------------------------------------------------------------
 -- Sender helpers (server-push may omit sender)
 -- ---------------------------------------------------------------------------
+-- 12.1.5 may deliver restriction-secret identity values. Never compare,
+-- concatenate, tostring or lowercase a secret value: the call would raise a
+-- "secret value" error. Presentation may use a fallback, security must refuse.
+local function isSecret(value)
+    return issecretvalue ~= nil and issecretvalue(value) == true
+end
+
 local function normalizedName(value)
     return tostring(value or ""):gsub("%s+", ""):lower()
 end
@@ -173,7 +180,15 @@ end
 ---@param sender? string
 ---@return boolean
 function ns.Util.IsSelfSender(sender)
-    if sender == nil or sender == "" then
+    if sender == nil then
+        return true
+    end
+    -- Test secrecy before any comparison or conversion: `secret == ""` itself
+    -- is an operation on a secret value and may raise an error on 12.1.5.
+    if isSecret(sender) or type(sender) ~= "string" then
+        return false
+    end
+    if sender == "" then
         return true
     end
 
@@ -181,10 +196,16 @@ function ns.Util.IsSelfSender(sender)
     if UnitFullName then
         name, realm = UnitFullName("player")
     end
-    if not name or name == "" then
+    if isSecret(name) then
+        name = nil
+    end
+    if isSecret(realm) then
+        realm = nil
+    end
+    if type(name) ~= "string" or name == "" then
         name = UnitName and UnitName("player")
     end
-    if not name or name == "" then
+    if isSecret(name) or type(name) ~= "string" or name == "" then
         return false
     end
 

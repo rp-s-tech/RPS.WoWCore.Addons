@@ -16,13 +16,7 @@ function ns.CreateLauncherIcon(parent, texture, isLogo, size)
         icon:SetPoint("CENTER")
         -- Prepared at 128px with antialiased edges and explicit 8-bit alpha.
         -- A distinct path also avoids reusing the legacy BLP texture cache.
-        local loaded = icon:SetTexture("Interface\\AddOns\\NobleNext\\Assets\\LogoLauncher.tga", "CLAMP", "CLAMP", "LINEAR")
-        if loaded == false then loaded = icon:SetTexture("Interface\\AddOns\\NobleNext\\Assets\\LogoMip") end
-        if loaded == false then
-            local fallback = parent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-            fallback:SetPoint("CENTER")
-            fallback:SetText("NG")
-        end
+        icon:SetTexture("Interface\\AddOns\\NobleNext\\Assets\\LogoLauncher.tga", "CLAMP", "CLAMP", "LINEAR")
         icon:SetSnapToPixelGrid(false)
         icon:SetTexelSnappingBias(0)
         return icon
@@ -292,13 +286,8 @@ function ns.CreateQuickFlyoutBar(anchor)
             row.Label:SetJustifyH(inwardLeft and "RIGHT" or "LEFT")
             row.Label:SetText(action.title)
             row.Icon:SetTexture(action.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
-            if action.icon == "Interface\\AddOns\\NobleNext\\Assets\\Logo" then
-                row.Icon:SetTexCoord(0.09, 0.91, 0.09, 0.91)
-                row.Icon:SetSize(21 * BASE_SIZE / LAUNCHER_SIZE, 21 * BASE_SIZE / LAUNCHER_SIZE)
-            else
-                row.Icon:SetTexCoord(0, 1, 0, 1)
-                row.Icon:SetSize(25 * BASE_SIZE / LAUNCHER_SIZE, 25 * BASE_SIZE / LAUNCHER_SIZE)
-            end
+            row.Icon:SetTexCoord(0, 1, 0, 1)
+            row.Icon:SetSize(25 * BASE_SIZE / LAUNCHER_SIZE, 25 * BASE_SIZE / LAUNCHER_SIZE)
             local enabled = action.enabled ~= false
             row:SetEnabled(enabled)
             row.Icon:SetDesaturated(not enabled)

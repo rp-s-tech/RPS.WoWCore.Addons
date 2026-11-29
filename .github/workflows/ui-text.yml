@@ -10,5 +10,61 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.14'
-      - run: python -B -m unittest discover -s tools -p test_ui_text.py
-      - run: python -B tools/check_ui_text.py
+
+      # Static checks run before the Lua runtime is installed: they are pure
+      # Python (policy, generator, packaging metadata, 12.1.5 API guards) and
+      # must never be skipped just because liblua is missing.
+      - name: UI text policy
+        run: python -B tools/check_ui_text.py
+
+      - name: UI text tests
+        run: python -B -m unittest discover -s tools -p test_ui_text.py
+
+      - name: Creature catalog generator tests
+        run: python -B -m unittest discover -s tools -p test_creature_catalog.py
+
+      - name: Client API 12.1.5 compatibility guards (static)
+        run: python -B -m unittest discover -s tests -p 'test_api_compat_12_1_5.py'
+
+      - name: Extension packaging contracts (static part)
+        run: python -B -m unittest discover -s tests -p 'test_extension_packaging.py'
+
+      - name: Install Lua runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends liblua5.4-0
+
+      # Full Lua-runtime suite. The previously excluded tests
+      # (test_mogit_wardrobe, test_rps_native_item_tooltip,
+      # test_ui_controls_runtime) were repaired and are part of the blocking run
+      # again, so regressions in those behaviours block merges too.
+      - name: Lua runtime suite
+        env:
+          RPS_LUA_LIBRARY: liblua5.4.so.0
+        run: |
+          set -e
+          for pattern in \
+            test_addon_access_runtime.py \
+            test_quick_actions_runtime.py \
+            test_launcher_edit_mode_runtime.py \
+            test_dm_ux_runtime.py \
+            test_gm_ux_runtime.py \
+            test_master_ux_runtime.py \
+            test_commands_browser_ux_runtime.py \
+            test_chat_actions_runtime.py \
+            test_custom_npc_runtime.py \
+            test_object_search.py \
+            test_shared_ux_runtime.py \
+            test_staff_presentation_runtime.py \
+            test_retail_compat_runtime.py \
+            test_addon_libraries_runtime.py \
+            test_aura_emote_runtime.py \
+            test_runtime_registrations.py \
+            test_command_registry_runtime.py \
+            test_extension_packaging.py \
+            test_noblenext_data.py \
+            test_mogit_wardrobe.py \
+            test_rps_native_item_tooltip.py \
+            test_ui_controls_runtime.py; do
+            python -B -m unittest discover -s tests -p "$pattern"
+          done

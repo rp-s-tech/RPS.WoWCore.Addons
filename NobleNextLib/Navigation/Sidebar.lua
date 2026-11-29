@@ -6,6 +6,73 @@ local SafeString = Lib.Runtime.Util.SafeString
 local ROW_HEIGHT = 40
 local ROW_GAP = 8
 
+-- Row feedback mirrors button feedback: warmer fill, lit gold rim and a faint
+-- top glow so an unselected entry clearly responds before it is clicked.
+local ROW_REST_FILL = {0.12, 0.098, 0.082, 0.93}
+local ROW_REST_BORDER = {0.34, 0.26, 0.17, 0.85}
+local ROW_HOVER_FILL = {0.22, 0.175, 0.120, 0.72}
+local ROW_HOVER_BORDER = {1, 0.85, 0.46, 1}
+local ROW_PRESSED_FILL = {0.17, 0.135, 0.095, 0.92}
+local ROW_PRESSED_BORDER = {0.92, 0.76, 0.40, 1}
+local ROW_SELECTED_FILL = {0.28, 0.210, 0.115, 0.85}
+local ROW_SELECTED_BORDER = {0.88, 0.71, 0.31, 1}
+local ROW_SELECTED_HOVER_FILL = {0.35, 0.275, 0.155, 0.95}
+local ROW_SELECTED_HOVER_BORDER = {1, 0.86, 0.48, 1}
+local ROW_SELECTED_PRESSED_FILL = {0.24, 0.18, 0.10, 0.92}
+local ROW_GLOW = {1, 0.93, 0.72, 0.28}
+
+local function PaletteColor(key, fallback)
+    local palette = Theme.Palette
+    return (palette and palette[key]) or fallback
+end
+
+local function PaintRow(btn, hover, pressed)
+    if not btn or not btn.SetBackdropColor then return end
+    local selected = btn._nnSelected
+    hover, pressed = hover and true or false, pressed and true or false
+    local fill, border
+    if selected then
+        if pressed then
+            fill, border = ROW_SELECTED_PRESSED_FILL, ROW_PRESSED_BORDER
+        elseif hover then
+            fill, border = ROW_SELECTED_HOVER_FILL, ROW_SELECTED_HOVER_BORDER
+        else
+            fill = PaletteColor("rowSelectedBg", ROW_SELECTED_FILL)
+            border = PaletteColor("borderAccent", ROW_SELECTED_BORDER)
+        end
+    elseif pressed then
+        fill, border = ROW_PRESSED_FILL, ROW_PRESSED_BORDER
+    elseif hover then
+        fill = PaletteColor("rowHoverBg", ROW_HOVER_FILL)
+        border = ROW_HOVER_BORDER
+    else
+        fill = PaletteColor("panelBg", ROW_REST_FILL)
+        border = PaletteColor("borderDefault", ROW_REST_BORDER)
+    end
+    btn:SetBackdropColor(fill[1], fill[2], fill[3], fill[4] or 1)
+    btn:SetBackdropBorderColor(border[1], border[2], border[3], border[4] or 1)
+    local indicator = btn.Indicator
+    if indicator then
+        local show = selected or (hover and not pressed)
+        if indicator.SetShown then indicator:SetShown(show)
+        elseif show then indicator:Show() else indicator:Hide() end
+        if indicator.SetAlpha then
+            indicator:SetAlpha(selected and 1 or ((hover and not pressed) and 0.6 or 1))
+        end
+    end
+    local glow = btn.HoverGlow
+    if glow and not btn.SetHighlightTexture then
+        if hover and not pressed then glow:Show() else glow:Hide() end
+    end
+    local fs = btn.GetFontString and btn:GetFontString()
+    if fs and fs.SetTextColor then
+        if pressed then fs:SetTextColor(0.88, 0.78, 0.58)
+        elseif hover then fs:SetTextColor(1, 0.96, 0.84)
+        elseif selected then fs:SetTextColor(1, 0.9, 0.7)
+        else fs:SetTextColor(0.76, 0.69, 0.58) end
+    end
+end
+
 local function CreateSidebarButton(parent, item)
     local btn = CreateFrame("Button", nil, parent, "BackdropTemplate")
     btn:SetSize((parent:GetWidth() or 140) - 12, ROW_HEIGHT)
@@ -42,6 +109,21 @@ local function CreateSidebarButton(parent, item)
     indicator:Hide()
     btn.Indicator = indicator
 
+    local hoverGlow = btn:CreateTexture(nil, "HIGHLIGHT")
+    if hoverGlow.SetPoint then
+        hoverGlow:SetPoint("TOPLEFT", btn, "TOPLEFT", 1, -1)
+        hoverGlow:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -1, 1)
+    end
+    if Theme.SetSolid then
+        Theme.SetSolid(hoverGlow, 1, 0.90, 0.62, 0.10)
+    elseif hoverGlow.SetColorTexture then
+        hoverGlow:SetColorTexture(1, 0.90, 0.62, 0.10)
+    end
+    if hoverGlow.SetBlendMode then hoverGlow:SetBlendMode("ADD") end
+    if btn.SetHighlightTexture then btn:SetHighlightTexture(hoverGlow, "ADD") end
+    btn.HoverGlow = hoverGlow
+    btn._nnHovered, btn._nnPressed, btn._nnSelected = false, false, false
+
     -- BackdropTemplate Button has no default FontString; create one explicitly.
     local fs = btn:CreateFontString(nil, "OVERLAY", Theme.FONT.normal)
     btn:SetFontString(fs)
@@ -58,7 +140,8 @@ local function CreateSidebarButton(parent, item)
 end
 
 local function ApplySelected(btn, selected)
-    btn.Indicator:SetShown(selected)
+    btn._nnSelected = selected and true or false
+    btn.Indicator:SetShown(btn._nnSelected)
     if selected then
         Theme.Apply(btn, "tabSelected")
         local fs = btn:GetFontString()
@@ -68,6 +151,8 @@ local function ApplySelected(btn, selected)
         local fs = btn:GetFontString()
         if fs then fs:SetTextColor(0.76, 0.69, 0.58) end
     end
+    -- A selection change may land under the cursor; keep the hover feedback.
+    if btn._nnHovered or btn._nnPressed then PaintRow(btn, btn._nnHovered, btn._nnPressed) end
 end
 
 --- Create a fixed-width scrollable sidebar.
@@ -200,8 +285,30 @@ function Navigation.CreateSidebar(parent, options)
                     GameTooltip:AddLine(slash, 0.55, 0.75, 0.95)
                 end
                 GameTooltip:Show()
+                if not selfBtn.IsEnabled or selfBtn:IsEnabled() then
+                    selfBtn._nnHovered = true
+                    PaintRow(selfBtn, true, false)
+                end
             end)
-            btn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+            btn:SetScript("OnLeave", function(selfBtn)
+                GameTooltip:Hide()
+                selfBtn._nnHovered, selfBtn._nnPressed = false, false
+                PaintRow(selfBtn, false, false)
+            end)
+            btn:SetScript("OnMouseDown", function(selfBtn, mouseButton)
+                if mouseButton ~= "LeftButton" then return end
+                if selfBtn.IsEnabled and not selfBtn:IsEnabled() then return end
+                selfBtn._nnPressed = true
+                PaintRow(selfBtn, true, true)
+            end)
+            btn:SetScript("OnMouseUp", function(selfBtn)
+                selfBtn._nnPressed = false
+                PaintRow(selfBtn, selfBtn._nnHovered and true or false, false)
+            end)
+            btn:SetScript("OnHide", function(selfBtn)
+                selfBtn._nnHovered, selfBtn._nnPressed = false, false
+                PaintRow(selfBtn, false, false)
+            end)
             table.insert(self.buttons, btn)
         end
         Relayout()

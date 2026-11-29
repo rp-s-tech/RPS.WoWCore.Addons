@@ -2,9 +2,12 @@
 local ns = LibStub("NobleNextLib-1.0").Runtime
 local actions, contextMenu = {}, nil
 local fallbackIcon = "Interface\\Icons\\INV_Misc_QuestionMark"
+-- Only player-facing actions are visible by default. DM/GM quick actions stay
+-- hidden until the user selects them (Settings -> Modification -> NobleNext or
+-- Edit Mode); the server enforces actual permissions.
 local defaultVisible = {
-    ["module:transmog"]=true, character=true, profile=true, barbershop=true,
-    ["module:phase"]=true, ["module:master"]=true, ["module:gobmover"]=true,
+    ["module:transmog"]=true, ["module:aurasemotes"]=true,
+    character=true, profile=true, barbershop=true,
 }
 
 local function finiteNumber(value, fallback)
@@ -67,19 +70,44 @@ local function resolve(id)
             id=id, title=moduleId == "transmog" and "Трансмогрификация" or module.title,
             icon=module.icon or fallbackIcon,
             order=moduleId == "transmog" and 10 or module.order or 500, requiredLevel=module.requiredLevel or 0,
-            allowInCombat=true, onClick=function() return ns.ShowModule(moduleId) end,
+            allowInCombat=true, onClick=function()
+                -- Embedded modules open straight into their compact mini-window:
+                -- the full shell/sidebar is reserved for the explicit launcher
+                -- action. External modules own their real window and always use
+                -- the full-show path. A missing popout API (or a refused popout)
+                -- degrades to the full window instead of failing the click.
+                if not module.open and type(ns.PopoutModule) == "function"
+                    and ns.PopoutModule(moduleId) ~= false then
+                    return true
+                end
+                return ns.ShowModule(moduleId)
+            end,
         }
     end
     return actions[id]
 end
 
 local function available(action)
-    if not action or not ns.Access.Allows(action.requiredLevel) then return false end
+    if not action then return false end
     if action.isAvailable then
         local ok, result = pcall(action.isAvailable)
         return ok and result == true
     end
     return true
+end
+
+local function actionModuleId(id)
+    return type(id) == "string" and id:match("^module:(.+)$") or nil
+end
+
+-- Staff/DM quick actions enter the native menu only after an explicit choice
+-- (their own checkbox) or when the corresponding module section is visible.
+local function menuVisible(action)
+    if not action or not available(action) then return false end
+    if (action.requiredLevel or 0) <= 0 then return true end
+    if action.visible == true then return true end
+    local moduleId = actionModuleId(action.id)
+    return moduleId ~= nil and ns.IsModuleVisible and ns.IsModuleVisible(moduleId) == true
 end
 
 local function combatReason(action)
@@ -156,7 +184,7 @@ function ns.ExecuteQuickAction(id)
     local action = resolve(id)
     local reason
     if not available(action) then
-        reason = "Действие недоступно: проверьте права или загрузку нужного аддона."
+        reason = "Действие недоступно: проверьте загрузку нужного аддона."
     else
         reason = combatReason(action)
     end
@@ -219,23 +247,30 @@ function ns.OpenQuickContextMenu(anchor)
         root:CreateTitle("Меню")
         local section = 0
         for _, action in ipairs(ns.GetAvailableQuickActions()) do
-            local group = action.requiredLevel >= 2 and 2 or action.requiredLevel >= 1 and 1 or 0
-            if group ~= section then
-                root:CreateDivider()
-                root:CreateTitle(group == 1 and "Мастер (ДМ)" or "Инструменты мира (ГМ)")
-                section = group
-            end
-            local id = action.id
-            local item = root:CreateButton(action.title, function() ns.ExecuteQuickAction(id) end)
-            item:SetEnabled(action.enabled)
-            if action.disabledReason then
-                local reason = action.disabledReason
-                item:SetTooltip(function(tooltip) tooltip:AddLine(reason) end)
+            if menuVisible(action) then
+                local group = action.requiredLevel >= 2 and 2 or action.requiredLevel >= 1 and 1 or 0
+                if group ~= section then
+                    root:CreateDivider()
+                    root:CreateTitle(group == 1 and "Мастер (ДМ)"
+                        or group == 2 and "Инструменты мира (ГМ)" or "Быстрые действия")
+                    section = group
+                end
+                local id = action.id
+                local item = root:CreateButton(action.title, function() ns.ExecuteQuickAction(id) end)
+                item:SetEnabled(action.enabled)
+                if action.disabledReason then
+                    local reason = action.disabledReason
+                    item:SetTooltip(function(tooltip) tooltip:AddLine(reason) end)
+                end
             end
         end
-        if not launcher then return end
         root:CreateDivider()
-        root:CreateButton("Настройки быстрых действий", function() launcher:OpenSettings() end)
+        if ns.OpenUISettings then
+            root:CreateButton("Настройки NobleNext (разделы и ГМ)", function() ns.OpenUISettings() end)
+        end
+        if launcher then
+            root:CreateButton("Настройки быстрых действий", function() launcher:OpenSettings() end)
+        end
     end)
     return true
 end
@@ -265,4 +300,5 @@ function NobleNext_OnAddonCompartmentLeave() GameTooltip:Hide() end
 if ns.Subscribe then
     ns.Subscribe("ACCESS_CHANGED", "NobleNextQuickContext", ns.CloseQuickContextMenu)
     ns.Subscribe("QUICK_ACTIONS_CHANGED", "NobleNextQuickContextRefresh", ns.CloseQuickContextMenu)
+    ns.Subscribe("MODULES_VISIBILITY_CHANGED", "NobleNextQuickContextModules", ns.CloseQuickContextMenu)
 end

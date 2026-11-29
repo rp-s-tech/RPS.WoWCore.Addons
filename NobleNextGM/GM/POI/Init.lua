@@ -52,7 +52,7 @@ function ns.PoiRequestSyncFromAddon()
         return false
     end
 
-    if ns.RunGmCommand("poi sync") ~= true then return false end
+    if ns.RunGmCommand(".poi sync") ~= true then return false end
     syncRequested = true
     if ns.PrintDebug then
         ns.PrintDebug("POI: sync запрошен аддоном при загрузке")

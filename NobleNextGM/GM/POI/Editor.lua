@@ -9,6 +9,14 @@ local MAX_COMMAND_LEN = 1024
 local MAX_NAME_LEN = 80
 local MAX_DESC_LEN = 220
 
+local function PoiTooltip(button)
+    local entry = button.poi
+    if not entry then return end
+    local lines = {ns.PoiIconLabel(entry.iconKey or "Misc")}
+    if entry.desc and entry.desc ~= "" then lines[#lines+1] = ns.PoiDescriptionForEdit(entry.desc) end
+    return string.format("#%d %s", entry.id, entry.name or "?"), lines
+end
+
 local initColorDropdown
 local syncColorDropdownButton
 
@@ -30,7 +38,7 @@ local function runPoiCommand(command, quiet)
 end
 
 local function commandLen(command)
-    return #("." .. tostring(command or ""))
+    return #tostring(command or "")
 end
 
 local function runLimitedCommand(command, label, quiet)
@@ -135,7 +143,7 @@ local function buildApplyCommand(id)
     local ownerText = Ui.OwnerBox and Ui.OwnerBox:GetText() or ""
 
     local cmd = string.format(
-        "poi set apply %d %d %s %d %d %d",
+        ".poi set apply %d %d %s %d %d %d",
         id, entry.type, entry.key, colorKey, ownerMode, posFlag
     )
 
@@ -160,10 +168,10 @@ local function saveProperties()
 
     if name ~= "" then
         -- These handlers take Tail, not TokenizePoiArgs: escaping would be stored literally.
-        table.insert(commands, { "poi set name " .. id .. " " .. quoteTailArg(name), "Имя" })
+        table.insert(commands, { ".poi set name " .. id .. " " .. quoteTailArg(name), "Имя" })
     end
     if Ui.DescBox then
-        table.insert(commands, { "poi set des " .. id .. " " .. (desc ~= "" and quoteTailArg(desc) or '""'), "Описание" })
+        table.insert(commands, { ".poi set des " .. id .. " " .. (desc ~= "" and quoteTailArg(desc) or '""'), "Описание" })
     end
 
     for _, item in ipairs(commands) do
@@ -199,11 +207,11 @@ local function createPoiFromEditor()
     local iconKey = Ui.SelectedIconKey or "Misc"
 
     if name == "" and desc == "" and legacyType == 0 and colorKey == 0 then
-        if runPoiCommand("poi create") then createdRequestSent() end
+        if runPoiCommand(".poi create") then createdRequestSent() end
         return
     end
 
-    local command = "poi create " .. quoteArg(name ~= "" and name or "Точка интереса")
+    local command = ".poi create " .. quoteArg(name ~= "" and name or "Точка интереса")
     if legacyType ~= 0 or desc ~= "" or colorKey ~= 0 then
         command = command .. " " .. legacyType
     end
@@ -352,7 +360,7 @@ end
 
 function ns.PoiEditor.RefreshList()
     ns.PoiEditor.SetStatus("Загружаем точки с сервера...", "info")
-    runPoiCommand("poi sync")
+    runPoiCommand(".poi sync")
 end
 
 function ns.PoiEditor.Init(parent)
@@ -441,17 +449,7 @@ function ns.PoiEditor.Init(parent)
             if fs.SetNonSpaceWrap then fs:SetNonSpaceWrap(false) end
             fs:SetText(string.format("#%d %s", row.id, row.name or "?"))
             btn.poi = row
-            btn:SetScript("OnEnter", function(self)
-                local entry = self.poi
-                GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-                GameTooltip:SetText(string.format("#%d %s", entry.id, entry.name or "?"))
-                GameTooltip:AddLine(ns.PoiIconLabel(entry.iconKey or "Misc"), 0.94, 0.78, 0.38)
-                if entry.desc and entry.desc ~= "" then
-                    GameTooltip:AddLine(ns.PoiDescriptionForEdit(entry.desc), 0.95, 0.90, 0.80, true)
-                end
-                GameTooltip:Show()
-            end)
-            btn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+            NNL.Widgets.SetTooltip(btn, PoiTooltip, nil, "ANCHOR_LEFT")
         end,
     })
 
@@ -475,7 +473,7 @@ function ns.PoiEditor.Init(parent)
 
     local SyncBtn = ns.CreateNGButton(EditSection, "Обновить", 84, 24)
     SyncBtn:SetPoint("LEFT", CreateBtn, "RIGHT", 4, 0)
-    SyncBtn:SetScript("OnClick", function() runPoiCommand("poi sync") end)
+    SyncBtn:SetScript("OnClick", function() runPoiCommand(".poi sync") end)
     NNL.Widgets.SetActionIcon(SyncBtn, "Reset", {size = 20, keepText = true})
     SyncBtn:SetWidth(108)
 
@@ -488,7 +486,7 @@ function ns.PoiEditor.Init(parent)
         local id = requireId()
         if id then
             ns.PoiEditor.SetStatus("Удаляем POI...", "warning")
-            runPoiCommand("poi delete " .. id)
+            runPoiCommand(".poi delete " .. id)
         end
     end)
 

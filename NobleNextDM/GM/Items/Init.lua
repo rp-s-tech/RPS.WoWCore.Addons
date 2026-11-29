@@ -11,6 +11,7 @@ local ERRORS = { no_gem_slot = "Для этой руны нужно повыси
     stale_item = "Предмет уже изменён. Обновите данные.", save_failed = "Запись не подтверждена. Повторите сохранение.",
     actor_busy = "Предмет ещё сохраняется. Повторите сохранение.", invalid_reason = "Укажите причину изменения.",
     invalid_item_metadata = "Проверьте значения характеристик.", item_unavailable = "Предмет недоступен.",
+    permission_denied = "Недостаточно прав доступа.", rate_limited = "Слишком частые запросы, подождите 1 сек.",
     request_conflict = "Содержание запроса изменилось. Обновите данные." }
 local ICONS = { item = "Interface\\Icons\\INV_Chest_Plate01", values = "Interface\\Icons\\INV_MISC_RUNE_01",
     save = "Interface\\Icons\\INV_Misc_Note_01" }
@@ -78,6 +79,11 @@ local function Build(parent)
     valuesContent:SetSize(560, 220)
     valuesScroll:SetScrollChild(valuesContent)
     local ROW, FIXED = 27, 8 + 120 + 8 + 8 + 96 + 8
+    local tracker = ns.NNL.Layout.CreateFormTracker()
+    local function SyncDraft()
+        dirty = tracker:SyncVisuals()
+        if apply and apply.SetActiveState then apply:SetActiveState(dirty and not pending) end
+    end
     local function Current()
         for _, item in ipairs(state and state.slots or {}) do if item.slot == selectedSlot then return item end end
     end
@@ -153,6 +159,12 @@ local function Build(parent)
             field.box:SetShown(visible)
             field.box:SetText(values[field.key] and tostring(values[field.key]) or "")
         end
+        local snapshot = {}
+        for index, field in ipairs(fields) do
+            if field.active and hasValues then snapshot[index] = field.box:GetText() end
+        end
+        tracker:SetSnapshot(snapshot)
+        SyncDraft()
         UpdateControls(item)
         for _, dropdown in ipairs({ slotDropdown, actionDropdown, gradeDropdown, abilityDropdown }) do
             dropdown:GenerateMenu()
@@ -214,6 +226,15 @@ local function Build(parent)
             if type(payload) ~= "table" then return end
             if expectedTarget and payload.state and payload.state.target ~= expectedTarget then return end
             if payload.requestId and payload.requestId ~= requestSerial then return end
+            -- 07_RPS_Items.lua refuses a read with {state = nil, error = ...}; without this branch
+            -- the panel would report a permission or rate refusal as "Игрок не найден.".
+            if payload.error then
+                if pending then return end
+                waiting = false
+                status:SetText("Не удалось загрузить предметы: " .. (ERRORS[payload.error]
+                    or (R.FormatSystemError and R.FormatSystemError(payload.error)) or tostring(payload.error)))
+                return
+            end
             if pending or dirty then return end
             state = payload.state
             if payload.catalog then
@@ -229,7 +250,7 @@ local function Build(parent)
                         local tint = row:CreateTexture(nil, "BACKGROUND")
                         tint:SetAllPoints(row)
                         local box = ns.CreateNGEditBox(row, nil, 98, 22, {
-                            numericStep = 1, onStep = function() dirty = true end,
+                            numericStep = 1, onStep = SyncDraft,
                         })
                         box:SetPoint("RIGHT", row, "RIGHT", -4, 0)
                         local caption = ns.CreateNGLabel(row, "")
@@ -238,6 +259,7 @@ local function Build(parent)
                         caption:SetJustifyH("LEFT")
                         field = { row = row, tint = tint, label = caption, box = box }
                         fields[index] = field
+                        tracker:Register(index, box, function(value) return tonumber(value) or (value == "" and 0 or value) end)
                         local placeholder = box:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
                         placeholder:SetPoint("LEFT", box, "LEFT", 6, 0)
                         placeholder:SetText("0")
@@ -249,7 +271,7 @@ local function Build(parent)
                         box:HookScript("OnEditFocusGained", function() focused = true; UpdatePlaceholder() end)
                         box:HookScript("OnEditFocusLost", function() focused = false; UpdatePlaceholder() end)
                         box:SetScript("OnTextChanged", function(_, userInput)
-                            if userInput then dirty = true end
+                            if userInput then SyncDraft() end
                             UpdatePlaceholder()
                         end)
                     end

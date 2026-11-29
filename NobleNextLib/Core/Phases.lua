@@ -45,6 +45,14 @@ local function trim(value)
     return (tostring(value or ""):gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
+-- 12.1.5 marks unit names secret while the unit identity is restricted
+-- (UnitName/UnitFullName SecretWhenUnitIdentityRestricted). A secret value must
+-- never be compared, concatenated or passed to C_ChatInfo.SendAddonMessage
+-- (SecretArguments = "NotAllowed"); test it before any other use.
+local function isSecret(value)
+    return issecretvalue ~= nil and issecretvalue(value) == true
+end
+
 local function normalizeU32(value)
     if value < 0 then
         return value + 4294967296
@@ -289,17 +297,29 @@ end
 local function ownWhisperTargets()
     -- Prefer bare UnitName first (AIO/Transmog). Name-Realm often fails CanWhisper
     -- for self-target on private realms / connected-realm clients.
+    -- Secret identity values are dropped: they can not be used as a whisper
+    -- target and would make the send fail or error.
     local targets, seen = {}, {}
     local function push(value)
-        value = tostring(value or "")
-        if value == "" or seen[value] then
+        if isSecret(value) or type(value) ~= "string" or value == "" or seen[value] then
             return
         end
         seen[value] = true
         targets[#targets + 1] = value
     end
     push(UnitName and UnitName("player"))
-    local fullName, realm = UnitFullName and UnitFullName("player")
+    -- Do not use `UnitFullName and UnitFullName(...)`: the `and` expression
+    -- truncates the call to a single return value and would drop the realm.
+    local fullName, realm
+    if UnitFullName then
+        fullName, realm = UnitFullName("player")
+    end
+    if isSecret(fullName) then
+        fullName = nil
+    end
+    if isSecret(realm) then
+        realm = nil
+    end
     push(fullName)
     if fullName and realm and realm ~= "" then
         push(fullName .. "-" .. realm)
@@ -348,10 +368,6 @@ local function sendRaw(message)
             end
         end
         return false, "addon send failed:" .. tostring(lastResult)
-    end
-    if SendAddonMessage then
-        SendAddonMessage(P.PREFIX, message, "WHISPER", targets[1])
-        return true
     end
     return false, "addon messaging unavailable"
 end

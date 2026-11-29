@@ -1,5 +1,16 @@
 local Util = LibStub("NobleNextLib-1.0").Runtime.Util
 
+function Util.Trim(value)
+    return Util.SafeString(value):match("^%s*(.-)%s*$")
+end
+
+function Util.Integer(value, minimum, maximum)
+    if issecretvalue and issecretvalue(value) then return nil end
+    local number = tonumber(value)
+    if number and number > -math.huge and number < math.huge and number == math.floor(number)
+        and (not minimum or number >= minimum) and (not maximum or number <= maximum) then return number end
+end
+
 -- Keep small IDs compatible with existing consumers; never round a uint64 through a double.
 function Util.SpawnId(value)
     if issecretvalue and issecretvalue(value) then return nil end

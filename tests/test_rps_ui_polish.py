@@ -3,6 +3,85 @@ import lua_runtime as runtime
 
 
 class RpUiPolish(runtime.LuaRuntimeCase):
+    def test_mogit_availability_is_owned_by_the_bridge(self):
+        body = self.fixture("player_ux.lua") + r'''
+ns.MogItBridge={IsAvailable=function() return false,'Неподдерживаемый API MogIt.' end,Close=function() end}
+MogIt={frame={}}
+slot(1)
+local catalog
+for _,f in ipairs(frames) do if f.options and f.options.text=='Каталог MogIt' then catalog=f end end
+assert(catalog and not catalog.enabled and catalog.reason=='Неподдерживаемый API MogIt.')
+ns.MogItBridge.IsAvailable=function() return true end
+slot(1)
+assert(catalog.enabled,'ordinary MogIt does not need a patched OpenNobleNextCatalog function')
+assert(MogIt.OpenNobleNextCatalog==nil)
+'''
+        self.execute(body, "SCENARIO='wardrobe'")
+
+    def test_shared_form_tracker_normalizes_and_tooltips_bind_once(self):
+        self.execute(r'''
+local lib={Runtime={Util={}},Theme={},Widgets={},Layout={}}
+LibStub=function() return lib end
+assert(loadfile(ROOT..'/Addons/NobleNextLib/Core/Util.lua'))()
+assert(loadfile(ROOT..'/Addons/NobleNextLib/Widgets/Button.lua'))()
+assert(loadfile(ROOT..'/Addons/NobleNextLib/Layout/Layout.lua'))()
+local function box(text)
+    return {text=text,GetText=function(self) return self.text end,
+        SetDirtyState=function(self,value) self.dirty=value end}
+end
+local submit={SetActiveState=function(self,value) self.active=value end}
+local tracker=lib.Layout.CreateFormTracker({submitButton=submit})
+local first,second=box('1'),box('')
+local function normalize(value) return tonumber(value) or (value=='' and 0 or value) end
+tracker:Register('first',first,normalize);tracker:Register('second',second,normalize)
+tracker:SetSnapshot({first=1,second=''})
+first.text='01';second.text='0';assert(not tracker:SyncVisuals() and not submit.active)
+first.text='bad';assert(tracker:SyncVisuals() and first.dirty and submit.active)
+assert(first._rpsBaseline=='1','typing or failed writes cannot accept a snapshot')
+tracker:SetSnapshot({first='bad',second=0});assert(not tracker:IsDirty())
+tracker:SetSnapshot(nil);first.text='-';assert(not tracker:SyncVisuals())
+assert(lib.Runtime.Util.Integer('1.5',0,10)==nil and lib.Runtime.Util.Integer('1e999')==nil)
+assert(lib.Runtime.Util.Trim('  hello  ')=='hello')
+local function node()
+    return {hooks={},scripts={OnEnter=function() end},GetScript=function(self,key) return self.scripts[key] end,
+        SetScript=function(self,key,fn) self.scripts[key]=fn end,
+        HookScript=function(self,key,fn) self.hooks[key]=self.hooks[key] or {};table.insert(self.hooks[key],fn) end}
+end
+local owner,seen,hidden
+GameTooltip={SetOwner=function(_,value) owner=value end,SetText=function(_,text) seen=text end,
+    AddLine=function() end,Show=function() end,Hide=function() hidden=true end,
+    IsOwned=function(_,value) return value==owner end}
+local a,b=node(),node()
+lib.Widgets.SetTooltip(a,'old');lib.Widgets.SetTooltip(a,'new')
+lib.Widgets.SetTooltip(b,function(self) return self.title,'body' end)
+assert(#a.hooks.OnEnter==1 and a.hooks.OnEnter[1]==b.hooks.OnEnter[1])
+a.hooks.OnEnter[1](a);assert(seen=='new')
+b.title='recycled';b.hooks.OnEnter[1](b);assert(seen=='recycled')
+a.hooks.OnLeave[1](a);assert(not hidden)
+b.hooks.OnLeave[1](b);assert(hidden)
+''')
+
+    def test_wardrobe_reuses_complete_projection_and_invalidates_reset_or_draft(self):
+        body = self.fixture("player_ux.lua") + r'''
+local card=frame('DressUpModel')
+assert(drawCard(card,106005)==true)
+local writes=#card.writes
+assert(drawCard(card,106005)==true and #card.writes==writes,'identical cards must not redress')
+assert(drawCard(card,106006)==true and #card.writes>writes,'candidate changes must redress')
+writes=#card.writes;card._nnDressSignature=nil
+assert(drawCard(card,106006)==true and #card.writes>writes,'native reset must invalidate the cache')
+click('Без шлема и плаща')
+writes=#card.writes
+assert(drawCard(card,106006)==true and #card.writes>writes,'draft edits invalidate every affected card')
+card.geo=false;card.IsGeoReady=function(self) return self.geo end
+writes=#card.writes
+assert(drawCard(card,106006)==nil and #card.writes==writes and not card._nnDressSignature)
+card.geo=true;assert(drawCard(card,106006)==true and #card.writes>writes)
+card:Hide();assert(drawCard(card,106006)==nil and not card._nnDressSignature,'hidden actors cannot keep successful projections')
+card:Show();assert(drawCard(card,106006)==true)
+'''
+        self.execute(body, "SCENARIO='cards'")
+
     def fixture(self, name):
         return (runtime.ROOT / "Addons/tests/fixtures" / name).read_text(encoding="utf-8")
 
@@ -258,16 +337,25 @@ function frame:GetHeight() return self.h end
 function frame:SetWidth(w) self.w=w end
 function frame:SetScale(scale) self.scale=scale end
 function frame:SetClampedToScreen(value) self.clamped=value end
+-- Both scales share the 85%..150% window; clamping keeps stale saves usable.
+assert(lib.Window.ClampScale(0.70)==0.85 and lib.Window.ClampScale(1.15)==1.15)
+assert(lib.Window.ClampScale(1.50)==1.50 and lib.Window.ClampScale(3)==1.50)
 for _, screen in ipairs({{800,600},{1366,768},{1920,1080},{2560,1080}}) do
     sw,sh=screen[1],screen[2]
-    for _, scale in ipairs({0.75,1,1.25}) do
+    for _, scale in ipairs({0.85,1,1.25,1.5}) do
         prefs.mainWindowScale=scale
         lib.Window.ApplyResponsiveScale(frame,{main=true})
-        assert(frame.scale>0 and frame.scale<=scale and frame.clamped)
+        local requested=lib.Window.ClampScale(scale)
+        assert(frame.scale>0 and frame.scale<=requested and frame.clamped)
         assert(frame.w*frame.scale<=sw-24 and frame.h*frame.scale<=sh-24)
     end
 end
 assert(frame.w==1060)
+-- 150% must reach the frame on a viewport that can fit it.
+sw,sh=2560,1080
+prefs.mainWindowScale=1.5
+lib.Window.ApplyResponsiveScale(frame,{main=true})
+assert(frame.scale==1.5,'the 150% upper bound must not be clamped away')
 prefs.windowUserSized=true; frame.w=1130
 lib.Window.ApplyResponsiveScale(frame,{main=true}); assert(frame.w==1130)
 prefs.windowUserSized=false; prefs.densityMode='standard'
@@ -340,7 +428,7 @@ assert(info.frame.points[1][1]=='TOPRIGHT','100% must select the available side'
 '''
         self.execute(body)
 
-    def test_native_settings_registration_limits_and_immediate_local_updates(self):
+    def test_native_settings_registration_scale_sliders_and_immediate_local_updates(self):
         self.execute(r'''
 local nodes={}
 local function node(options)
@@ -350,16 +438,32 @@ local function node(options)
     function n:GetText() return self.text end
     function n:SetChecked(value) self.checked=value end
     function n:GetChecked() return self.checked end
+    function n:SetValue(value)
+        self.value=value
+        if self.callback then self.callback(self,value) end
+    end
+    function n:Init(value,low,high,steps,formatters)
+        self.value,self.min,self.max,self.steps,self.formatters=value,low,high,steps,formatters
+    end
+    function n:RegisterCallback(event,fn) self.callback=fn; self.event=event end
+    function n:SetJustifyH(value) self.justify=value end
     for _, key in ipairs({'Hide','Show','SetPoint','SetSize','SetWordWrap','SetParent','ClearAllPoints',
             'SetAllPoints','ClearFocus','RegisterEvent','UnregisterEvent'}) do n[key]=function() end end
     nodes[#nodes+1]=n;return n
 end
-CreateFrame=function() return node() end
+CreateFrame=function(kind,name,parent,template)
+    local n=node(); n.kind,n.template=kind,template
+    if template=='MinimalSliderWithSteppersTemplate' then n.RightText=node({right=true}) end
+    return n
+end
+MinimalSliderWithSteppersMixin={Label={Right=1,Min=2,Max=3},Event={OnValueChanged='OnValueChanged'}}
 UIParent={GetWidth=function() return 1920 end,GetHeight=function() return 1080 end}
 local ns={Emit=function(event) assert(event=='UI_LAYOUT_CHANGED') end}
 local lib={Runtime=ns,Window={},Theme={},Layout={},Resize={},Widgets={}}
 LibStub=function() return lib end
-lib.Widgets.CreateLabel=function(_,options) local n=node();n.text=options.text;return n end
+lib.Widgets.CreateLabel=function(_,options)
+    local n=node();n.text=options.text;n.label=true;return n
+end
 lib.Widgets.CreateButton=function(_,options) local n=node();n.text=options.text;return n end
 lib.Widgets.CreateEditBox=function(_,options) return node(options) end
 lib.Widgets.CreateDropdown=function(_,options)
@@ -383,12 +487,37 @@ nodes[1].scripts.OnEvent()
 assert(registered and lib.Window.GetPreferences().miniWindowScale==0.85)
 ns.OpenUISettings();assert(opened==73 and NobleNextDB.ui.sentinel=='kept')
 registered.scripts.OnShow()
+local sliders={}
 for _, n in ipairs(nodes) do
-    if n.options.min==75 then n:SetText('200'); n.scripts.OnEnterPressed(n) end
-    if n.options.min==70 then n:SetText('40'); n.scripts.OnEnterPressed(n) end
+    if n.steps and n.min==85 and n.max==150 then sliders[#sliders+1]=n end
 end
-assert(NobleNextDB.ui.mainWindowScale==1.25 and NobleNextDB.ui.miniWindowScale==0.70)
+assert(#sliders==2,'both window scales must be steppers sliders')
+local main,mini
+for _, n in ipairs(sliders) do
+    assert(n.steps==13,'85%..150% in 5% steps is 13 steps')
+    assert(n.formatters[MinimalSliderWithSteppersMixin.Label.Min]()=='85%')
+    assert(n.formatters[MinimalSliderWithSteppersMixin.Label.Max]()=='150%')
+    local text=n.formatters[MinimalSliderWithSteppersMixin.Label.Right](n.value)
+    assert(text=='100%' or text=='85%','right label must show the current percentage')
+    if n.value==100 then main=n else mini=n end
+end
+assert(main and mini and main.formatters[MinimalSliderWithSteppersMixin.Label.Right](100)=='100%')
+assert(mini.formatters[MinimalSliderWithSteppersMixin.Label.Right](85)=='85%')
+main:SetValue(150)
+assert(NobleNextDB.ui.mainWindowScale==1.5,'moving the main slider must save 150%')
+mini:SetValue(85)
+assert(NobleNextDB.ui.miniWindowScale==0.85)
+for _, n in ipairs(nodes) do
+    if n.label then assert(n.justify=='LEFT','every settings label and hint is left-justified') end
+end
+NobleNextDB.ui.mainWindowScale=0.5; NobleNextDB.ui.miniWindowScale=9
+assert(lib.Window.GetPreferences().mainWindowScale==0.85,'stale low saves clamp to 85%')
+assert(lib.Window.GetPreferences().miniWindowScale==1.5,'stale high saves clamp to 150%')
+lib.Window.setMiniScale(1.20)
+assert(NobleNextDB.ui.miniWindowScale==1.20)
+assert(math.abs(mini.value-120)<0.001,'panel refresh must move the slider to the saved value')
 lib.Window.setMiniScale(0.85);assert(NobleNextDB.ui.miniWindowScale==0.85)
+assert(lib.Window.ClampScale(0.70)==0.85 and lib.Window.ClampScale(1.50)==1.50)
 ''')
 
     def test_outfit_and_double_digit_dice_labels_have_reserved_width(self):
