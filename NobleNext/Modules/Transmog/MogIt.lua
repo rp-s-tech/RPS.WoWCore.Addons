@@ -19,19 +19,12 @@ local inventorySlots = {
     INVTYPE_THROWN="mainhand", INVTYPE_SHIELD="offhand", INVTYPE_WEAPONOFFHAND="offhand", INVTYPE_HOLDABLE="offhand",
 }
 local mog, module, active, eventFrame
--- 12.1.5 moved the slot metadata lookup into C_PaperDollInfo.
-local inventorySlot = (C_PaperDollInfo and C_PaperDollInfo.GetInventorySlotInfo) or GetInventorySlotInfo
 local unlinked
 local generation, queued, rebuilding = 0, false, false
 local itemRequestLimit = 24
 local requestedItems, pendingItems = {}, 0
 local cards = setmetatable({}, {__mode="k"})
-local fittings = setmetatable({}, {__mode="k"})
-local projected = setmetatable({}, {__mode="k"})
-local restoring = false
-local renderCard, renderFitting, detach
-local fittingModels = setmetatable({}, {__mode="k"})
-local fittingCache = setmetatable({}, {__mode="k"})
+local renderCard, detach
 local stripLayout
 -- Raw appearance/source scans are expensive (thousands of C++ calls plus synchronous
 -- TRANSMOG_COLLECTION_* updates), so they are cached per slot/category combination.
@@ -192,10 +185,13 @@ local function categories(key)
 end
 
 local function lowerName(text)
-    return text:lower():gsub("\208[\144-\175]", function(letter)
+    text = tostring(text or "")
+    return (text:gsub("[A-Z]", function(c)
+        return string.char(c:byte() + 32)
+    end):gsub("\208[\144-\175]", function(letter)
         local byte = letter:byte(2)
         return byte < 160 and string.char(208, byte+32) or string.char(209, byte-32)
-    end):gsub("Ё", "ё")
+    end):gsub("Ё", "ё"))
 end
 
 local function catalogKey(slot, categoryList)
@@ -221,12 +217,13 @@ local function scanCatalog(categoryList)
                         seen[id] = true
                         local row = byVisual[visual.visualID]
                         if not row then
-                            row = {visual=visual.visualID, ids={}, items={}}
+                            row = {visual=visual.visualID, ids={}, items={}, names={}}
                             byVisual[visual.visualID] = row
                             rows[#rows+1] = row
                         end
                         row.ids[#row.ids+1] = id
                         row.items[#row.items+1] = info.itemID
+                        row.names[#row.names+1] = type(info.name) == "string" and info.name ~= "" and info.name or nil
                     end
                 end
             end
@@ -235,9 +232,11 @@ local function scanCatalog(categoryList)
     table.sort(rows, function(a,b) return a.visual < b.visual end)
     for _, row in ipairs(rows) do
         local sources = {}
-        for index = 1, #row.ids do sources[index] = {row.ids[index], row.items[index]} end
+        for index = 1, #row.ids do sources[index] = {row.ids[index], row.items[index], row.names[index]} end
         table.sort(sources, function(a,b) return a[1] < b[1] end)
-        for index = 1, #sources do row.ids[index], row.items[index] = sources[index][1], sources[index][2] end
+        for index = 1, #sources do
+            row.ids[index], row.items[index], row.names[index] = sources[index][1], sources[index][2], sources[index][3]
+        end
     end
     return rows
 end
@@ -254,11 +253,17 @@ local function filterCatalog(raw, query)
         end
         return rows
     end
+    local numericQuery = query:match("^%d+$") ~= nil
     for _, rawRow in ipairs(raw) do
         local row
         for index = 1, #rawRow.ids do
-            local name = nameFor(rawRow.items[index])
-            if name and lowerName(name):find(query, 1, true) then
+            local itemID = rawRow.items[index]
+            local matched = numericQuery and tostring(itemID):find(query, 1, true) ~= nil
+            if not matched then
+                local name = rawRow.names and rawRow.names[index] or nameFor(itemID)
+                matched = name ~= nil and lowerName(name):find(query, 1, true) ~= nil
+            end
+            if matched then
                 row = row or {visual=rawRow.visual}
                 row[#row+1] = rawRow.ids[index]
             end
@@ -286,114 +291,69 @@ local function buildList()
     return rows
 end
 
-local function clearFitting(preview)
-    local pick = fittings[preview]
-    if not pick then return end
-    fittings[preview] = nil
-    local button = preview.slots and preview.slots[pick.nativeSlot]
-    if button and button.icon then
-        local _, empty = inventorySlot(pick.nativeSlot)
-        button.icon:SetTexture(button.item and C_Item.GetItemIconByID(button.item) or empty)
-    end
-end
-
-local function restoreFitting(preview)
-    clearFitting(preview)
-    projected[preview] = nil
-    local frame = preview and preview.model
-    if frame and frame.model then fittingCache[frame.model] = nil end
-    if frame and frame.model and frame.Undress and mog and mog.DressFromPreview then
-        restoring = true
-        local ok, err = pcall(function()
-            frame:Undress()
-            frame.model._nnDressSignature = nil
-            mog.DressFromPreview(frame, preview)
-        end)
-        restoring = false
-        if not ok then error(err) end
-    end
-end
-
-renderFitting = function(preview, force)
-    if restoring or not isActive() or not (preview and preview == mog.activePreview and preview:IsVisible()) then return end
-    if preview.SetFrameStrata and (not preview.GetFrameStrata or preview:GetFrameStrata() ~= "HIGH") then
-        preview:SetFrameStrata("HIGH")
-    end
-    local model = preview.model and preview.model.model
-    if not model then return end
-    local firstAttach = not fittingModels[model]
-    if firstAttach then
-        fittingModels[model] = true
-        -- Ensure newly created MogIt preview DressUpModels initialize their player
-        -- unit/skin cleanly before Undress/SetItemTransmogInfo (prevents black skin in 12.1.5).
-        if model.SetUnit then pcall(model.SetUnit, model, "player") end
-        Widgets.BindModelReady(model, function() fittingCache[model]=nil;model._nnDressSignature=nil;renderFitting(preview) end)
-    end
-    local ready = (not model.IsVisible or model:IsVisible()) and (not model.IsGeoReady or model:IsGeoReady())
-    if not ready then
-        model._nnPendingProjection = true
-        return nil
-    end
-    local overrides = {}
-    for key, native in pairs(slots) do
-        if key ~= "lshoulder" then
-            local button = preview.slots and preview.slots[native]
-            if button and button.item and mog.GetSourceFromItem then overrides[key] = mog:GetSourceFromItem(button.item) end
-        end
-    end
-    local pick = fittings[preview]
-    if pick and pick.generation == generation then overrides[pick.slot] = pick.source end
-    if force then model._nnDressSignature = nil;fittingCache[model]=nil end
-    local parts={generation,active.revision}
-    local keys={};for key in pairs(overrides) do keys[#keys+1]=key end;table.sort(keys)
-    for _,key in ipairs(keys) do parts[#parts+1]=key..":"..overrides[key] end
-    local signature=table.concat(parts,";")
-    local cached=fittingCache[model]
-    if cached and cached.signature==signature then return cached.status end
-    projected[preview] = true
-    local status=active.draw(model, nil, overrides)
-    fittingCache[model]={signature=signature,status=status}
-    return status
-end
-
-local function previewSource(source)
-    local info = remember(source)
-    if not info then return end
-    if not isActive() then
-        if mog and mog.AddToPreview then
-            local link=mog.GetItemLinkFromSource and mog:GetItemLinkFromSource(source) or "item:"..info.itemID
-            mog:AddToPreview(link)
-        end
-        return
-    end
-    if not (mog.GetPreview and mog.view) then return end
-    local preview = mog:GetPreview()
-    if not preview then return end
-    clearFitting(preview)
-    local native = slots[active.slot]
-    fittings[preview] = {slot=active.slot, nativeSlot=native, source=source, generation=generation}
-    local button = preview.slots and preview.slots[native]
-    if button and button.icon then button.icon:SetTexture(C_Item.GetItemIconByID(info.itemID)) end
-    if ShowUIPanel then ShowUIPanel(mog.view) end
-    -- Render MogIt preview frames on a higher strata than the catalogue so their
-    -- 3D DressUpModels do not share a depth buffer and clip through each other.
-    if preview.SetFrameStrata then preview:SetFrameStrata("HIGH") end
-    if preview.Show then preview:Show() end
-    if mog.ActivatePreview then mog:ActivatePreview(preview) end
-    if renderFitting(preview) == nil then
-        local token = generation
-        local function retryFitting()
-            if token == generation and isActive() then renderFitting(preview) end
-        end
-        later(retryFitting, 0.05)
-        later(retryFitting, 0.25)
-    end
-end
-
 local function choose(source)
     if not isActive() then return end
     local info = remember(source)
     if info then active.callback(info.itemID, info.itemModID) end
+end
+
+-- The integrated catalogue has exactly one fitting room: the NobleNext Transmog
+-- window that HOSTS the card models (Wardrobe.lua passes its real mini/shell
+-- window as options.owner; the hidden main shell is never used while the module
+-- lives in its mini window). Preview actions fill that window's draft instead of
+-- spawning separate MogIt "Примерочная 1/2" windows next to it.
+local function revealDestination()
+    local owner = active and active.options and active.options.owner
+    if not (owner and owner.Show and owner.IsShown) then return end
+    if not owner:IsShown() then
+        -- Only a hidden Transmog window is opened for the preview. An already
+        -- visible window is left completely alone (no Show/Raise): the user is
+        -- clicking inside MogIt, so the catalogue must stay the active window on
+        -- top instead of jumping the Transmog window over it.
+        owner:Show()
+        if owner.Raise then owner:Raise() end
+    end
+end
+
+local function schedulePendingRepaint(delay)
+    local token = generation
+    later(function()
+        if token ~= generation or not isActive() then return end
+        local pendingModels = {}
+        for _, frame in ipairs(mog.models) do
+            local record = cards[frame]
+            if record and record.pending and record.generation == generation and frame.model then
+                frame.model._nnDressSignature = nil
+                frame.model._nnDressResult = nil
+                pendingModels[frame.model] = true
+            end
+        end
+        if next(pendingModels) then Bridge:Refresh(true, pendingModels) end
+    end, delay or 0.55)
+end
+
+local function ordinarySlot(info)
+    if not (info and C_Item and C_Item.GetItemInfoInstant) then return end
+    local _, _, _, inventory = C_Item.GetItemInfoInstant(info.itemID)
+    return inventorySlots[inventory]
+end
+
+local function previewSource(source)
+    if isActive() then
+        revealDestination()
+        choose(source)
+        return
+    end
+    local info = remember(source)
+    if not info then return end
+    local slot = ordinarySlot(info)
+    if slot and ns.PreviewDisplayItem and ns.PreviewDisplayItem(slot, info.itemID, info.itemModID) then
+        return
+    end
+    if mog and mog.AddToPreview then
+        local link = mog.GetItemLinkFromSource and mog:GetItemLinkFromSource(source) or "item:"..info.itemID
+        mog:AddToPreview(link)
+    end
 end
 
 local function ordinarySource(frame)
@@ -402,12 +362,6 @@ local function ordinarySource(frame)
     local data = frame.data
     -- Native Item_OnClick cycles the items but leaves data.sourceID at value[1].
     return type(data.value) == "table" and data.value[data.cycle or 1] or nil
-end
-
-local function ordinarySlot(info)
-    if not (info and C_Item and C_Item.GetItemInfoInstant) then return end
-    local _, _, _, inventory = C_Item.GetItemInfoInstant(info.itemID)
-    return inventorySlots[inventory]
 end
 
 local function wear(source, slot)
@@ -543,9 +497,10 @@ local function onEnter(_, frame)
     local info = frame.data and sourceInfo(isActive() and frame.data.sourceID or ordinarySource(frame))
     if not info or not GameTooltip then return end
     GameTooltip:SetOwner(frame, "ANCHOR_RIGHT")
-    GameTooltip:SetText(itemName(info) or ("#"..info.itemID))
+    local title = (type(info.name) == "string" and info.name ~= "" and info.name) or itemName(info) or ("#"..info.itemID)
+    GameTooltip:SetText(title)
     GameTooltip:AddLine(info.itemID .. ":" .. info.itemModID, 0.95, 0.90, 0.80)
-    GameTooltip:AddLine("Alt + ЛКМ - примерить в NobleNext. ПКМ - в примерочную MogIt.", 0.8, 0.75, 0.65, true)
+    GameTooltip:AddLine("ЛКМ - следующий вариант. Alt + ЛКМ, Ctrl + ЛКМ или ПКМ - примерить в NobleNext.", 0.8, 0.75, 0.65, true)
     GameTooltip:Show()
 end
 
@@ -597,21 +552,37 @@ local function createStrip()
     strip.apply:SetPoint("TOPLEFT", 10, -30)
     strip.detach = Widgets.CreateButton(strip, {text="Сбросить привязку",width=142,height=22,variant="subtle",onClick=function() detach(true,true) end})
     strip.detach:SetPoint("LEFT", strip.apply, "RIGHT", 6, 0)
-    strip.search = Widgets.CreateEditBox(strip, {width=160,height=22,clearable=true})
+    strip.search = Widgets.CreateEditBox(strip, {width=200,height=22,clearable=true})
     strip.search:SetPoint("TOPLEFT", 10, -58)
     strip.searchHint = strip.search:CreateFontString(nil,"OVERLAY","GameFontDisableSmall")
-    strip.searchHint:SetPoint("LEFT",6,0);strip.searchHint:SetText("Поиск по слоту...")
+    strip.searchHint:SetPoint("LEFT",6,0);strip.searchHint:SetText("Поиск по названию или ID…")
     strip.search:HookScript("OnEditFocusGained",function() strip.searchHint:Hide() end)
     strip.search:HookScript("OnEditFocusLost",function() strip.searchHint:SetShown(strip.search:GetText()=="") end)
-    Widgets.SetTooltip(strip.search, "Поиск по слоту...")
+    Widgets.SetTooltip(strip.search, "Поиск по названию или ID предмета. Нажмите Enter или «Найти».")
+    local function applySearch(immediate)
+        if not active or active.settingSearch then return end
+        active.search = strip.search:GetText() or ""
+        active.metadataQueue = {}; active.queuedItems = {}; active.nextMetadata = 1
+        schedule(true, immediate and 0 or 0.45)
+        schedulePendingRepaint(immediate and 0.55 or 1.0)
+    end
     strip.search:SetScript("OnTextChanged", function(self)
         strip.searchHint:SetShown(self:GetText()=="" and (not self.HasFocus or not self:HasFocus()))
         if active and not active.settingSearch then
-            active.search=self:GetText();active.metadataQueue={};active.queuedItems={};active.nextMetadata=1
-            -- Soft debounce: typing must not trigger a catalogue rebuild per keystroke.
-            schedule(true, 0.15)
+            if self:GetText() == "" then applySearch(true) else applySearch(false) end
         end
     end)
+    if strip.search.SetScript then
+        strip.search:SetScript("OnEnterPressed", function(self)
+            if self.ClearFocus then self:ClearFocus() end
+            applySearch(true)
+        end)
+    end
+    strip.searchBtn = Widgets.CreateButton(strip, {text="Найти",width=66,height=22,variant="secondary",onClick=function()
+        if strip.search.ClearFocus then strip.search:ClearFocus() end
+        applySearch(true)
+    end})
+    strip.searchBtn:SetPoint("LEFT", strip.search, "RIGHT", 4, 0)
     strip.category = Widgets.CreateDropdown(strip, {width=156,defaultText="Все слоты одежды",menu=function(_,root)
         if not active then return end
         local function add(key,label)
@@ -619,13 +590,14 @@ local function createStrip()
                 if active then
                     active.clothingFilter=key;active.metadataQueue={};active.queuedItems={};active.nextMetadata=1
                     schedule(true)
+                    schedulePendingRepaint(0.55)
                 end
             end)
         end
         add("all","Все слоты одежды")
         for _, key in ipairs(clothing) do add(key,labels[key]) end
     end})
-    strip.category:SetPoint("LEFT", strip.search, "RIGHT", 8, 0)
+    strip.category:SetPoint("LEFT", strip.searchBtn, "RIGHT", 8, 0)
     strip.status = strip:CreateFontString(nil,"OVERLAY","GameFontDisableSmall")
     strip.status:SetPoint("LEFT", strip.category,"RIGHT",8,0);strip.status:SetPoint("RIGHT",strip,"RIGHT",-8,0);strip.status:SetWordWrap(true)
     module.strip = strip
@@ -644,8 +616,8 @@ detach = function(restore, keepCards)
     if module.strip then module.strip:Hide() end
     restoreStripLayout()
     for _, record in pairs(cards) do record.overlay:Hide() end
-    for preview in pairs(projected) do restoreFitting(preview) end
-    for preview in pairs(fittings) do clearFitting(preview) end
+    -- The catalogue borrowed the Transmog window's strata while it was open.
+    if previous.strata and mog.frame.SetFrameStrata then mog.frame:SetFrameStrata(previous.strata) end
     if restore and mog.active == module then mog:SetModule(previous.module, previous.label or "MogIt") end
     if keepCards and (#mog.list==0 or not mog.active) then
         unlinked={rows=rows,selected=previous.selected,module=previous.module,label=previous.label}
@@ -668,7 +640,7 @@ local function install(candidate)
     module = mog:RegisterModule("NobleNext", mog.moduleVersion, {
         label="NobleNext",BuildList=buildList,FrameUpdate=frameUpdate,OnClick=onClick,OnEnter=onEnter,
         Unlist=function() detach(false);unlinked=nil end,filters={},sorting={},sorts={},
-        Help={"Alt + ЛКМ - примерить в NobleNext", "ЛКМ - следующий вариант", "ПКМ - в примерочную MogIt"},
+        Help={"ЛКМ - следующий вариант", "Alt + ЛКМ, Ctrl + ЛКМ или ПКМ - примерить в NobleNext"},
     })
     mog.frame:HookScript("OnHide", function() detach(true) end)
     mog.frame:HookScript("OnMouseDown", function() if active then active.moved=true end end)
@@ -686,21 +658,6 @@ local function install(candidate)
                 if unlinked and mog.active==module then unlinked.selected[frame.data.group]=ordinarySource(frame) end
                 bindCard(frame);renderCard(frame)
             end
-        end) end
-        if mog.ActivatePreview then hooksecurefunc(mog,"ActivatePreview",function(_,preview) renderFitting(preview,true) end) end
-        if mog.DressFromPreview then hooksecurefunc(mog,"DressFromPreview",function(_,preview) renderFitting(preview,true) end) end
-        if mog.view and mog.view.AddItem then hooksecurefunc(mog.view,"AddItem",function(item,preview,forceSlot)
-            local pick = fittings[preview]
-            if pick then
-                local _, _, _, inventory = C_Item.GetItemInfoInstant(item)
-                local key = inventorySlots[inventory]
-                if pick.nativeSlot == (forceSlot or key and slots[key]) then clearFitting(preview) end
-            end
-            renderFitting(preview,true)
-        end) end
-        if mog.view and mog.view.DelItem then hooksecurefunc(mog.view,"DelItem",function(slot,preview)
-            local pick=fittings[preview];if pick and pick.nativeSlot==slot then clearFitting(preview) end
-            renderFitting(preview,true)
         end) end
     end
     -- Deliberately NOT registered: TRANSMOG_COLLECTION_UPDATED,
@@ -731,13 +688,12 @@ function Bridge:Open(slot,callback,drawCard,options)
     else previousModule=mog.active end
     unlinked=nil
     local point = previous and previous.point or (mog.frame.GetPoint and {mog.frame:GetPoint()})
-    for preview in pairs(projected) do restoreFitting(preview) end
-    for preview in pairs(fittings) do clearFitting(preview) end
     generation=generation+1;queued=false
     active={slot=slot,callback=callback,draw=drawCard,options=options or {},revision=0,selected={},search="",
         clothingFilter="all",
         metadataQueue={},queuedItems={},nextMetadata=1,
         module=previousModule,point=point,moved=previous and previous.moved,
+        strata=previous and previous.strata,
         label=previous and previous.label or previousUnlinked and previousUnlinked.label or mog.frame.path and mog.frame.path:GetText()}
     if not module.strip then createStrip() end
     module.strip.label:SetText("Подбор для ячейки: " .. (active.options.label or slot))
@@ -747,6 +703,35 @@ function Bridge:Open(slot,callback,drawCard,options)
     active.settingSearch=nil
     module.strip.category:SetShown(labels[slot]~=nil);module.strip.category:GenerateMenu()
     local owner = active.options.owner
+    -- NobleNextLib owns the 3D Z-buffer discipline: Activate3DHost(mog.frame)
+    -- raises the catalogue (and its DressUpModel cards) to ACTIVE_STRATA
+    -- ("DIALOG") and demotes every other registered 3D host - the Transmog
+    -- window this catalogue belongs to included - back to Window.STRATA
+    -- ("HIGH"). Copying the owner's strata here would overwrite that "DIALOG";
+    -- with a CharacterFrame-style owner it would even downgrade the catalogue
+    -- to "MEDIUM", and two model frames sharing one strata share one depth
+    -- buffer and clip. The 0.60s readiness pass below then repaints the first
+    -- page from above.
+    local windowLib = Lib.Window
+    local activate3DHost = windowLib and type(windowLib.Activate3DHost) == "function" and windowLib.Activate3DHost
+    if owner or activate3DHost then
+        -- Remember the native strata for detach(): Activate3DHost changed it.
+        active.strata = active.strata or (mog.frame.GetFrameStrata and mog.frame:GetFrameStrata())
+    end
+    if activate3DHost then
+        if mog.frame.SetToplevel then mog.frame:SetToplevel(true) end
+    elseif owner then
+        -- Fallback without a 3D-host registry (older NobleNextLib and tests):
+        -- share the host strata and stay top-level so whichever window is
+        -- clicked comes to the front and the catalogue opens above its parent.
+        if mog.frame.SetFrameStrata and owner.GetFrameStrata then
+            mog.frame:SetFrameStrata(owner:GetFrameStrata())
+        end
+        if mog.frame.SetToplevel then mog.frame:SetToplevel(true) end
+    elseif active.strata then
+        if mog.frame.SetFrameStrata then mog.frame:SetFrameStrata(active.strata) end
+        active.strata=nil
+    end
     if not active.moved and owner and owner.GetRight and UIParent and UIParent.GetWidth and mog.frame.GetEffectiveScale then
         local unit = UIParent:GetEffectiveScale()
         local right = owner:GetRight() * owner:GetEffectiveScale() / unit
@@ -756,16 +741,40 @@ function Bridge:Open(slot,callback,drawCard,options)
         end
     end
     mog.frame:Show();module.strip:Show()
+    if activate3DHost then
+        -- Activate AFTER Show: the registered host is raised to "DIALOG" (and
+        -- every other 3D window demoted to "HIGH") only once it is visible, so
+        -- the catalogue reliably opens above the window it was launched from.
+        activate3DHost(mog.frame)
+    elseif owner and mog.frame.Raise then
+        mog.frame:Raise()
+    end
     mog:SetModule(module,"NobleNext - "..(active.options.label or slot))
     layoutStrip()
-    renderFitting(mog.activePreview,true)
     local token=generation
-    local function refreshPending()
-        if token==generation and isActive() then Bridge:Refresh(true) end
-    end
-    later(refreshPending,0.05)
-    later(refreshPending,0.25)
+    -- Exactly one bounded readiness pass per catalogue generation. A card may
+    -- cache a nil projection on the very first frame (model geometry or item data
+    -- still streaming) and plain Refresh(true) never retries it because the
+    -- projection key already matches: the first page used to keep showing stale
+    -- "itemID:modID ..." cards until the user scrolled to page 2. This pass runs
+    -- at 0.60s on purpose: Wardrobe.lua retries item-directed projections at
+    -- 0.40s, so the previous 0.15s pass cleared frame.model._nnDressSignature
+    -- *before* that retry finished. That recreated the projection state and
+    -- cancelled the single authorized retryData pass (its projections[target] ==
+    -- state identity check failed), leaving the first page pending forever.
+    -- 0.60s lands after retryData and after the 0.4-0.6s 3D geometry stream.
+    -- The pass clears only the models of cards that are still pending, never
+    -- reschedules itself, and skips cards from an older generation.
+    schedulePendingRepaint(0.6)
     return true
+end
+
+function Bridge:UpdateOwner(newOwner)
+    if not (active and newOwner) then return end
+    active.options.owner = newOwner
+    if Lib.Window and Lib.Window.Register3DHost then
+        Lib.Window.Register3DHost(newOwner)
+    end
 end
 
 function Bridge:Refresh(pendingOnly, models)
@@ -776,10 +785,6 @@ function Bridge:Refresh(pendingOnly, models)
         if models and models[frame.model] and record and record.pending then record.projection=nil end
         if record and (not frame.IsVisible or frame:IsVisible()) and (not pendingOnly or record.pending) then renderCard(frame) end
     end
-    local preview = mog.activePreview
-    local model = preview and preview.model and preview.model.model
-    if models and models[model] then fittingCache[model]=nil end
-    if not pendingOnly or model and model._nnPendingProjection then renderFitting(preview) end
 end
 
 function Bridge:Close()

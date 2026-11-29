@@ -363,6 +363,23 @@ function ns.CreateDisplayWardrobe(frame)
         return ns.PreviewDisplaySlot(target, info, slotID, native and inventorySlot(clothingSlots[native]))
     end
 
+    -- The catalogue is a satellite of the real NobleNext window that currently
+    -- HOSTS this module: the main shell while it is docked, or the Transmog
+    -- mini/popout window while the module lives there. Walking up from this
+    -- frame is the only reliable way to tell them apart: while the module is a
+    -- popout the main shell is hidden, so handing the shell to MogIt made
+    -- Ctrl+Click/"В примерочную" open an empty hidden window instead of the
+    -- visible Transmog mini window.
+    local function resolveHostWindow(widget)
+        local current = widget
+        for _ = 1, 8 do
+            if not current then break end
+            local parent = current.GetParent and current:GetParent()
+            if not parent or parent == UIParent then return current end
+            current = parent
+        end
+        return (ns._shell and ns._shell.frame) or widget
+    end
     -- Render the same complete snapshot on the main model, the outfit tiles
     -- and recycled MogIt cards. The card override never changes the draft.
     local picker, retryTimer, retryData
@@ -464,10 +481,36 @@ function ns.CreateDisplayWardrobe(frame)
         end
         return result
     end
+    local draftRetryTimer, draftRetrySig, draftRetryCount
     local function paintDraft()
+        if draftRetryTimer then draftRetryTimer:Cancel(); draftRetryTimer = nil end
         if current and model:IsVisible() then
             local complete = dressPreview(model, draft)
             previewHint:SetText(complete == nil and "Загрузка обликов…" or complete and "" or "Часть обликов недоступна для этой примерки.")
+            if complete == nil then
+                -- When switching from wornModel to model, RefreshUnit() makes IsGeoReady()
+                -- temporarily false and dressPreview leaves _nnDressSignature == nil.
+                -- Use a fallback token so the bounded retry still fires once geometry settles.
+                local sig = model._nnDressSignature or "__geo_pending__"
+                if C_Timer and C_Timer.NewTimer then
+                    if draftRetrySig ~= sig then
+                        draftRetrySig, draftRetryCount = sig, 0
+                    end
+                    if draftRetryCount < 3 then
+                        draftRetryCount = draftRetryCount + 1
+                        local delay = draftRetryCount == 1 and 0.20 or (draftRetryCount == 2 and 0.45 or 0.90)
+                        draftRetryTimer = C_Timer.NewTimer(delay, function()
+                            draftRetryTimer = nil
+                            if current and model:IsVisible() and model._nnDressResult == nil then
+                                model._nnDressSignature = nil
+                                paintDraft()
+                            end
+                        end)
+                    end
+                end
+            else
+                draftRetrySig, draftRetryCount = nil, 0
+            end
         end
     end
     retryData = function()
@@ -477,11 +520,20 @@ function ns.CreateDisplayWardrobe(frame)
         if not frame:IsVisible() then return end
         local changed = {}
         for target, state in pairs(ready) do
-            if projections[target] == state and state.pending and state.retries == 0
+            -- An intermediate repaint (for example the catalogue's open-time
+            -- readiness pass) may replace the state object while keeping the
+            -- same signature. Comparing identity only (projections[target] == state)
+            -- used to cancel the single authorized retry exactly then; compare the
+            -- signature of the CURRENT state instead and retry on its behalf.
+            local currentState = projections[target]
+            if currentState and currentState.pending and currentState.retries == 0
+                and currentState.signature == state.signature
                 and target._nnDressSignature == state.signature and (not target.IsVisible or target:IsVisible()) then
-                state.retries, state.retrying = 1, true
+                currentState.retries, currentState.retrying = 1, true
                 target._nnDressSignature = nil
-                if not state.managed then dressPreview(target, state.gear, state.overrides) end
+                if not currentState.managed then
+                    dressPreview(target, currentState.gear, currentState.overrides)
+                end
                 changed[target] = true
             end
         end
@@ -518,6 +570,7 @@ function ns.CreateDisplayWardrobe(frame)
         if ns.MogItBridge and next(failed) then ns.MogItBridge:Refresh(true, failed) end
     end)
     local function draftModelReady()
+        model._nnDressSignature = nil
         paintDraft()
     end
     local requestDraftModel = widgets.BindModelReady(model, draftModelReady)
@@ -661,7 +714,7 @@ function ns.CreateDisplayWardrobe(frame)
             return dressPreview(cardModel, draft, overrides, true)
         end, {label=active[2], apply=function() if apply then apply() end end,
             isDraft=function(item, variant) return draft[active[1]] == item .. ":" .. variant end,
-            owner=ns._shell and ns._shell.frame})
+            owner=resolveHostWindow(frame)})
         SetNote(opened and "Alt + ЛКМ по предмету в MogIt — примерить вариант." or "Для этой ячейки каталог недоступен.")
     end, "primary")
     catalog:SetHeight(28)
@@ -905,17 +958,62 @@ function ns.CreateDisplayWardrobe(frame)
         hadChanges = changed
     end
     updateDraftPresentation()
+    local pendingExternalPreview
+    ns.PreviewDisplayItem = function(slotKey, itemID, itemModID)
+        local targetSlot = slotKey and slotByKey[slotKey]
+        if not targetSlot then return false end
+        local value = tostring(tonumber(itemID) or 0) .. ":" .. tostring(tonumber(itemModID) or 0)
+        if not frame:IsVisible() then
+            pendingExternalPreview = { slot = targetSlot, value = value }
+            if ns.PopoutModule then ns.PopoutModule("transmog")
+            elseif ns.ShowModule then ns.ShowModule("transmog") end
+            if current and frame:IsVisible() and not busy then
+                pendingExternalPreview = nil
+                selectSlot(targetSlot)
+                choose(value)
+            end
+            return true
+        end
+        if not current then
+            pendingExternalPreview = { slot = targetSlot, value = value }
+            if not busy then refresh() end
+            return true
+        end
+        selectSlot(targetSlot)
+        choose(value)
+        return true
+    end
     frame:HookScript("OnHide", function()
         if pulse then pulse:Stop() end
-        closeCatalog()
+        -- Defer catalog close by one tick so docking/popout reparenting
+        -- ("В окно" <-> "Мини-окно") keeps MogIt bound to Transmog.
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0, function()
+                if not frame:IsVisible() then closeCatalog() end
+            end)
+        else
+            closeCatalog()
+        end
         retryModels = setmetatable({}, {__mode="k"})
         if retryTimer then retryTimer:Cancel(); retryTimer = nil end
     end)
     frame:HookScript("OnShow", function()
         wornModel:SetUnit("player")
         model:SetUnit("player")
-        selectSlot(active)
-        if not busy then refresh() end
+        if ns.MogItBridge and ns.MogItBridge.UpdateOwner then
+            ns.MogItBridge:UpdateOwner(resolveHostWindow(frame))
+        end
+        if pendingExternalPreview then
+            local pending = pendingExternalPreview
+            selectSlot(pending.slot)
+            if current and not busy then
+                pendingExternalPreview = nil
+                choose(pending.value)
+            end
+        else
+            selectSlot(active)
+        end
+        if not busy and not current then refresh() end
     end)
     return scene
 end

@@ -41,6 +41,18 @@ function ns.CreateDisplayOutfitPicker(parent, outfits, onSelect, drawPreview)
             end
         end
         highlight()
+        if C_Timer and C_Timer.After then
+            local shownPage = page
+            C_Timer.After(0.45, function()
+                if not window or not window:IsVisible() or page ~= shownPage then return end
+                for _, card in ipairs(cards) do
+                    if card.outfit and card.pending then
+                        card.model._nnDressSignature = nil
+                        card:Paint()
+                    end
+                end
+            end)
+        end
     end
 
     function picker:Refresh(selectedName)
@@ -71,6 +83,12 @@ function ns.CreateDisplayOutfitPicker(parent, outfits, onSelect, drawPreview)
             resizable = false, strata = "DIALOG"})
         window = shell.frame
         shell.minimizeBtn:Hide()
+        if window.DragBar then
+            window.DragBar:ClearAllPoints()
+            window.DragBar:SetPoint("TOPLEFT", window, "TOPLEFT", 4, -4)
+            window.DragBar:SetPoint("TOPRIGHT", window, "TOPRIGHT", -34, -4)
+            window.DragBar:SetHeight(34)
+        end
         local body = shell.content
         if lib.StateView and lib.StateView.Create then
             empty = lib.StateView.Create(body, {
@@ -96,7 +114,7 @@ function ns.CreateDisplayOutfitPicker(parent, outfits, onSelect, drawPreview)
             card.model:SetPoint("TOPLEFT", 2, -2)
             card.model:SetPoint("BOTTOMRIGHT", -2, 23)
             card.model:EnableMouse(false)
-            card.model:SetAutoDress(true)
+            if card.model.SetAutoDress then card.model:SetAutoDress(false) end
             card.label = card:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
             card.label:SetPoint("BOTTOMLEFT", 5, 6)
             card.label:SetPoint("BOTTOMRIGHT", -5, 6)
@@ -113,6 +131,9 @@ function ns.CreateDisplayOutfitPicker(parent, outfits, onSelect, drawPreview)
             card.requestModel = lib.Widgets.BindModelReady(card.model, function()
                 if card.outfit then
                     card.awaitingModel = nil
+                    -- SetUnit("player") finishes asynchronously and resets the 3D actor;
+                    -- clear the cached signature so Paint() always applies the saved outfit.
+                    card.model._nnDressSignature = nil
                     card:Paint()
                 end
             end)

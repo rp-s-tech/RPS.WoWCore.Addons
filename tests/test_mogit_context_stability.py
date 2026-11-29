@@ -8,6 +8,12 @@ class MogItContextStability(runtime.LuaRuntimeCase):
         self.run_lua("ROOT=[[" + runtime.ROOT.as_posix() + "]]\nlocal t=assert(loadfile([["
                      + fixture.as_posix() + "]]))()();\n" + body)
 
+    def check_wardrobe(self, body):
+        fixture = runtime.ROOT / "Addons/tests/fixtures/player_ux.lua"
+        text = fixture.read_text(encoding="utf-8")
+        self.run_lua("ROOT=[[" + runtime.ROOT.as_posix() + "]]\nSCENARIO='projection_stability'\n"
+                     + text + body)
+
     def test_failed_metadata_is_requested_once_across_reopened_contexts(self):
         self.check(r'''
 t.cold[321]=true
@@ -96,6 +102,37 @@ assert(t:Open('legs'));t:Flush()
 t.bridge:Close();t:Flush();assert(t.mog.active==nil,'reopening a detached snapshot must preserve the original nil module')
 ''')
 
+    def test_bound_catalog_opens_in_the_transmog_window_strata_and_is_raised(self):
+        self.check(r'''
+        local owner=t.node('Frame');owner:SetFrameStrata('DIALOG')
+        local raised,toplevel=0,nil
+        t.mog.frame.SetToplevel=function(self,value) toplevel=value end
+        t.mog.frame.Raise=function(self) raised=raised+1 end
+        assert(t.bridge:Open('head',function() end,function() return true end,{label='Head',owner=owner}))
+        assert(t.mog.frame:GetFrameStrata()=='DIALOG','the catalogue must share the Transmog window strata')
+        assert(toplevel==true and raised==1,'the catalogue must be top-level and raised above the window')
+        t.bridge:Close();t:Flush()
+        assert(t.mog.frame:GetFrameStrata()=='HIGH','closing the catalogue must restore the native strata')
+        ''')
+
+    def test_bound_catalog_uses_the_3d_host_registry_instead_of_copying_owner_strata(self):
+        self.check(r'''
+        local activated,raised,toplevel=0,0,nil
+        t.ns.NNL.Window={Activate3DHost=function(frame)
+            activated=activated+1
+            frame:SetFrameStrata('DIALOG')
+        end}
+        local owner=t.node('Frame');owner:SetFrameStrata('MEDIUM')
+        t.mog.frame.SetToplevel=function(self,value) toplevel=value end
+        t.mog.frame.Raise=function(self) raised=raised+1 end
+        assert(t.bridge:Open('head',function() end,function() return true end,{label='Head',owner=owner}))
+        assert(activated==1 and raised==0,'the 3D-host registry owns strata and raising, not a manual Raise')
+        assert(t.mog.frame:GetFrameStrata()=='DIALOG','the catalogue must be the active DIALOG 3D host')
+        assert(toplevel==true,'the catalogue stays top-level inside its strata')
+        t.bridge:Close();t:Flush()
+        assert(t.mog.frame:GetFrameStrata()=='HIGH','closing the catalogue must restore the native strata')
+        ''')
+
     def test_strip_uses_transient_inset_space_and_restores_native_geometry(self):
         self.check(r'''
 local inset=t.mog.frame.Inset
@@ -133,4 +170,62 @@ C_TransmogCollection.GetCategoryAppearances=function(...) scans=scans+1;return g
 assert(t:Open());t:Flush();local before=scans
 assert(t:Open());t:Flush()
 assert(scans==before+1,'programmatic search reset must not schedule a second full build on reopen')
+''')
+
+    def test_catalog_owner_is_the_window_that_hosts_the_wardrobe_not_the_hidden_shell(self):
+        self.check_wardrobe(r'''
+-- Bug: Ctrl+Click / "В примерочную" used to receive ns._shell.frame as owner even
+-- while the Transmog module lived in its mini/popout window. The shell is hidden
+-- then, so the preview reopened an empty main window instead of the visible
+-- Transmog mini window. The owner must be resolved from the actual parent chain.
+UIParent=frame('Frame')
+local shell=frame('Frame')
+local content=frame('Frame');content.GetParent=function() return shell end
+shell.GetParent=function() return UIParent end
+local mini=frame('Frame')
+local miniBody=frame('Frame');miniBody.GetParent=function() return mini end
+mini.GetParent=function() return UIParent end
+ns._shell={frame=shell}
+local function captureOwner()
+    local captured
+    ns.MogItBridge.Open=function(_,slot,callback,draw,options) captured=options and options.owner;return true end
+    click('Каталог MogIt')
+    return captured
+end
+panel.GetParent=function() return miniBody end
+assert(captureOwner()==mini,'a popped-out Transmog module must hand its mini window to MogIt, not the hidden shell')
+panel.GetParent=function() return content end
+assert(captureOwner()==shell,'a docked Transmog module must hand the main shell to MogIt')
+''')
+
+    def test_recreated_projection_state_does_not_cancel_the_authorized_item_retry(self):
+        self.check_wardrobe(r'''
+-- Bug: the catalogue's open-time readiness pass cleared frame.model._nnDressSignature
+-- while an item-directed projection was pending. That re-created the projection
+-- state object, so retryData's identity check (projections[target] == state) no
+-- longer matched and the one authorized retry was silently dropped: the first
+-- page kept showing "itemID:modID ..." until the user scrolled to page 2.
+local card=frame('DressUpModel')
+card.tryOnOverride=function(_,attempt,slotID)
+    if slotID==5 then return Enum.ItemTryOnReason.DataPending end
+end
+local function event(item,success)
+    for _,f in ipairs(frames) do
+        if f.events.ITEM_DATA_LOAD_RESULT and f.scripts.OnEvent then
+            f.scripts.OnEvent(f,'ITEM_DATA_LOAD_RESULT',item,success)
+        end
+    end
+end
+assert(drawCard(card,legsSource)==nil)
+event(229297,true)
+assert(nextTimer,'the matching load still authorizes the single retry')
+-- The open-time readiness pass runs after the load event but before the 0.4s
+-- retry: re-rendering the same signature replaces the projection state object.
+card._nnDressSignature=nil
+assert(drawCard(card,legsSource)==nil,'an intermediate pass may re-render the same pending signature')
+card.tryOnOverride=nil
+local writes=#card.writes
+runNextTimer()
+assert(#card.writes>writes,'a re-created projection state must not cancel the authorized retryData')
+assert(drawCard(card,legsSource)==true,'the retried projection becomes terminal for the same signature')
 ''')

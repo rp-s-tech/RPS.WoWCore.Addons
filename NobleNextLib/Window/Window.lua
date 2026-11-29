@@ -12,6 +12,41 @@ local responsiveWindows = setmetatable({}, {__mode="k"})
 -- panel cannot display, while 150% still reaches the frames.
 local SCALE_MIN, SCALE_MAX = 0.85, 1.50
 
+-- Inactive 3D windows (main shell, mini/popout windows and the bundled
+-- MogItFrame in Addons/NobleNextMogIt/Core/GUI.lua) share HIGH so
+-- Frame:SetToplevel can reorder them by clicking. The *active* one is moved one
+-- step higher, to DIALOG: in the 12.1.5 client a strata transition flushes the
+-- 3D depth buffer, so the raised DressUpModel stops punching depth holes into
+-- the overlapping models of the other windows (including CharacterFrame, which
+-- Blizzard keeps on the default MEDIUM strata). The registry below keeps
+-- exactly one 3D host active at a time and demotes every other host back to
+-- HIGH, so the DIALOG window never stays above an untouched HIGH sibling.
+local WINDOW_STRATA = "HIGH"
+local ACTIVE_WINDOW_STRATA = "DIALOG"
+Window.STRATA = WINDOW_STRATA
+Window.ACTIVE_STRATA = ACTIVE_WINDOW_STRATA
+
+-- Registry of windows that own DressUpModel model frames. Weak keys keep closed
+-- or garbage-collected shells from pinning their strata forever.
+local hostWindows = setmetatable({}, { __mode = "k" })
+
+function Window.Register3DHost(frame)
+    if frame then hostWindows[frame] = true end
+end
+
+-- Raise one 3D host to DIALOG (flushing the client's 3D depth buffer on the
+-- strata transition) and drop every other registered host to HIGH.
+function Window.Activate3DHost(frame)
+    if not frame then return end
+    for other in pairs(hostWindows) do
+        if other ~= frame and other.SetFrameStrata then
+            other:SetFrameStrata(WINDOW_STRATA)
+        end
+    end
+    if frame.SetFrameStrata then frame:SetFrameStrata(ACTIVE_WINDOW_STRATA) end
+    if frame.Raise then frame:Raise() end
+end
+
 function Window.ClampScale(value, fallback)
     value = tonumber(value) or fallback
     if value ~= value then value = fallback end
@@ -144,7 +179,15 @@ function Window.Create(options)
     local frame = CreateFrame("Frame", options.name, UIParent, "BackdropTemplate")
     frame:SetSize(width, height)
     frame:SetPoint("CENTER", 0, 0)
-    frame:SetFrameStrata(options.strata or "HIGH")
+    frame:SetFrameStrata(options.strata or WINDOW_STRATA)
+    -- An explicit custom strata (e.g. "FULLSCREEN_DIALOG") is an authoritative
+    -- stacking contract: such a window must not join the active/inactive 3D
+    -- host rotation below.
+    local is3DHost = not options.strata or options.strata == WINDOW_STRATA
+    if is3DHost then Window.Register3DHost(frame) end
+    -- Top level frames raise their frame level on mouse interaction; this is
+    -- what lets the clicked NobleNext/MogIt window come above the other one.
+    if frame.SetToplevel then frame:SetToplevel(true) end
     frame:EnableMouse(true)
     frame:SetMovable(true)
     frame:SetClampedToScreen(true)
@@ -207,6 +250,27 @@ function Window.Create(options)
         end
     end
 
+    -- SetToplevel() covers clicks on child buttons and model frames, but the
+    -- 12.1.5 client still keeps the toggle for compatibility without always
+    -- re-raising addon frames created before their first Show(); an explicit
+    -- Raise() makes click-to-front and open-to-front deterministic. Extensions
+    -- may set frame._nnOnRaise to co-raise their model frames with the window.
+    -- 3D hosts use Window.Activate3DHost instead, which raises this window to
+    -- DIALOG (flushing the 3D depth buffer) and drops the other hosts to HIGH.
+    local function RaiseToFront()
+        if is3DHost then
+            Window.Activate3DHost(frame)
+        elseif frame.Raise then
+            frame:Raise()
+        end
+        if type(frame._nnOnRaise) == "function" then
+            frame._nnOnRaise(frame)
+        end
+    end
+    frame._nnRaise = RaiseToFront
+    if frame.SetScript then frame:SetScript("OnMouseDown", RaiseToFront) end
+    if frame.HookScript then frame:HookScript("OnShow", RaiseToFront) end
+
     if Lib.HasPanelDragBar() then
         local drag = CreateFrame("Frame", nil, frame, "PanelDragBarTemplate")
         drag:SetPoint("TOPLEFT", frame, "TOPLEFT", 8, -8)
@@ -223,10 +287,18 @@ function Window.Create(options)
         else
             drag:HookScript("OnDragStop", FireDragStop)
         end
+        -- Grabbing the header is a click too: raise before the drag starts.
+        if drag.HookScript then
+            drag:HookScript("OnMouseDown", RaiseToFront)
+            drag:HookScript("OnDragStart", RaiseToFront)
+        end
         frame.DragBar = drag
     else
         if frame.RegisterForDrag then frame:RegisterForDrag("LeftButton") end
-        frame:SetScript("OnDragStart", frame.StartMoving)
+        frame:SetScript("OnDragStart", function(self)
+            RaiseToFront()
+            if self.StartMoving then self:StartMoving() end
+        end)
         frame:SetScript("OnDragStop", function(self)
             self:StopMovingOrSizing()
             FireDragStop()
@@ -360,8 +432,15 @@ function Window.Create(options)
         return sidebar
     end
 
+    -- Explicit raise hook for callers that open the shell from a module or a
+    -- slash command; OnShow already raises, this also reorders a shown window.
+    function shell:Raise()
+        RaiseToFront()
+    end
+
     function shell:Show()
         frame:Show()
+        RaiseToFront()
     end
 
     function shell:Hide()
@@ -404,7 +483,11 @@ function Window.CreateMini(options)
     local frame = CreateFrame("Frame", options.name, UIParent, "BackdropTemplate")
     frame:SetSize(width, height)
     frame:SetPoint(options.point or "CENTER", UIParent, options.relativePoint or "CENTER", options.x or 0, options.y or 0)
-    if frame.SetFrameStrata then frame:SetFrameStrata(options.strata or "HIGH") end
+    if frame.SetFrameStrata then frame:SetFrameStrata(options.strata or WINDOW_STRATA) end
+    -- Custom strata stay authoritative; only shared-HIGH windows join the 3D
+    -- host rotation (see Window.Register3DHost).
+    local is3DHost = not options.strata or options.strata == WINDOW_STRATA
+    if is3DHost then Window.Register3DHost(frame) end
     if frame.SetToplevel then frame:SetToplevel(true) end
     if frame.EnableMouse then frame:EnableMouse(true) end
     if frame.SetMovable then frame:SetMovable(true) end
@@ -522,17 +605,31 @@ function Window.CreateMini(options)
     end
 
     if frame.RegisterForDrag then frame:RegisterForDrag("LeftButton") end
-    frame:SetScript("OnMouseDown", function(self)
-        if self.Raise then self:Raise() end
-    end)
+    -- Opening / clicking / dragging the popout makes it the active 3D host:
+    -- promote it to DIALOG (flushing the 3D depth buffer) and demote the other
+    -- hosts to HIGH, so overlapping DressUpModels stop punching depth holes.
+    local function RaiseMiniToFront()
+        if is3DHost then
+            Window.Activate3DHost(frame)
+        elseif frame.Raise then
+            frame:Raise()
+        end
+    end
+    frame:SetScript("OnMouseDown", RaiseMiniToFront)
     frame:SetScript("OnDragStart", function(self)
-        if self.Raise then self:Raise() end
+        RaiseMiniToFront()
         if self.StartMoving then self:StartMoving() end
     end)
     frame:SetScript("OnDragStop", function(self)
         if self.StopMovingOrSizing then self:StopMovingOrSizing() end
         FireDragStop()
     end)
+
+    -- Opening the popout/mini window makes it the active window even when
+    -- another module shown it directly.
+    if frame.HookScript then
+        frame:HookScript("OnShow", RaiseMiniToFront)
+    end
 
     closeBtn:SetScript("OnClick", function()
         frame:Hide()

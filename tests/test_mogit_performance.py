@@ -35,6 +35,21 @@ t.mog:UpdateScroll();t.bridge:Refresh(true);t:Pump(5)
 assert(t.counts.tryOn==18 and #t.timers==0,'ready completion must not restart the completed first page')
 ''')
 
+    def test_first_page_is_repainted_once_when_its_initial_projection_was_pending(self):
+        self.check(r'''
+        local draws=0
+        assert(t.bridge:Open('head',function() end,function()
+            draws=draws+1
+            -- The first page can cache a nil projection while item data/geometry
+            -- is still streaming; one bounded pass after opening must repaint it.
+            return draws>18 or nil
+        end))
+        t:Pump(3)
+        assert(draws==36,'the open catalogue must repaint pending first-page cards once')
+        t:Pump(120)
+        assert(draws==36 and #t.timers==0,'the open-time repaint must settle without polling')
+        ''')
+
     def test_ready_catalog_actor_notifications_settle_after_a_successful_draw(self):
         self.check(r'''
 assert(t:Catalog());t:Pump(3)

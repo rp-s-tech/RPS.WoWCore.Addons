@@ -802,8 +802,30 @@ function mog.view.DelItem(slot, preview)
 	end
 end
 
+local NN_INVTYPE_TO_SLOT = {
+	INVTYPE_HEAD="head", INVTYPE_SHOULDER="shoulders", INVTYPE_CLOAK="back", INVTYPE_CHEST="chest", INVTYPE_ROBE="chest",
+	INVTYPE_BODY="shirt", INVTYPE_TABARD="tabard", INVTYPE_WRIST="wrists", INVTYPE_HAND="hands", INVTYPE_WAIST="waist",
+	INVTYPE_LEGS="legs", INVTYPE_FEET="feet", INVTYPE_WEAPON="mainhand", INVTYPE_2HWEAPON="mainhand",
+	INVTYPE_WEAPONMAINHAND="mainhand", INVTYPE_RANGED="mainhand", INVTYPE_RANGEDRIGHT="mainhand",
+	INVTYPE_THROWN="mainhand", INVTYPE_SHIELD="offhand", INVTYPE_WEAPONOFFHAND="offhand", INVTYPE_HOLDABLE="offhand",
+}
+
 function mog:AddToPreview(item, preview, title)
 	if not item then return end;
+	-- Route single-item previews directly into the unified NobleNext Transmog window
+	-- so players never get split across separate MogIt preview popups.
+	local nn = _G.NobleNextAPI
+	if nn and type(nn.PreviewDisplayItem) == "function" and (type(item) == "string" or type(item) == "number") then
+		local itemID = type(item) == "number" and item or tonumber(tostring(item):match("item:(%d+)"))
+		local modID = type(item) == "string" and tonumber(tostring(item):match("item:%d+:%d*:%d*:%d*:%d*:%d*:%d*:%d*:%d*:%d*:%d*:%d*:(%d+)")) or 0
+		if itemID and itemID > 0 and C_Item and C_Item.GetItemInfoInstant then
+			local _, _, _, invType = C_Item.GetItemInfoInstant(itemID)
+			local slot = invType and NN_INVTYPE_TO_SLOT[invType]
+			if slot and nn.PreviewDisplayItem(slot, itemID, modID or 0) then
+				return
+			end
+		end
+	end
 	preview = mog:GetPreview(preview or mog.activePreview);
 
 	ShowUIPanel(mog.view);

@@ -85,32 +85,73 @@ assert(t:Open('offhand'));t:Flush();assert(#t.mog.list==1)
 assert(t:Open('mainhand'));t:Flush();assert(#t.mog.list==0,'offhand-only source cannot become a mainhand pick')
 ''')
 
-    def test_fitting_room_keeps_redirected_exact_source_and_restores_native_items(self):
+    def test_bound_catalog_preview_actions_fill_the_noble_next_destination(self):
         self.check_bridge(r'''
-local room=t:Preview();local untouched=t:Preview()
-t.mog.activePreview=room
-assert(t:Open('legs'));t:Flush()
-local row=t.mog.models[2]
-assert(row.data.sourceID==2600)
-local module=t.mog:GetModule('NobleNext')
-module:OnClick(row,'RightButton',row.data.value);t:Flush()
-local view=t.draws[#t.draws]
-assert(view.model==room.model.model and view.overrides.legs==2600 and not view.overrides.chest)
-assert(view.overrides.head==1001 or view.overrides.head==1002)
-assert(room.slots.LegsSlot.item==nil and room.slots.HeadSlot.item=='item:321:0')
-assert(room.slots.LegsSlot.icon.texture=='icon/263753')
-assert(not untouched.slots.LegsSlot.icon.texture)
-local count=#t.draws
-room.model.model:Fire('OnModelLoaded');t:Flush();assert(#t.draws==count)
-room.model.model._nnReadyRequest();t:Flush();assert(#t.draws>count)
-t.mog.view.DelItem('LegsSlot',room);t:Flush()
-assert(not t.draws[#t.draws].overrides.legs and room.slots.LegsSlot.icon.texture=='empty')
-module:OnClick(row,'RightButton',row.data.value);t:Flush()
-assert(t:Open('chest'));t:Flush()
-assert(room.slots.LegsSlot.icon.texture=='empty','switching the destination clears the temporary candidate')
-t.bridge:Close();t:Flush()
-assert(room.restored and room.restored>0 and room.slots.HeadSlot.item=='item:321:0')
-''')
+        local owner=t.node('Frame')
+        owner:Hide()
+        local raised=0
+        owner.Raise=function() raised=raised+1 end
+        assert(t.bridge:Open('head',function(item,variant) t.selected={item,variant} end,
+            function() return true end,{label='Head',owner=owner}))
+        t:Flush()
+        local module=t.mog:GetModule('NobleNext')
+        local row=t.mog.models[1]
+        assert(row.data.sourceID==1001)
+        module:OnClick(row,'RightButton',row.data.value)
+        assert(owner:IsShown() and raised==1,'a hidden Transmog window must open for the preview')
+        assert(t.selected[1]==321 and t.selected[2]==0,'ПКМ must preview in the Noble Next window')
+        t.selected=nil
+        t.control=true;module:OnClick(row,'LeftButton',row.data.value);t.control=false
+        assert(t.selected[1]==321 and t.selected[2]==0,'Ctrl + ЛКМ must preview in the Noble Next window')
+        t.selected=nil
+        local preview
+        for _,f in ipairs(t.frames) do
+            if f.options and f.options.text=='В примерочную' and f.parent and f.parent.parent==row then preview=f end
+        end
+        assert(preview and preview:IsVisible())
+        preview:Fire('OnClick')
+        assert(t.selected[1]==321 and t.selected[2]==0,'the card button fills the same fitting room')
+        assert(raised==1,'an already visible window is not raised over the catalogue')
+        assert(#t.mog.previews==0,'the bound catalogue must not create MogIt preview rooms')
+        assert(t.nativePreviewItem==nil,'bound previews must not fall back to AddToPreview')
+        ''')
+
+    def test_detached_cards_preview_in_the_native_mogit_room(self):
+        self.check_bridge(r'''
+        assert(t:Open());t:Flush()
+        local module=t.mog:GetModule('NobleNext')
+        module.strip.detach:Fire('OnClick');t:Flush()
+        local row=t.mog.models[1];local preview
+        for _,f in ipairs(t.frames) do
+            if f.options and f.options.text=='В примерочную' and f.parent and f.parent.parent==row then preview=f end
+        end
+        assert(preview and preview:IsVisible(),'a detached catalogue keeps the preview action')
+        preview:Fire('OnClick');t:Flush()
+        assert(t.nativePreviewItem=='item:321:0','standalone previews keep using AddToPreview')
+        assert(#t.mog.previews==1,'the native MogIt room is the standalone fitting room')
+        ''')
+
+    def test_open_repaints_the_cached_pending_first_page_once(self):
+        self.check_bridge(r'''
+        local row=t.mog.models[1]
+        row.model.pending=true
+        assert(t:Open())
+        assert(row.data.sourceID==1001)
+        local draws=#t.draws
+        assert(draws==1,'the first render tried the pending projection')
+        row.model.pending=nil
+        t:Flush()
+        assert(#t.draws==draws+1,'the deferred open pass must repaint a cached nil projection')
+        assert(t.draws[#t.draws].source==1001 and t.draws[#t.draws].model==row.model,
+            'the first page draws the selected model without scrolling')
+        local label
+        for _,f in ipairs(t.frames) do
+            if f.kind=='FontString' and f.parent and f.parent.parent==row and f.text:find('321:',1,true) then label=f end
+        end
+        assert(label and label.text=='321:0','the pending marker must clear on the first page')
+        t:Flush()
+        assert(#t.draws==draws+1 and #t.timers==0,'the open pass is bounded to one repaint')
+        ''')
 
     def test_primary_and_secondary_shoulders_use_boolean_locations(self):
         self.check_bridge(r'''
@@ -142,20 +183,6 @@ assert(t:Open());t:Flush()
 t.mog.frame:Hide();t:Flush();t.mog.frame:Show();t:Flush()
 assert(t.mog.active==t.ordinary,'a standalone reopen must not keep a context-free NobleNext catalog')
 assert(not t.mog:GetModule('NobleNext').strip:IsShown())
-''')
-
-    def test_detach_restores_all_rooms_that_received_a_temporary_candidate(self):
-        self.check_bridge(r'''
-local first=t:Preview();local second=t:Preview();t.mog.activePreview=first
-assert(t:Open('legs'));t:Flush()
-local row=t.mog.models[2];local module=t.mog:GetModule('NobleNext')
-module:OnClick(row,'RightButton',row.data.value);t:Flush()
-t.mog:ActivatePreview(second)
-module:OnClick(row,'RightButton',row.data.value);t:Flush()
-t.bridge:Close();t:Flush()
-assert(first.restored and second.restored,'every modified actor must return to its native room state')
-assert(first.slots.LegsSlot.icon.texture=='empty' and second.slots.LegsSlot.icon.texture=='empty')
-assert(not first.slots.LegsSlot.item and not second.slots.LegsSlot.item)
 ''')
 
     def test_direct_wear_also_works_before_building_the_wardrobe(self):

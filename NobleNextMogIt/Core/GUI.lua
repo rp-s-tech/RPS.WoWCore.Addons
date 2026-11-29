@@ -7,7 +7,38 @@ local ModelFramePrototype = CreateFrame("Button")
 local ModelFrame_MT = {__index = ModelFramePrototype}
 
 --// mog.frame
+-- MogItFrame is created on the default MEDIUM strata by GUI.xml. Inactive 3D
+-- windows share HIGH (NobleNextLib Window.STRATA) so Frame:SetToplevel can
+-- reorder them by clicking, while the *active* one is moved to DIALOG: in the
+-- 12.1.5 client a strata transition flushes the 3D depth buffer, so the raised
+-- DressUpModel stops punching depth holes into the overlapping NobleNext /
+-- CharacterFrame models. NobleNextLib owns that rotation; a standalone
+-- NobleNextMogIt (no NobleNextLib) keeps the previous HIGH + Raise() behaviour.
+local Lib = LibStub and LibStub("NobleNextLib-1.0", true);
+local WindowLib = Lib and Lib.Window;
+local FRAME_STRATA = (WindowLib and WindowLib.STRATA) or "HIGH";
+mog.frame:SetFrameStrata(FRAME_STRATA);
+mog.frame:SetToplevel(true);
 mog.frame:EnableMouseWheel(true);
+-- Register once so activating any NobleNext 3D window demotes this catalogue
+-- back to HIGH while this window promotes itself to DIALOG.
+if WindowLib and WindowLib.Register3DHost then WindowLib.Register3DHost(mog.frame); end
+-- SetToplevel raises the window when a child widget is clicked; the explicit
+-- Raise() covers programmatic opens (Bridge/Preview/Open) and keeps the clicked
+-- or newly opened window above the other NobleNext window in the same strata.
+local function raiseWindow(self)
+	if WindowLib and WindowLib.Activate3DHost then
+		WindowLib.Activate3DHost(self);
+	elseif self.Raise then
+		self:Raise();
+	end
+	if type(self._nnOnRaise) == "function" then self._nnOnRaise(self); end
+end
+mog.frame._nnRaise = raiseWindow;
+if mog.frame.HookScript then
+	mog.frame:HookScript("OnMouseDown", raiseWindow);
+	mog.frame:HookScript("OnShow", raiseWindow);
+end
 local function stopMovingOrSizing(self)
 	self:StopMovingOrSizing();
 	local profile = mog.db.profile;
