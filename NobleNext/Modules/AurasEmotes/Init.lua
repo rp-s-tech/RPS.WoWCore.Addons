@@ -493,7 +493,10 @@ end
 -- Commands
 -- ---------------------------------------------------------------------------
 local function CommandFor(kind, id)
-    return (kind == EMOTES and ".rps pemote " or ".rps paura ") .. string.format("%d", id)
+    if kind == EMOTES then
+        return ".rps pemote " .. string.format("%d", id)
+    end
+    return (state.targetMode and ".rps taura " or ".rps paura ") .. string.format("%d", id)
 end
 
 local function ApplyRow(row)
@@ -506,7 +509,8 @@ local function ResetActive()
     if state.tab == EMOTES then
         if SendSelf(".rps pemote 0") then Print("Команда: .rps pemote 0.") end
     else
-        if SendSelf(".rps paura clear") then Print("Команда: .rps paura clear.") end
+        local cmd = state.targetMode and ".rps taura clear" or ".rps paura clear"
+        if SendSelf(cmd) then Print("Команда: " .. cmd .. ".") end
     end
 end
 
@@ -514,7 +518,7 @@ end
 -- Macros (CreateMacro / EditMacro)
 -- ---------------------------------------------------------------------------
 local function MacroName(kind, id)
-    local prefix = kind == EMOTES and "NN_E_" or "NN_A_"
+    local prefix = kind == EMOTES and "NN_E_" or (state.targetMode and "NN_T_" or "NN_A_")
     local digits = string.format("%d", id)
     local room = MACRO_NAME_LIMIT - #prefix
     if room < 1 then return prefix:sub(1, MACRO_NAME_LIMIT) end
@@ -1026,6 +1030,19 @@ BuildUi = function(parent)
     end, "Снять все ауры или сбросить эмоцию персонажа")
     if Ui.Reset then Ui.Reset:SetPoint("TOPRIGHT", tabRow, "TOPRIGHT", 0, 0) end
 
+    Ui.TargetMode = CreateControl(tabRow, "На цель", 84, 26, function()
+        state.targetMode = not state.targetMode
+        if Ui.TargetMode and Ui.TargetMode.SetActiveState then
+            Ui.TargetMode:SetActiveState(state.targetMode)
+        end
+        if Ui.Reset and state.tab == AURAS then
+            Ui.Reset:SetText(state.targetMode and "Снять с цели" or "Снять все ауры")
+        end
+    end, "Переключить применение аур: на себя (.rps paura) или на выбранную цель (.rps taura)")
+    if Ui.TargetMode and Ui.Reset then
+        Ui.TargetMode:SetPoint("RIGHT", Ui.Reset, "LEFT", -6, 0)
+    end
+
     local searchRow = CreateFrame("Frame", nil, frame)
     searchRow:SetPoint("TOPLEFT", frame, "TOPLEFT", 8, -36)
     searchRow:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -8, -36)
@@ -1138,8 +1155,15 @@ SelectTab = function(id, preserveSearch)
     if Ui.Section and Ui.Section.Title then
         Ui.Section.Title:SetText(id == AURAS and "Ауры" or "Эмоции")
     end
+    if Ui.TargetMode and Ui.TargetMode.SetShown then
+        Ui.TargetMode:SetShown(id == AURAS)
+    end
     if Ui.Reset then
-        Ui.Reset:SetText(id == AURAS and "Снять все ауры" or "Сбросить эмоцию")
+        if id == AURAS then
+            Ui.Reset:SetText(state.targetMode and "Снять с цели" or "Снять все ауры")
+        else
+            Ui.Reset:SetText("Сбросить эмоцию")
+        end
     end
     LoadData(false)
     Refresh()

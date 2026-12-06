@@ -59,6 +59,7 @@ jobs:
             test_retail_compat_runtime.py \
             test_addon_libraries_runtime.py \
             test_aura_emote_runtime.py \
+            test_camera_actioncam_runtime.py \
             test_runtime_registrations.py \
             test_command_registry_runtime.py \
             test_extension_packaging.py \

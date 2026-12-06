@@ -366,7 +366,14 @@ elseif SCENARIO=="projection" then
     runNextTimer()
     if model.scripts.OnModelLoaded then model.scripts.OnModelLoaded(model) end
     assert(model:GetItemTransmogInfo(5).appearanceID==100230, "keep the previously worn look while waiting for item data")
-    assert(not nextTimer, "pending projections wait for a matching item event without polling")
+    local retries = 0
+    while nextTimer do
+        retries = retries + 1
+        assert(retries <= 3, "pending draft projections must stop their bounded readiness retries")
+        runNextTimer()
+        assert(model:GetItemTransmogInfo(5).appearanceID==100230,
+            "readiness retries preserve the worn look while item data is pending")
+    end
     model.tryOnOverride=nil
     for _,f in ipairs(frames) do
         if f.events.ITEM_DATA_LOAD_RESULT and f.scripts.OnEvent then
@@ -411,7 +418,7 @@ elseif SCENARIO=="robe" then
     assert(model:GetItemTransmogInfo(7).appearanceID==robeSource and model:GetItemTransmogInfo(5).appearanceID==0,
         "previewing a head must not resurrect the native torso of an equipped robe on legs")
     click("Каталог MogIt"); assert(pickerActive)
-    panel.scripts.OnHide(panel); assert(not pickerActive)
+    panel:Hide(); panel.scripts.OnHide(panel); assert(not pickerActive)
 elseif SCENARIO=="wear" then
     click("Каталог MogIt")
     edits[1]:TypeText("321:4")

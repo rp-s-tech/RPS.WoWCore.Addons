@@ -539,8 +539,14 @@ function R.UpdateCompactRaidFrame(frame)
     if not frame or (frame.IsForbidden and frame:IsForbidden()) then return end
     local unit = frame.displayedUnit or frame.unit
     if type(unit) ~= "string" or unit == "" then return end
-    if UnitExists and not UnitExists(unit) then return end
     local isNamePlate = unit:find("^nameplate") ~= nil
+    if not isNamePlate then
+        if (frame.IsShown and not frame:IsShown()) or (IsInGroup and not IsInGroup()) then
+            R.RestoreCompactFrame(frame)
+            return
+        end
+    end
+    if UnitExists and not UnitExists(unit) then return end
     if frame.name and frame.name.SetWordWrap and not isNamePlate then
         frame.name:SetWordWrap(false)
     end

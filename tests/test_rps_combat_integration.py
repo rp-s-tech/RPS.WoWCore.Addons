@@ -61,3 +61,6 @@ class RpsCombatIntegration(runtime.LuaRuntimeCase):
 
     def test_dropped_cast_feedback(self):
         self.run_case("cast_feedback")
+
+    def test_far_group_member_reads_are_delivered(self):
+        self.run_case("far_group_sync")

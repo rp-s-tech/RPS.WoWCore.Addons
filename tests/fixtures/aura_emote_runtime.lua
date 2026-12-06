@@ -129,10 +129,11 @@ local function serverEnvironment()
     env.player = newUnit("Тестер", 42)
     env.other = newUnit("Цель", 43)
     env.M = assert(loadfile(ROOT .. "/NobleNextLua/Modules/AurasEmotes/NNAuraEmoteInit.lua"))()
+    assert(noble.AurasEmotes == env.M, "the native aura and emote commands must find their Lua entry point")
     env.Data = assert(require("Modules.AurasEmotes.NNAuraEmoteData"))
 
     function env:raw(command, player)
-        return self.M.HandleCommand(player or self.player, command)
+        return self.M.OnCoreCommand(player or self.player, command)
     end
     function env:run(command, player)
         self.now = self.now + 1000
@@ -144,7 +145,8 @@ end
 function cases.server_toggle_aura()
     local env = serverEnvironment()
     local player, other = env.player, env.other
-    assert(env.events[42], "ON_COMMAND (42) must be registered")
+    player.GetSelection = function() return other end
+    assert(not env.events[42], "ON_COMMAND must not bypass core RBAC")
     assert(env.events[4], "ON_LOGOUT (4) must be registered")
     local entry = env.Data.Auras[1]
     assert(type(entry) == "table" and type(entry.spellId) == "number",
@@ -166,6 +168,15 @@ function cases.server_toggle_aura()
     assert(player.removeCalls[1] == entry.spellId)
     assert(not player:HasAura(entry.spellId))
     assertContains(lastMessage(player), "Снята аура #1: " .. entry.name .. ".")
+
+    assert(env:run("rps taura 1") == false)
+    assert(other:HasAura(entry.spellId) and not player:HasAura(entry.spellId),
+        "target aura must affect the selection only")
+    assert(env:run("rps taura off 1") == false)
+    assert(not other:HasAura(entry.spellId), "the target command removes its aura")
+    player.GetSelection = function() return nil end
+    assert(env:run("rps taura 1") == false)
+    assert(#other.addCalls == 1 and #player.addCalls == 1, "no target means no aura")
     assertNoSpellIds(player.messages, env.Data)
 end
 
@@ -275,9 +286,9 @@ function cases.server_unrelated_commands()
     assert(env:run(".rps phase list") == true)
     assert(env:run("aura") == true)
     assert(env:run("") == true)
-    assert(env.M.HandleCommand(player, nil) == true)
-    assert(env.M.HandleCommand(player, 42) == true)
-    assert(env.M.HandleCommand(nil, ".rps paura 1") == true,
+    assert(env.M.OnCoreCommand(player, nil) == true)
+    assert(env.M.OnCoreCommand(player, 42) == true)
+    assert(env.M.OnCoreCommand(nil, ".rps paura 1") == true,
         "console invocations must fall through to other modules")
 
     assert(env:run(".rps paura") == false, "the aura root is claimed")
@@ -302,10 +313,10 @@ function cases.server_throttle()
     assert(env:raw(".rps paura 1") == false)
     assert(#player.removeCalls == 1, "ClearThrottle allows the next command")
 
-    assert(env.events[42](nil, player, ".rps paura 2") == false)
+    assert(env:raw(".rps paura 2", player) == false)
     assert(#player.addCalls == 1, "event handler keeps the same throttle")
     assert(env.events[4](nil, player) == nil)
-    assert(env.events[42](nil, player, ".rps paura 2") == false)
+    assert(env:raw(".rps paura 2", player) == false)
     assert(#player.addCalls == 2, "logout clears the throttle entry")
 end
 

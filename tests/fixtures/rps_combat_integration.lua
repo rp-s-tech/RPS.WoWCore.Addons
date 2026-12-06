@@ -471,4 +471,97 @@ function cases.cast_feedback()
     assert(a.notes[1]=="Бросок отменён: цель изменилась" and a.notes[2]=="Бросок недоступен: спелл отключён")
     assert(#transactions==0)
 end
+-- Regression: a group/raid member far away (outside range 60, behind a wall or on
+-- another map) must still receive ОЗ/ОЭ/stat reads. The old broadcast and
+-- RequestUnitsSync filters used the strict RpsTargetContext for reads and dropped them.
+function cases.far_group_sync()
+    local viewer,far,stranger=Player("5000000001"),Player("5000000002"),Player("5000000003")
+    -- Distinct handles for one group: ObjectGuid is userdata in Eluna 12.1.5, so group
+    -- identity must be compared through tostring(), never by table reference.
+    local function WireGuid(text) return setmetatable({text=text},{__tostring=function(self) return self.text end}) end
+    local groupA={GetGUID=function() return WireGuid("Group-5000") end,GetMembers=function() return {viewer} end}
+    local groupB={GetGUID=function() return WireGuid("Group-5000") end,GetMembers=function() return {far} end}
+    function viewer:GetGroup() return groupA end
+    function far:GetGroup() return groupB end
+    assert(R.Combat.SameGroup(viewer,far))
+    assert(not R.Combat.SameGroup(viewer,stranger) and not R.Combat.SameGroup(viewer,a))
+    assert(not R.Combat.SameGroup(nil,far) and not R.Combat.SameGroup(viewer,nil))
+    function stranger:GetGroup() return {GetGUID=function() return WireGuid("Group-6000") end} end
+    assert(not R.Combat.SameGroup(viewer,stranger))
+    -- A stub without GetGUID still identifies one group by its handle.
+    local bare={GetMembers=function() return {viewer,far} end}
+    function viewer:GetGroup() return bare end
+    function far:GetGroup() return bare end
+    assert(R.Combat.SameGroup(viewer,far))
+
+    local profile=assert(S.BuildDefaultPlayerProfile(far)); profile.revision=3
+    profile.curHealth,profile.maxHealth=7,20
+    S.PlayerProfiles[profile.guid]=profile
+    -- The far member is outside every native read context and outside the broadcast
+    -- range: only same-group membership may deliver its ОЗ/ОЭ.
+    viewer.context,far.context,stranger.context="scene","far","scene"
+    function far:GetPlayersInRange(range) assert(range==60); return {stranger} end
+    assert(not RpsTargetContext(viewer,far,false) and not RpsTargetContext(stranger,far,false))
+
+    local before=#messages
+    R.Combat.BroadcastUnitUpdate(far,N.AIO)
+    local delivered={}
+    for i=before+1,#messages do
+        assert(messages[i].method=="SyncUnit",messages[i].method)
+        delivered[messages[i].player]=messages[i].payload
+    end
+    assert(delivered[viewer],"viewer in the group received no update for the far member")
+    assert(delivered[far],"far member received no update for itself")
+    assert(not delivered[stranger],"a stranger outside the group received the far member update")
+    assert(not delivered[a] and not delivered[b],"unrelated players received the far member update")
+    local payload=delivered[viewer]
+    assert(payload.guid==far:GetGUID() and payload.curHealth==7 and payload.maxHealth==20)
+    assert(payload.curEnergy==profile.curEnergy and payload.stats and payload.stats.evasion~=nil)
+    assert(payload.canEdit==false,"a far group member must stay read-only")
+
+    -- Without group membership the same far member stays invisible: this pins the old
+    -- range/context-only behaviour that broke group and raid sync.
+    local groupMethod=viewer.GetGroup
+    function viewer:GetGroup() end
+    local ungrouped=#messages
+    R.Combat.BroadcastUnitUpdate(far,N.AIO)
+    for i=ungrouped+1,#messages do
+        assert(messages[i].player~=viewer and messages[i].player~=stranger,"an ungrouped viewer received the update")
+    end
+    viewer.GetGroup=groupMethod
+
+    local mark=#messages
+    handlers.RequestUnitsSync(viewer,{far:GetGUID()})
+    assert(#messages==mark+1 and messages[#messages].method=="SyncUnitBatch")
+    local ready=messages[#messages].payload[far:GetGUID()]
+    assert(ready and ready.state=="ready",ready and ready.state or "missing batch entry")
+    assert(ready.curHealth==7 and ready.maxHealth==20 and ready.canEdit==false)
+
+    local markStranger=#messages
+    handlers.RequestUnitsSync(stranger,{far:GetGUID()})
+    local unknown=messages[#messages].payload[far:GetGUID()]
+    assert(unknown and unknown.state=="unknown",unknown and unknown.state or "missing batch entry")
+
+    -- A selected far group member is also readable through the target sync.
+    viewer.target=far
+    local markTarget=#messages
+    handlers.RequestTargetSync(viewer)
+    local syncTarget,syncUnit
+    for i=markTarget+1,#messages do
+        if messages[i].player==viewer and messages[i].method=="SyncTarget" then syncTarget=messages[i].payload end
+        if messages[i].player==viewer and messages[i].method=="SyncUnit" then syncUnit=messages[i].payload end
+    end
+    assert(syncTarget and syncTarget.guid==far:GetGUID() and syncTarget.curHealth==7 and syncTarget.canEdit==false)
+    assert(syncUnit and syncUnit.guid==far:GetGUID() and syncUnit.curHealth==7)
+    viewer.target=nil
+
+    -- A group member's own profile sync publishes its fresh ОЗ/ОЭ to the group.
+    local markProfile=#messages
+    handlers.RequestSync(far)
+    local published
+    for i=markProfile+1,#messages do
+        if messages[i].method=="SyncUnit" and messages[i].player==viewer then published=messages[i].payload end
+    end
+    assert(published and published.guid==far:GetGUID() and published.curHealth==7 and published.maxHealth==20)
+end
 return cases

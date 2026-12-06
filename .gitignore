@@ -8,6 +8,8 @@
 !/tests/test_addon_libraries_runtime.py
 !/tests/test_api_compat_12_1_5.py
 !/tests/test_aura_emote_runtime.py
+!/tests/test_chat_typing_runtime.py
+!/tests/test_camera_actioncam_runtime.py
 !/tests/test_chat_actions_runtime.py
 !/tests/test_command_registry_runtime.py
 !/tests/test_commands_browser_ux_runtime.py
@@ -23,6 +25,7 @@
 !/tests/test_noblenext_data.py
 !/tests/test_noblenext_deployment.py
 !/tests/test_object_search.py
+!/tests/test_permanent_appearance_runtime.py
 !/tests/test_projection_stability.py
 !/tests/test_quick_actions_runtime.py
 !/tests/test_retail_compat_runtime.py
@@ -37,6 +40,7 @@
 /tests/fixtures/*
 !/tests/fixtures/addon_access.lua
 !/tests/fixtures/aura_emote_runtime.lua
+!/tests/fixtures/camera_actioncam.lua
 !/tests/fixtures/chat_actions.lua
 !/tests/fixtures/command_registry.lua
 !/tests/fixtures/commands_browser_ux.lua
