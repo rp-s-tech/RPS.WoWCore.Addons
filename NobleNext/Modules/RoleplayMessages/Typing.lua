@@ -1,8 +1,43 @@
 local _, ns = ...
 local modes = { SAY = "common", EMOTE = "emote", YELL = "yell", RAID_WARNING = "ad" }
+local modeList = {
+    { id = "common", label = "Обычный чат (/с)" },
+    { id = "emote",  label = "Эмоции (/э)" },
+    { id = "yell",   label = "Крик (/к)" },
+    { id = "ad",     label = "Объявления (/ор)" },
+}
 local active, renewed, elapsed = nil, 0, 0
 local inWorld = false
 local hooked = setmetatable({}, { __mode = "k" })
+
+local function getConfig()
+    NobleNextDB = NobleNextDB or {}
+    if type(NobleNextDB.chatTyping) ~= "table" then
+        NobleNextDB.chatTyping = {}
+    end
+    local cfg = NobleNextDB.chatTyping
+    if cfg.enabled == nil then cfg.enabled = true end
+    if type(cfg.modes) ~= "table" then cfg.modes = {} end
+    for _, entry in ipairs(modeList) do
+        if cfg.modes[entry.id] == nil then cfg.modes[entry.id] = true end
+    end
+    return cfg
+end
+
+local function isEnabled()
+    return getConfig().enabled ~= false
+end
+
+local function isModeEnabled(mode)
+    if not mode then return false end
+    local cfg = getConfig()
+    if cfg.enabled == false then return false end
+    return cfg.modes[mode] ~= false
+end
+
+local function emitChanged()
+    if ns.Emit then ns.Emit("CHAT_TYPING_CHANGED") end
+end
 
 local function send(mode, action)
     local target = UnitName("player")
@@ -16,6 +51,49 @@ local function stop()
         send(active, "off")
         active = nil
     end
+end
+
+local function setEnabled(flag)
+    local cfg = getConfig()
+    cfg.enabled = flag == true
+    if not cfg.enabled then stop() end
+    emitChanged()
+end
+
+local function setModeEnabled(mode, flag)
+    local cfg = getConfig()
+    if cfg.modes[mode] == nil then return end
+    local on = flag == true
+    cfg.modes[mode] = on
+    if on then
+        cfg.enabled = true
+    elseif active == mode then
+        stop()
+    end
+    emitChanged()
+end
+
+local function setAllModesEnabled(flag)
+    local cfg = getConfig()
+    local on = flag == true
+    cfg.enabled = on
+    for _, entry in ipairs(modeList) do
+        cfg.modes[entry.id] = on
+    end
+    if not on then stop() end
+    emitChanged()
+end
+
+local function getConfigurableModes()
+    local out = {}
+    for _, entry in ipairs(modeList) do
+        out[#out + 1] = {
+            id = entry.id,
+            label = entry.label,
+            enabled = isModeEnabled(entry.id),
+        }
+    end
+    return out
 end
 
 local function classify(box)
@@ -43,6 +121,9 @@ local function update()
             nextMode = classify(box) or nextMode
         end
     end
+    if nextMode and not isModeEnabled(nextMode) then
+        nextMode = nil
+    end
     local now = GetTime()
     if nextMode ~= active then
         stop()
@@ -68,4 +149,14 @@ frame:SetScript("OnUpdate", function(_, dt)
     elapsed = elapsed + dt
     if elapsed >= 0.2 then elapsed = 0; update() end
 end)
-ns.ChatTyping = { Classify = classify, Update = update, Stop = stop }
+ns.ChatTyping = {
+    Classify = classify,
+    Update = update,
+    Stop = stop,
+    IsEnabled = isEnabled,
+    IsModeEnabled = isModeEnabled,
+    SetEnabled = setEnabled,
+    SetModeEnabled = setModeEnabled,
+    SetAllModesEnabled = setAllModesEnabled,
+    GetConfigurableModes = getConfigurableModes,
+}

@@ -65,3 +65,57 @@ b.focus=true;b.kind='WHISPER';assert(ns.ChatTyping.Classify(b)==nil)
 b.kind='SAY';ns.ChatTyping.Update();scripts.OnEvent(nil,'PLAYER_LEAVING_WORLD');count=#sent
 ns.ChatTyping.Update();assert(#sent==count)
 ''')
+
+    def test_settings_defaults_per_mode_and_toggle_all(self):
+        self.run_lua('ROOT=' + json.dumps(runtime.ROOT.as_posix()) + '\n' + r'''
+local scripts,sent,emitted={},{},{}
+NobleNextDB={}
+CreateFrame=function() return {RegisterEvent=function() end,SetScript=function(_,k,v) scripts[k]=v end} end
+UnitName=function() return 'Tester' end
+SendChatMessage=function(s,channel,_,target) assert(channel=='WHISPER' and target=='Tester');sent[#sent+1]=s end
+local now=0;GetTime=function() return now end
+local b={text='hello',kind='SAY',focus=true,shown=true,hooks={}}
+function b:IsShown() return self.shown end
+function b:HasFocus() return self.focus end
+function b:GetText() return self.text end
+function b:GetAttribute() return self.kind end
+function b:HookScript(k,v) self.hooks[k]=v end
+CHAT_FRAMES={'ChatFrame1'};ChatFrame1EditBox=b
+local ns={Emit=function(ev) emitted[#emitted+1]=ev end}
+assert(loadfile(ROOT..'/Addons/NobleNext/Modules/RoleplayMessages/Typing.lua'))('NobleNext',ns)
+scripts.OnEvent(nil,'PLAYER_ENTERING_WORLD');sent={}
+
+-- Defaults: all 4 modes enabled.
+assert(ns.ChatTyping.IsEnabled()==true)
+local cfg=ns.ChatTyping.GetConfigurableModes()
+assert(#cfg==4)
+for _,item in ipairs(cfg) do assert(item.enabled==true) end
+
+-- Disable one mode while active -> stops immediately and blocks future sends for that mode only.
+ns.ChatTyping.Update();assert(sent[#sent]=='.rps chat common on')
+ns.ChatTyping.SetModeEnabled('common',false)
+assert(sent[#sent]=='.rps chat common off')
+assert(ns.ChatTyping.IsModeEnabled('common')==false and ns.ChatTyping.IsModeEnabled('emote')==true)
+local count=#sent
+ns.ChatTyping.Update();assert(#sent==count)
+b.kind='EMOTE';ns.ChatTyping.Update();assert(sent[#sent]=='.rps chat emote on')
+
+-- Disable all -> stops active emote and suppresses every mode.
+ns.ChatTyping.SetAllModesEnabled(false)
+assert(sent[#sent]=='.rps chat emote off')
+assert(ns.ChatTyping.IsEnabled()==false)
+for _,m in ipairs({'common','emote','yell','ad'}) do assert(ns.ChatTyping.IsModeEnabled(m)==false) end
+count=#sent
+b.kind='YELL';ns.ChatTyping.Update();assert(#sent==count)
+
+-- Re-enabling a single mode after disable-all activates only that mode.
+ns.ChatTyping.SetModeEnabled('yell',true)
+assert(ns.ChatTyping.IsEnabled()==true)
+assert(ns.ChatTyping.IsModeEnabled('yell')==true and ns.ChatTyping.IsModeEnabled('common')==false)
+ns.ChatTyping.Update();assert(sent[#sent]=='.rps chat yell on')
+
+-- Enable all restores all 4 modes.
+ns.ChatTyping.SetAllModesEnabled(true)
+for _,m in ipairs({'common','emote','yell','ad'}) do assert(ns.ChatTyping.IsModeEnabled(m)==true) end
+assert(NobleNextDB.chatTyping.enabled==true and #emitted>=4)
+''')

@@ -302,10 +302,30 @@ local function EnsurePanel()
     interfaceHint:SetWordWrap(true)
 
     -- -----------------------------------------------------------------------
+    -- Chat typing bubbles
+    -- -----------------------------------------------------------------------
+    local typing = CreateFrame("Frame", nil, content)
+    typing:SetPoint("TOPLEFT", interface, "BOTTOMLEFT", 0, -18)
+    typing:SetSize(CONTENT_WIDTH, 1)
+
+    local typingTitle = Label(typing, {text="Облачка набора текста (чат)", outline=true})
+    typingTitle:SetPoint("TOPLEFT", typing, "TOPLEFT", 4, -2)
+    local typingHint = Label(typing,
+        {text="Отображает облачко над головой, пока вы пишете. По умолчанию включены все каналы — можно отключить все или настроить поштучно."})
+    typingHint:SetPoint("TOPLEFT", typing, "TOPLEFT", 12, -28)
+    SetWidth(typingHint, CONTENT_WIDTH - 24)
+    typingHint:SetWordWrap(true)
+
+    local typingEnableAll = Widgets.CreateButton(typing, {text="Включить все", width=160, height=24})
+    typingEnableAll:SetPoint("TOPLEFT", typing, "TOPLEFT", 12, -62)
+    local typingDisableAll = Widgets.CreateButton(typing, {text="Отключить все", width=160, height=24})
+    typingDisableAll:SetPoint("TOPLEFT", typing, "TOPLEFT", 180, -62)
+
+    -- -----------------------------------------------------------------------
     -- Sections and GM/DM functionality
     -- -----------------------------------------------------------------------
     local modules = CreateFrame("Frame", nil, content)
-    modules:SetPoint("TOPLEFT", interface, "BOTTOMLEFT", 0, -18)
+    modules:SetPoint("TOPLEFT", typing, "BOTTOMLEFT", 0, -18)
     modules:SetSize(CONTENT_WIDTH, 1)
 
     local modulesTitle = Label(modules, {text="Разделы и ГМ-функционал", outline=true})
@@ -337,6 +357,7 @@ local function EnsurePanel()
 
     local moduleGroupNames = {"Игровые разделы", "Мастер (ДМ)", "Инструменты мира (ГМ)"}
     local moduleGroupHeaders = {}
+    local typingChecks = {}
     local moduleChecks = {}
     local quickChecks = {}
     local refreshing = false
@@ -442,6 +463,33 @@ local function EnsurePanel()
         return height
     end
 
+    local function RefreshTypingChecks()
+        local entries = ns.ChatTyping and ns.ChatTyping.GetConfigurableModes and ns.ChatTyping.GetConfigurableModes() or {}
+        local y = -94
+        for index, item in ipairs(entries) do
+            local holder = EnsureCheck(typingChecks, index, typing)
+            local column = (index - 1) % 2
+            local row = math.floor((index - 1) / 2)
+            holder.data = item
+            holder.onChanged = function(h, checked)
+                if h.data and ns.ChatTyping and ns.ChatTyping.SetModeEnabled then
+                    ns.ChatTyping.SetModeEnabled(h.data.id, checked)
+                end
+                panel.refresh()
+            end
+            holder.label:SetText(item.label or item.id)
+            holder.check:SetChecked(item.enabled == true)
+            holder.check:ClearAllPoints()
+            holder.check:SetPoint("TOPLEFT", typing, "TOPLEFT",
+                12 + column * COLUMN_WIDTH, y - row * CHECK_ROW)
+            holder.check:Show()
+        end
+        for index = #entries + 1, #typingChecks do typingChecks[index].check:Hide() end
+        local height = -y + math.ceil(#entries / 2) * CHECK_ROW + 10
+        typing:SetSize(CONTENT_WIDTH, height)
+        return height
+    end
+
     local function RefreshAll()
         if refreshing then return end
         refreshing = true
@@ -449,13 +497,25 @@ local function EnsurePanel()
         dropdown:GenerateMenu()
         for key, control in pairs(scaleControls) do control.update(Percent(ui[key])) end
         compact:SetChecked(ui.mapperMiniCompact)
+        local typingHeight = RefreshTypingChecks()
+        modules:ClearAllPoints()
+        modules:SetPoint("TOPLEFT", typing, "BOTTOMLEFT", 0, -18)
         local modulesHeight = RefreshModuleChecks()
         local quickHeight = RefreshQuickChecks()
         quick:ClearAllPoints()
         quick:SetPoint("TOPLEFT", modules, "BOTTOMLEFT", 0, -18)
-        content:SetSize(CONTENT_WIDTH, 34 + INTERFACE_HEIGHT + 18 + modulesHeight + 18 + quickHeight + 24)
+        content:SetSize(CONTENT_WIDTH, 34 + INTERFACE_HEIGHT + 18 + typingHeight + 18 + modulesHeight + 18 + quickHeight + 24)
         refreshing = false
     end
+
+    typingEnableAll:SetScript("OnClick", function()
+        if ns.ChatTyping and ns.ChatTyping.SetAllModesEnabled then ns.ChatTyping.SetAllModesEnabled(true) end
+        RefreshAll()
+    end)
+    typingDisableAll:SetScript("OnClick", function()
+        if ns.ChatTyping and ns.ChatTyping.SetAllModesEnabled then ns.ChatTyping.SetAllModesEnabled(false) end
+        RefreshAll()
+    end)
 
     showAll:SetScript("OnClick", function()
         if ns.SetAllStaffModulesVisible then ns.SetAllStaffModulesVisible(true) end
@@ -470,6 +530,9 @@ local function EnsurePanel()
     panel:SetScript("OnShow", function() RefreshAll() end)
 
     if ns.Subscribe then
+        ns.Subscribe("CHAT_TYPING_CHANGED", "NobleNextSettingsChatTyping", function()
+            if panel then RefreshAll() end
+        end)
         ns.Subscribe("MODULES_VISIBILITY_CHANGED", "NobleNextSettingsModules", function()
             if panel then RefreshAll() end
         end)
