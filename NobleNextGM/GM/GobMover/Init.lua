@@ -17,6 +17,16 @@ local activeEntry = nil
 local selectionSequence, pendingSelection = 0, nil
 local editMode = "object" -- "object" | "group"
 
+-- Collection mode: the collection panel hands one object here (OpenForCollection)
+-- instead of building a second panel with the same nudge/rotate/scale buttons.
+-- The fields are read-only for this file; the caller owns the spec table.
+local collectionTarget = nil
+local collectionPrevName = nil
+local collectionStatusText = ""
+local collectionStatusError = false
+local collectionBarShown = false
+local ClearCollectionTarget -- assigned with the rest of the collection API below
+
 local stepValueText = "1"
 local rotValueText = "15"
 local scaleValueText = "1"
@@ -101,6 +111,8 @@ function _G.NobleNextGobMover.SetTarget(guid, name, serverPhaseId, entry, reques
     elseif pendingSelection then
         return false
     end
+    -- A normal world object replaces whatever the collection panel was editing.
+    if collectionTarget then ClearCollectionTarget() end
     activeGuid = guid
     activeName = name or "?"
     activeServerPhaseId = SpawnId(serverPhaseId) or 0
@@ -154,6 +166,15 @@ end
 local function ParseBoxNumber(box)
     if not box or not box.GetText then return nil end
     return tonumber(((box:GetText() or ""):gsub(",", ".")))
+end
+
+-- Same input as ParseBoxNumber, but NaN and infinity count as invalid input.
+local function ParseFiniteNumber(box)
+    local value = ParseBoxNumber(box)
+    if type(value) ~= "number" or value ~= value or math.abs(value) == math.huge then
+        return nil
+    end
+    return value
 end
 
 local function SyncBoxGroup(list, text, skipBox)
@@ -233,6 +254,7 @@ end
 function _G.NobleNextGobMover.RequestTarget(guid)
     local expected = SpawnId(guid)
     if guid ~= nil and not expected then return false end
+    if collectionTarget then ClearCollectionTarget() end
     selectionSequence = selectionSequence % 2147483647 + 1
     local request = { id = selectionSequence, guid = expected }
     pendingSelection = request
@@ -367,6 +389,8 @@ end
 
 local function SetEditMode(mode)
     editMode = (mode == "group") and "group" or "object"
+    -- Group editing is a world-GO mode; the collection panel edits single objects.
+    if editMode == "group" and collectionTarget then ClearCollectionTarget() end
     for _, pair in ipairs(Ui.modeButtons) do
         if pair.objectBtn and pair.objectBtn.SetActiveState then
             pair.objectBtn:SetActiveState(editMode == "object")
@@ -400,6 +424,34 @@ local function SetEditMode(mode)
 end
 
 SyncTargetPresentation = function()
+    -- Collection mode uses the same header slot: "Коллекция: <name>" plus the
+    -- current rotation, because a collection object is not a world GO yet.
+    if collectionTarget then
+        local function cleanDeg(v)
+            v = tonumber(v) or 0
+            return math.abs(v) < 0.5 and 0 or v
+        end
+        local name = tostring(collectionTarget.name or "?")
+        local subInfo = string.format("Поворот: %.0f / %.0f / %.0f",
+            cleanDeg(collectionTarget.yaw),
+            cleanDeg(collectionTarget.pitch),
+            cleanDeg(collectionTarget.roll))
+        local shortTitle = "Коллекция: " .. name
+        if _G.NobleNextGobMover._nameLabel then
+            _G.NobleNextGobMover._nameLabel:SetText(shortTitle .. "\n" .. subInfo)
+            if _G.NobleNextGobMover._nameLabel.SetTextColor then
+                _G.NobleNextGobMover._nameLabel:SetTextColor(0.55, 0.85, 1)
+            end
+        end
+        for _, lbl in ipairs(Ui.targetLabels) do
+            lbl:SetText(shortTitle)
+        end
+        for _, lbl in ipairs(Ui.subTargetLabels) do
+            lbl:SetText(subInfo)
+        end
+        return
+    end
+
     local hasTarget = tonumber(activeGuid) and tonumber(activeGuid) > 0
     local shortTitle = hasTarget
         and string.format("%s", tostring(activeName or "?"))
@@ -429,31 +481,83 @@ SyncTargetPresentation = function()
     end
 end
 
+-- Diagonal steps are sent as two cardinal nudges: the collection server handler
+-- only knows the six axial directions.
+local collectionDiagonalSplit = {
+    FL = { "F", "L" }, FR = { "F", "R" },
+    BL = { "B", "L" }, BR = { "B", "R" },
+}
+
 local function TriggerNudge(dir, stepBox)
+    if collectionTarget then
+        local step = ParseFiniteNumber(stepBox)
+        if not step then
+            ns.PrintError("Введите число. Для дробной части можно использовать точку или запятую.")
+            return
+        end
+        local send = collectionTarget.onNudge
+        if not send then return end
+        local split = collectionDiagonalSplit[dir]
+        if split then
+            send(split[1], step)
+            send(split[2], step)
+        else
+            send(dir, step)
+        end
+        return
+    end
     CallEdit("Nudge", function(guid, d, step)
         return string.format(".gobject group nudge %s %s %s", tostring(guid), d, tostring(step))
     end, dir, ParseBoxNumber(stepBox))
 end
 
 local function TriggerYaw(sign, rotBox)
-    local step = ParseBoxNumber(rotBox)
+    local step = ParseFiniteNumber(rotBox)
+    if collectionTarget then
+        if not step then
+            ns.PrintError("Введите число. Для дробной части можно использовать точку или запятую.")
+            return
+        end
+        if collectionTarget.onRotate then
+            collectionTarget.onRotate(sign * step, 0, 0)
+        end
+        return
+    end
     CallEdit("RotateYaw", function(guid, deg)
         return string.format(".gobject group rotate %s %s", tostring(guid), tostring(deg))
     end, step and (sign * step))
 end
 
 local function TriggerTilt(dPitchSign, dRollSign, rotBox)
-    local step = ParseBoxNumber(rotBox)
+    local step = ParseFiniteNumber(rotBox)
     local pitch = (dPitchSign ~= 0) and (step and (dPitchSign * step)) or 0
     local roll = (dRollSign ~= 0) and (step and (dRollSign * step)) or 0
+    if collectionTarget then
+        if not step then
+            ns.PrintError("Введите число. Для дробной части можно использовать точку или запятую.")
+            return
+        end
+        if collectionTarget.onRotate then
+            collectionTarget.onRotate(0, pitch, roll)
+        end
+        return
+    end
     CallEdit("Tilt", function(guid, p, r)
         return string.format(".gobject group rotate %s 0 %s %s", tostring(guid), tostring(p), tostring(r))
     end, pitch, roll)
 end
 
 local function TriggerScale(scaleBox)
-    if not RequireTarget() then return end
     local size = ParseBoxNumber(scaleBox)
+    if collectionTarget then
+        if not (size and size > 0 and size < math.huge) then
+            ns.PrintError("Введите положительный размер. Для дробной части можно использовать точку или запятую.")
+            return
+        end
+        if collectionTarget.onScale then collectionTarget.onScale(size) end
+        return
+    end
+    if not RequireTarget() then return end
     if not (size and size > 0 and size < math.huge) then
         ns.PrintError("Введите положительный размер. Для дробной части можно использовать точку или запятую.")
         return
@@ -467,6 +571,10 @@ local function TriggerScale(scaleBox)
 end
 
 local function TriggerResetRotation()
+    if collectionTarget then
+        if collectionTarget.onResetRotation then collectionTarget.onResetRotation() end
+        return
+    end
     if not RequireTarget() then return end
     if editMode ~= "object" then
         ns.PrintError("Сброс поворота доступен только в режиме «Объект».")
@@ -593,7 +701,7 @@ local function MiniRow(parent, controls, y, inset)
     return -NNL.Layout.PlaceRow(row, parent, inset, -y, captionRow and compact and 2 or 4, parent:GetWidth() - inset, "center") + 6
 end
 
-local function FitMiniSections(win, sections, footer)
+local function FitMiniSections(win, sections, footer, footerVisible)
     local body = win:GetContent()
     local lastWidth, arranging
     function win:Relayout(force)
@@ -602,19 +710,136 @@ local function FitMiniSections(win, sections, footer)
         arranging, lastWidth = true, width
         local y = 6
         for _, section in ipairs(sections) do
+            -- Optional sections (the collection action strip) are created on first
+            -- use and stay out of the flow while hidden, so the palette keeps its
+            -- usual height until a collection object is actually edited.
+            local visible = (not section.visible) or section.visible()
             local frame = section.frame
-            frame:ClearAllPoints()
-            frame:SetPoint("TOPLEFT", body, "TOPLEFT", 6, -y)
-            frame:SetPoint("TOPRIGHT", body, "TOPRIGHT", -6, -y)
-            if section.layout then frame:SetHeight(section.layout(frame)) end
-            y = y + frame:GetHeight() + 6
+            if visible and not frame and section.getFrame then
+                frame = section.getFrame()
+                section.frame = frame
+            end
+            if frame then frame:SetShown(visible) end
+            if visible and frame then
+                frame:ClearAllPoints()
+                frame:SetPoint("TOPLEFT", body, "TOPLEFT", 6, -y)
+                frame:SetPoint("TOPRIGHT", body, "TOPRIGHT", -6, -y)
+                if section.layout then frame:SetHeight(section.layout(frame)) end
+                y = y + frame:GetHeight() + 6
+            end
         end
-        if footer then y = MiniRow(body, footer, y, 6) end
+        if footer then
+            local showFooter = (not footerVisible) or footerVisible()
+            for _, btn in ipairs(footer) do
+                if btn and btn.SetShown then btn:SetShown(showFooter) end
+            end
+            if showFooter then y = MiniRow(body, footer, y, 6) end
+        end
         self:SetContentHeight(y)
         arranging = false
     end
     body:HookScript("OnSizeChanged", function() win:Relayout() end)
     win:Relayout()
+end
+
+-- Collection action strip status line. It is only refreshed when the strip exists,
+-- so a collection response never builds the palette on its own.
+local function RefreshCollectionBar()
+    local tb = MiniSuite.toolbox
+    if not tb or not tb.collectionStatusLabel then return end
+    tb.collectionStatusLabel:SetText(collectionStatusText)
+    if tb.collectionStatusLabel.SetTextColor then
+        if collectionStatusText == "" then
+            tb.collectionStatusLabel:SetTextColor(0.8, 0.8, 0.8)
+        elseif collectionStatusError then
+            tb.collectionStatusLabel:SetTextColor(1, 0.35, 0.35)
+        else
+            tb.collectionStatusLabel:SetTextColor(0.4, 1, 0.4)
+        end
+    end
+end
+
+-- Compact strip under the movement sections: «Переставить», «В коллекцию», «Готово».
+-- It is built the first time a collection object reaches the panel; the reticle
+-- button must stay a protected spell button, so a plain button is the fallback when
+-- the template cannot be created (combat or a minimal test stub).
+local function EnsureCollectionBar()
+    local tb = MiniSuite.toolbox
+    if not tb then return nil end
+    if tb.collectionBar then return tb.collectionBar end
+    local body = tb:GetContent()
+    if not body then return nil end
+
+    local section = CreateFrame("Frame", nil, body, "BackdropTemplate")
+    if NNL.Theme and NNL.Theme.Apply then NNL.Theme.Apply(section, "card") end
+    section:SetWidth(math.max(240, (body.GetWidth and body:GetWidth() or 280) - 12))
+    section:Hide()
+
+    local status = ns.CreateNGLabel(section, "")
+    status:SetJustifyH("LEFT")
+    if status.SetWordWrap then status:SetWordWrap(false) end
+    status:SetTextColor(0.8, 0.8, 0.8)
+
+    local moveButton
+    -- The protected reticle button (and its spell attributes) can only be built
+    -- outside combat; style it with NobleNextLib instead of red UIPanelButtonTemplate.
+    local inCombat = type(InCombatLockdown) == "function" and InCombatLockdown()
+    if not inCombat and type(CreateFrame) == "function" then
+        local ok, created = pcall(CreateFrame, "Button", nil, section, "SecureActionButtonTemplate,BackdropTemplate")
+        if ok and created then moveButton = created end
+    end
+    if moveButton then
+        if moveButton.SetSize then moveButton:SetSize(88, 22) end
+        if NNL.Theme and NNL.Theme.Apply then NNL.Theme.Apply(moveButton, "button") end
+        if moveButton.SetNormalFontObject then moveButton:SetNormalFontObject("GameFontHighlightSmall") end
+        if moveButton.SetText then moveButton:SetText("Переставить") end
+        if moveButton.RegisterForClicks then moveButton:RegisterForClicks("AnyUp", "AnyDown") end
+        if moveButton.SetAttribute then
+            moveButton:SetAttribute("type", "spell")
+            moveButton:SetAttribute("spell", 1500021)
+        end
+        moveButton:SetScript("PreClick", function(_, _, down)
+            if down ~= false and collectionTarget and collectionTarget.onPrepareMove then
+                collectionTarget.onPrepareMove()
+            end
+        end)
+        moveButton:SetScript("OnEnter", function(self)
+            if collectionTarget and collectionTarget.onShowModel then
+                collectionTarget.onShowModel()
+            end
+            if GameTooltip and GameTooltip.SetOwner then
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                GameTooltip:AddLine("Прицел по земле: объект переедет в указанное место", 1, 0.82, 0, true)
+                GameTooltip:Show()
+            end
+        end)
+        moveButton:SetScript("OnLeave", function()
+            if GameTooltip and GameTooltip.Hide then GameTooltip:Hide() end
+        end)
+    else
+        moveButton = MakeGobBtn(section, "Переставить", 88, 22, nil, function()
+            if collectionTarget and collectionTarget.onPrepareMove then
+                collectionTarget.onPrepareMove()
+            end
+        end, "Прицел по земле: объект переедет в указанное место")
+    end
+
+    local pickUpButton = MakeGobBtn(section, "В коллекцию", 88, 22, nil, function()
+        if collectionTarget and collectionTarget.onPickUp then collectionTarget.onPickUp() end
+    end, "Убрать объект из мира и вернуть его в коллекцию")
+
+    local doneButton = MakeGobBtn(section, "Готово", 58, 22, "ghost", function()
+        ClearCollectionTarget()
+        if MiniSuite.toolbox then MiniSuite.toolbox:Hide() end
+    end, "Закрыть режим коллекции")
+
+    section.collectionStatus = status
+    section.collectionMove = moveButton
+    section.collectionPickUp = pickUpButton
+    section.collectionDone = doneButton
+    tb.collectionBar = section
+    tb.collectionStatusLabel = status
+    return section
 end
 
 RefreshHistoryView = function()
@@ -1135,7 +1360,7 @@ local function EnsureMiniToolbox()
     SetGobIcon(nearTargetBtn, "Nearest", "Выбрать ближайший объект", 28)
     SetGobIcon(pickBtn, "Radar", "Радар ближайших объектов", 28)
     SetGobIcon(modeToggleBtn, "Object", "Режим: объект", 28)
-    GobCaption(nearTargetBtn, "Ближайший", 82, true)
+    GobCaption(nearTargetBtn, "Ближайший", 82, true, "Ближ.")
     GobCaption(pickBtn, "Радар", 64, true)
     GobCaption(modeToggleBtn, "Режим", 64, true)
     table.insert(Ui.modeButtons, { toggleBtn = modeToggleBtn })
@@ -1287,9 +1512,25 @@ local function EnsureMiniToolbox()
     end, "Открыть управление группами объектов (GobGroup)")
     openGrpBtn:SetPoint("LEFT", openHistBtn, "RIGHT", 4, 0)
 
+    -- The collection strip is registered last: it only joins the layout while a
+    -- collection object is being edited.
+    MiniSuite.toolbox = win
     FitMiniSections(win, {
         {frame = targetCard, layout = function(section)
-            return MiniRow(section, {nearTargetBtn, pickBtn, modeToggleBtn}, 60, 6)
+            local gmBtns = {nearTargetBtn, pickBtn, modeToggleBtn}
+            local showGm = not collectionBarShown
+            for idx, btn in ipairs(gmBtns) do
+                if btn and btn.SetShown then btn:SetShown(showGm) end
+                if btn and btn.captionFrame then
+                    if btn.captionFrame.SetShown then btn.captionFrame:SetShown(showGm) end
+                    if not showGm then
+                        btn.captionFrame:ClearAllPoints()
+                        btn.captionFrame:SetPoint("TOPLEFT", section, "TOPLEFT", 4 + (idx - 1) * 46, -4)
+                    end
+                end
+            end
+            if not showGm then return 54 end
+            return MiniRow(section, gmBtns, 60, 6)
         end},
         {frame = moveSec, layout = function(section)
             local controls = {stepLbl, miniStepBox}
@@ -1321,20 +1562,184 @@ local function EnsureMiniToolbox()
             local controls = {rotLbl, miniRotBox}
             for _, chip in ipairs(rotChips) do controls[#controls + 1] = chip end
             local y = MiniRow(section, controls, 10)
+            local btnSize = CompactMapper() and 28 or 44
+            local btnGap = 4
             for _, button in ipairs({cwBtn, ccwBtn, rstRotBtn, pUp, pDn, rL, rR}) do
                 NNL.Widgets.SetActionIcon(button, button.actionIconKey,
-                    {size=CompactMapper() and 26 or 44, title=button.actionIconTitle, detail=button.actionIconDetail})
+                    {size=btnSize, title=button.actionIconTitle, detail=button.actionIconDetail})
             end
             y = MiniRow(section, {cwBtn, ccwBtn, rstRotBtn}, y)
-            y = MiniRow(section, {pitchLabel, rollLabel}, y)
-            return MiniRow(section, {pUp, pDn, rL, rR}, y) + 2
+            local pairW = btnSize * 2 + btnGap
+            local pairGap = CompactMapper() and 22 or 16
+            local totalW = pairW * 2 + pairGap
+            local left = math.max(8, math.floor((section:GetWidth() - totalW) / 2))
+            pitchLabel:ClearAllPoints()
+            pitchLabel:SetSize(pairW, 16)
+            pitchLabel:SetPoint("TOPLEFT", section, "TOPLEFT", left, -y)
+            rollLabel:ClearAllPoints()
+            rollLabel:SetSize(pairW, 16)
+            rollLabel:SetPoint("TOPLEFT", section, "TOPLEFT", left + pairW + pairGap, -y)
+            local btnY = y + 18
+            pUp:ClearAllPoints(); pUp:SetPoint("TOPLEFT", section, "TOPLEFT", left, -btnY)
+            pDn:ClearAllPoints(); pDn:SetPoint("TOPLEFT", section, "TOPLEFT", left + btnSize + btnGap, -btnY)
+            rL:ClearAllPoints(); rL:SetPoint("TOPLEFT", section, "TOPLEFT", left + pairW + pairGap, -btnY)
+            rR:ClearAllPoints(); rR:SetPoint("TOPLEFT", section, "TOPLEFT", left + pairW + pairGap + btnSize + btnGap, -btnY)
+            return btnY + btnSize + 10
         end},
-    }, {openInspBtn, openSearchBtn, openHistBtn, openGrpBtn})
+        {getFrame = function() return EnsureCollectionBar() end,
+         visible = function() return collectionBarShown end,
+         layout = function(section)
+            local status = section.collectionStatus
+            status:ClearAllPoints()
+            status:SetPoint("TOPLEFT", section, "TOPLEFT", 8, -3)
+            status:SetPoint("TOPRIGHT", section, "TOPRIGHT", -8, -3)
+            status:SetHeight(13)
+            local y = 20
+            return MiniRow(section, {
+                section.collectionMove, section.collectionPickUp, section.collectionDone,
+            }, y, 6) + 2
+        end},
+    }, {openInspBtn, openSearchBtn, openHistBtn, openGrpBtn}, function() return not collectionBarShown end)
 
-    MiniSuite.toolbox = win
+    if win.frame and win.frame.HookScript then
+        win.frame:HookScript("OnHide", function()
+            if collectionTarget then ClearCollectionTarget() end
+        end)
+    end
+
     SetEditMode(editMode)
     SyncTargetPresentation()
     return win
+end
+
+-- ---------------------------------------------------------------------------
+-- Collection mode (public API used by the collection panel)
+--
+-- The collection panel hands one object here and the panel's own buttons
+-- (Вверх/Вниз/Поворот/Масштаб) drive it through the spec callbacks, so no second
+-- panel with duplicate buttons is needed. The spec fields are:
+--   name, scale, yaw, pitch, roll,
+--   onNudge(dir, step), onRotate(dYaw, dPitch, dRoll), onResetRotation(),
+--   onScale(value), onPickUp(), onPrepareMove(), onShowModel(), statusText.
+-- ---------------------------------------------------------------------------
+
+local function CollectionScaleBoxHasFocus()
+    for _, box in ipairs(Ui.scaleBoxes) do
+        if box.HasFocus and box:HasFocus() then return true end
+    end
+    return false
+end
+
+-- While the player types a size, the field keeps their input.
+local function ApplyCollectionScale(spec)
+    local scale = tonumber(spec and spec.scale)
+    if scale and not CollectionScaleBoxHasFocus() then
+        SetScaleText(string.format("%.2f", scale))
+    end
+end
+
+local function SetCollectionBarShown(shown)
+    collectionBarShown = shown and true or false
+    local tb = MiniSuite.toolbox
+    if tb then
+        if tb.SetTitle then
+            tb:SetTitle(collectionBarShown and "Правка объекта" or "Пульт маппера")
+        end
+        if tb.Relayout then tb:Relayout(true) end
+    end
+end
+
+local collectionOpenedInspector = false
+
+ClearCollectionTarget = function()
+    collectionTarget = nil
+    if collectionPrevName ~= nil then
+        activeName = collectionPrevName
+        collectionPrevName = nil
+    end
+    collectionStatusText, collectionStatusError = "", false
+    SetCollectionBarShown(false)
+    RefreshCollectionBar()
+    if collectionOpenedInspector then
+        collectionOpenedInspector = false
+        if MiniSuite.inspector and MiniSuite.inspector.Hide then
+            MiniSuite.inspector:Hide()
+        end
+    end
+    if SyncTargetPresentation then SyncTargetPresentation() end
+end
+
+function _G.NobleNextGobMover.IsCollectionMode()
+    return collectionTarget ~= nil
+end
+
+function _G.NobleNextGobMover.SetCollectionStatus(text, isError)
+    collectionStatusText = tostring(text or "")
+    collectionStatusError = isError and true or false
+    RefreshCollectionBar()
+    return true
+end
+
+function _G.NobleNextGobMover.OpenForCollection(spec)
+    if type(spec) ~= "table" then return false end
+    -- A protected reticle button cannot be created during combat.
+    if not MiniSuite.toolbox and type(InCombatLockdown) == "function" and InCombatLockdown() then
+        return false
+    end
+    -- Collection mode edits a single object; group mode would clear it again.
+    if editMode ~= "object" then SetEditMode("object") end
+    if not collectionTarget then collectionPrevName = activeName end
+    collectionTarget = spec
+    activeName = tostring(spec.name or "?")
+    collectionStatusText = tostring(spec.statusText or "")
+    collectionStatusError = false
+    ApplyCollectionScale(spec)
+    SyncTargetPresentation()
+    local tb = EnsureMiniToolbox()
+    if not tb then
+        collectionTarget = nil
+        if collectionPrevName ~= nil then
+            activeName = collectionPrevName
+            collectionPrevName = nil
+        end
+        collectionStatusText, collectionStatusError = "", false
+        SyncTargetPresentation()
+        return false
+    end
+    SetCollectionBarShown(true)
+    RefreshCollectionBar()
+    tb:Show()
+
+    -- Open the companion inspector alongside the toolbox and populate its
+    -- header/scale fields from the same collection spec right away.
+    local insp = EnsureMiniInspector()
+    if insp then
+        if not insp:IsShown() then
+            collectionOpenedInspector = true
+            if tb.frame and insp.frame and insp.frame.ClearAllPoints and insp.frame.SetPoint then
+                insp.frame:ClearAllPoints()
+                insp.frame:SetPoint("TOPLEFT", tb.frame, "TOPRIGHT", 6, 0)
+            end
+        end
+        ApplyCollectionScale(spec)
+        SyncTargetPresentation()
+        insp:Show()
+    end
+    return true
+end
+
+function _G.NobleNextGobMover.UpdateCollectionTarget(spec)
+    if type(spec) ~= "table" or not collectionTarget then return false end
+    for key, value in pairs(spec) do
+        collectionTarget[key] = value
+    end
+    activeName = tostring(collectionTarget.name or "?")
+    ApplyCollectionScale(collectionTarget)
+    collectionStatusText = tostring(spec.statusText or "")
+    collectionStatusError = false
+    if SyncTargetPresentation then SyncTargetPresentation() end
+    RefreshCollectionBar()
+    return true
 end
 
 function _G.NobleNextGobMover.ToggleMiniInspector()

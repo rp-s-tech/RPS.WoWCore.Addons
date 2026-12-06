@@ -581,7 +581,7 @@ function Window.CreateMini(options)
     local responsive = {mapper=options.mapper == true, owner=mini}
     TrackResponsive(frame, responsive)
     if options.mapper then
-        local scaleButton = Lib.Widgets.CreateButton(frame, {text="85%", width=36, height=18})
+        local scaleButton = Lib.Widgets.CreateButton(frame, {text="85%", width=44, height=18})
         scaleButton:SetPoint("RIGHT", headerBtn or minimizeBtn, "LEFT", -3, 0)
         titleFS:SetPoint("RIGHT", scaleButton, "LEFT", -4, 0)
         scaleButton:SetScript("OnClick", function()

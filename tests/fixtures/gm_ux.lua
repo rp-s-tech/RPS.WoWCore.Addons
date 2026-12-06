@@ -267,16 +267,23 @@ assert(NobleNextGobMover.ToggleMiniHistory())
 assert(_G.NobleNextGobMiniHistory and _G.NobleNextGobMiniHistory:IsShown())
 -- Check real anchors, including the inspector's last section and toolbox footer.
 local function miniBounds(root)
+    local function isVisible(node)
+        while node and node~=root do
+            if node.shown==false then return false end
+            node=node.parent
+        end
+        return true
+    end
     local controls={}
     for _,control in ipairs(frames) do
         local parent=control.parent
         local owner=parent
         while owner and owner~=root do owner=owner.parent end
-        if owner==root and control.kind=="Button" then
+        if owner==root and control.kind=="Button" and isVisible(control) then
             contains(parent,control)
             controls[#controls+1]=control
         end
-        if parent and parent.parent==root and control.kind=="Frame" then
+        if parent and parent.parent==root and control.kind=="Frame" and isVisible(control) then
             contains(parent,control)
         end
     end
@@ -459,6 +466,100 @@ click("Масштаб -");assert(GobMover_Scale:GetText()=="1.50")
 assert(#calls==beforeScale and #commands==beforeScaleCommands,"scale icons edit the field without applying")
 GobMover_Scale:SetText("oops");click("Масштаб +")
 assert(GobMover_Scale:GetText()=="oops" and #calls==beforeScale)
+
+-- Collection mode: the collection panel hands one object to this same palette instead
+-- of building a second panel with identical nudge/rotate/scale buttons.
+local collectionCalls={}
+local function collectionSpec()
+    return {
+        name="Sitting Skeleton", scale=1.25, yaw=0, pitch=0, roll=0,
+        onNudge=function(dir,step) collectionCalls[#collectionCalls+1]={"nudge",dir,step} end,
+        onRotate=function(yaw,pitch,roll) collectionCalls[#collectionCalls+1]={"rotate",yaw,pitch,roll} end,
+        onResetRotation=function() collectionCalls[#collectionCalls+1]={"reset"} end,
+        onScale=function(value) collectionCalls[#collectionCalls+1]={"scale",value} end,
+        onPickUp=function() collectionCalls[#collectionCalls+1]={"pickup"} end,
+        onPrepareMove=function() collectionCalls[#collectionCalls+1]={"prepare"} end,
+        onShowModel=function() collectionCalls[#collectionCalls+1]={"model"} end,
+    }
+end
+local function collectionLast(...)
+    local entry=collectionCalls[#collectionCalls]
+    for index,value in ipairs({...}) do
+        assert(entry and entry[index]==value,"collection callback mismatch at "..index)
+    end
+    return entry
+end
+local function paletteText(text)
+    for _,frame in ipairs(frames) do if frame.text==text then return frame end end
+end
+local baseHeight=toolbox:GetHeight()
+assert(not NobleNextGobMover.IsCollectionMode())
+assert(NobleNextGobMover.OpenForCollection(collectionSpec()))
+assert(NobleNextGobMover.IsCollectionMode() and toolbox:IsShown(),"collection mode must reuse the open palette")
+assert(paletteText("Коллекция: Sitting Skeleton"),"the header must name the collection object")
+assert(paletteText("Поворот: 0 / 0 / 0"),"the header must show the current rotation")
+assert(GobMover_Scale:GetText()=="1.25","the existing scale field must show the collection size")
+assert(toolbox:GetHeight()~=baseHeight,"collection mode must relayout the palette height")
+local moveButton
+for _,frame in ipairs(frames) do
+    if frame.text=="Переставить" then moveButton=frame end
+end
+assert(moveButton and moveButton.template and moveButton.template:find("SecureActionButtonTemplate",1,true),
+    "the reticle action must stay a protected spell button")
+-- The palette's own movement, rotation and size controls drive the collection object.
+miniClick(toolbox,"Вперёд")
+collectionLast("nudge","F",2.5)
+local forwardLeft
+for _,frame in ipairs(frames) do
+    if frame.actionIconKey=="ForwardLeft" then forwardLeft=frame end
+end
+assert(forwardLeft,"the palette must keep its diagonal buttons")
+forwardLeft.scripts.OnClick(forwardLeft)
+assert(collectionCalls[#collectionCalls][1]=="nudge" and collectionCalls[#collectionCalls][2]=="L"
+    and collectionCalls[#collectionCalls-1][2]=="F","a diagonal step must be split into two axial nudges")
+local rotStep=tonumber(((GobMover_MiniRotStep:GetText() or "0"):gsub(",",".")))
+miniClick(toolbox,"По час.")
+collectionLast("rotate",-rotStep,0,0)
+miniClick(toolbox,"Накл.+")
+collectionLast("rotate",0,rotStep,0)
+miniClick(toolbox,"Сброс 0°")
+collectionLast("reset")
+GobMover_Scale:SetText("2")
+click("Применить")
+collectionLast("scale",2)
+local collectionWorldCalls,collectionWorldCommands=#calls,#commands
+-- Status line and in-place updates never rebuild or reopen the palette.
+NobleNextGobMover.SetCollectionStatus("Объект сдвинут.",false)
+assert(paletteText("Объект сдвинут."),"the strip must show the server answer")
+local nextSpec=collectionSpec()
+nextSpec.scale=0.75;nextSpec.yaw=90
+assert(NobleNextGobMover.UpdateCollectionTarget(nextSpec))
+assert(GobMover_Scale:GetText()=="0.75","an update must refresh the scale field")
+assert(paletteText("Поворот: 90 / 0 / 0"),"an update must refresh the rotation line")
+-- Strip actions: reticle prepare/preview, pick up and done.
+moveButton.scripts.PreClick(moveButton,"LeftButton",true)
+collectionLast("prepare")
+moveButton.scripts.OnEnter(moveButton)
+collectionLast("model")
+miniClick(toolbox,"В коллекцию")
+collectionLast("pickup")
+assert(#calls==collectionWorldCalls and #commands==collectionWorldCommands,
+    "collection actions must not send world commands or AIO requests")
+miniBounds(toolbox)
+miniClick(toolbox,"Готово")
+assert(not NobleNextGobMover.IsCollectionMode(),"Готово must leave collection mode")
+assert(not toolbox:IsShown(),"Готово must close the palette")
+assert(math.abs(toolbox:GetHeight()-baseHeight)<0.001,"hiding the strip must restore the palette height")
+assert(NobleNextGobMover.GetTarget()==555 and paletteText("Tavern Table"),
+    "the previous world target must come back after the collection mode")
+-- A confirmed world object or group mode leaves collection mode by itself.
+assert(NobleNextGobMover.OpenForCollection(collectionSpec()))
+assert(NobleNextGobMover.SetTarget(555,"Tavern Table",0,190001))
+assert(not NobleNextGobMover.IsCollectionMode(),"a confirmed world object must leave collection mode")
+assert(NobleNextGobMover.OpenForCollection(collectionSpec()))
+click("Группа")
+assert(not NobleNextGobMover.IsCollectionMode(),"group mode must leave collection mode")
+click("Объект")
 
 frames={}
 load("GM/Tele/Init.lua")
