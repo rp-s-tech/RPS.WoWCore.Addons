@@ -169,6 +169,25 @@ function cases.select_and_spawn()
     click("Поставить здесь");assert(commands[1]==".gobject add 300")
     click("Поставить временно");assert(commands[2]==".gobject add temp 300")
 end
+function cases.collection_grant()
+    open("house");packet("a");rowPacket(300);packet("o")
+    local grant=button("В коллекцию цели")
+    assert(not grant.enabled and #commands==0)
+    grant.scripts.OnClick(grant)
+    assert(#commands==0,"a grant without a selected template must not send a command")
+    row(300).scripts.OnClick()
+    assert(grant.enabled)
+    click("В коллекцию цели")
+    assert(#commands==1 and commands[1]==".collection add 300 1","the grant must use the selected entry only")
+    commandOK=false
+    click("В коллекцию цели")
+    assert(hasText("Не удалось отправить команду выдачи в коллекцию"))
+    commandOK=true
+    edits[1]:SetText("door")
+    assert(not button("В коллекцию цели").enabled and hasText("Запрос изменён"))
+    button("В коллекцию цели").scripts.OnClick(button("В коллекцию цели"))
+    assert(#commands==2,"a changed query must not grant the old selection")
+end
 function cases.pages_scroll()
     open("house");packet("a")
     for i=120,1,-1 do rowPacket(i) end
@@ -215,6 +234,7 @@ end
 function cases.access_revocation()
     open("house");packet("a");rowPacket(100);packet("o");row(100).scripts.OnClick()
     level=1;button("Поставить здесь").scripts.OnClick();assert(#commands==0)
+    button("В коллекцию цели").scripts.OnClick(button("В коллекцию цели"));assert(#commands==0)
     subscribers["ACCESS_CHANGED:gm-object-search"]()
     assert(not win.frame:IsShown() and not ns.GobObjectSearch.Open("house"))
     level=2;open("house");packet("a");rowPacket(300);packet("o");assert(not button("Поставить здесь").enabled)
@@ -223,6 +243,15 @@ function cases.bounds()
     open("house");packet("a");for i=1,100 do rowPacket(i) end;packet("o")
     for _,f in ipairs(buttons) do
         if f.shown and not f.meta then local r=bounds(f);assert(r[1]>=0 and r[2]>=31 and r[1]+r[3]<=660 and r[2]+r[4]<=560,f.text.." outside window") end
+    end
+    -- The three selection actions share the bottom row with the pager: no overlap.
+    local row={}
+    for _,label in ipairs({"Поставить здесь","Поставить временно","В коллекцию цели","Назад","Далее"}) do
+        row[#row+1]={label,bounds(button(label))}
+    end
+    table.sort(row,function(a,b) return a[2][1]<b[2][1] end)
+    for i=2,#row do
+        assert(row[i-1][2][1]+row[i-1][2][3]<=row[i][2][1],row[i-1][1].." overlaps "..row[i][1])
     end
     local count=0
     for _,f in ipairs(buttons) do if f.meta then count=count+1 end end

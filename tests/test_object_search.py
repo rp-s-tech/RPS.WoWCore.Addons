@@ -51,6 +51,7 @@ class ObjectSearch(runtime.LuaRuntimeCase):
             self.run_case("native_wire", result.stdout.splitlines())
 
     def test_selection_never_spawns_and_spawn_uses_selected_entry(self): self.run_case("select_and_spawn")
+    def test_selected_entry_grants_to_target_collection(self): self.run_case("collection_grant")
     def test_fifty_results_per_page_and_stable_selection_scroll(self): self.run_case("pages_scroll")
     def test_spoofed_late_responses_and_character_change(self): self.run_case("identity_and_late")
     def test_close_timeout_no_automatic_retry(self): self.run_case("close_and_timeout")

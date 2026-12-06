@@ -24,6 +24,9 @@ class QuickActionsRuntime(runtime.LuaRuntimeCase):
     def test_selection_persists_without_running_or_granting_actions(self):
         self.check("selection")
 
+    def test_world_tools_route_fixed_commands_and_track_the_settings_aura(self):
+        self.check("worldobjects")
+
 
 if __name__ == "__main__":
     unittest.main()

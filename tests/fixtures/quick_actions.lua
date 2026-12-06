@@ -198,7 +198,8 @@ elseif SCENARIO == 'selection' then
     TRP3_API = {register={openPageByUnitID=function() end}, navigation={openMainFrame=function() end},
         globals={player_id='self'}}
     local defaults = ids()
-    assert(#ns.GetVisibleQuickActions() == 4 and defaults.character and defaults.profile and defaults.barbershop
+    assert(#ns.GetVisibleQuickActions() == 6 and defaults.character and defaults.profile
+        and defaults.barbershop and defaults.collection and defaults.worldsettings
         and defaults['module:transmog'], 'only player-facing actions are visible by default')
     for _, id in ipairs({'module:phase', 'module:master', 'module:gobmover'}) do
         assert(not defaults[id], 'staff action must stay hidden by default: '..id)
@@ -261,7 +262,7 @@ elseif SCENARIO == 'menu' then
     NobleNext_OnAddonCompartmentClick('NobleNext', 'RightButton')
     shift = false
     assert(currentOwner == 'NobleNext' and items['Трансмогрификация'] and items['Характеристики']
-        and items['Парикмахерская'])
+        and items['Парикмахерская'] and items['Коллекция объектов'] and items['Настройка мира'])
     assert(not items['Армия'] and not items['POI'], 'staff quick actions are hidden by default')
     assert(items['Настройки NobleNext (разделы и ГМ)'])
     assert(items['Внешний модуль'], 'external modules stay listed in the menu')
@@ -305,6 +306,8 @@ elseif SCENARIO == 'menu' then
     combat = true
     ns.OpenQuickContextMenu(UIParent)
     assert(items['Парикмахерская'].enabled == false and items['Парикмахерская'].tooltip)
+    assert(items['Коллекция объектов'].enabled == false and items['Настройка мира'].enabled == false,
+        'world tools are disabled in combat')
     nativeRelease(menu)
     currentOwner = 'OtherAddon'
     subscribers.MODULES_VISIBILITY_CHANGED()
@@ -312,6 +315,66 @@ elseif SCENARIO == 'menu' then
     ns.CloseQuickContextMenu()
     assert(menuClosed == 1 and currentOwner == 'OtherAddon',
         'released proxies must never close a reused foreign menu')
+
+elseif SCENARIO == 'worldobjects' then
+    NobleNextDB = {ui={}}
+    local function action(id) return ids(true)[id] end
+    local collection, worldsettings = action('collection'), action('worldsettings')
+    assert(collection and worldsettings, 'both player world tools must be registered')
+    assert(collection.title == 'Коллекция объектов' and collection.order == 45
+        and collection.icon == 'Interface\\Icons\\INV_Box_01')
+    assert(worldsettings.title == 'Настройка мира' and worldsettings.order == 46
+        and worldsettings.icon == 'Interface\\Icons\\Trade_Engineering')
+    assert(collection.visible and worldsettings.visible, 'player world tools are visible by default')
+    assert(collection.staff == false and worldsettings.staff == false, 'world tools are not staff actions')
+    -- The collection browser slash command wins over the whisper fallback.
+    local issued = 0
+    SlashCmdList = {NNCOLLECTION = function() issued = issued + 1 end}
+    assert(ns.ExecuteQuickAction('collection') and issued == 1 and #writes == 0)
+    -- Without the addon the fixed game command still goes through self-whisper.
+    SlashCmdList = nil
+    assert(ns.ExecuteQuickAction('collection') and issued == 1 and #writes == 1)
+    assert(writes[1][1] == '.collection' and writes[1][2] == 'WHISPER' and writes[1][4] == 'Игрок')
+    assert(ns.ExecuteQuickAction('worldsettings') and #writes == 2)
+    assert(writes[2][1] == '.worldsettings' and writes[2][2] == 'WHISPER' and writes[2][4] == 'Игрок')
+    -- Secret character names must never leak into a whisper.
+    local secret = {}
+    UnitName = function() return secret end
+    issecretvalue = function(value) return value == secret end
+    assert(not ns.ExecuteQuickAction('collection') and not ns.ExecuteQuickAction('worldsettings')
+        and #writes == 2)
+    -- The world settings mode is the active 1500020 player aura.
+    assert(ids(true).worldsettings.active == false and ids(true).worldsettings.isActive() == false)
+    C_UnitAuras = {GetPlayerAuraBySpellID = function(spellId) assert(spellId == 1500020); return nil end}
+    assert(ids(true).worldsettings.isActive() == false and ids(true).worldsettings.active == false)
+    C_UnitAuras.GetPlayerAuraBySpellID = function(spellId)
+        assert(spellId == 1500020)
+        return {spellId = spellId}
+    end
+    assert(ids(true).worldsettings.isActive() == true and ids(true).worldsettings.active == true)
+    C_UnitAuras.GetPlayerAuraBySpellID = function() error('aura API unavailable') end
+    assert(ids(true).worldsettings.isActive() == false and ids(true).worldsettings.active == false,
+        'throwing aura APIs mean the mode is off, never a broken action')
+    C_UnitAuras = nil
+    assert(ids(true).worldsettings.isActive() == false)
+    -- Both actions are unavailable in combat and send no command.
+    combat = true
+    local visible = ids()
+    assert(visible.collection.enabled == false and visible.worldsettings.enabled == false)
+    assert(ids(true).collection.disabledReason and ids(true).worldsettings.disabledReason)
+    assert(not ns.ExecuteQuickAction('collection') and not ns.ExecuteQuickAction('worldsettings')
+        and #writes == 2)
+    combat = false
+    issecretvalue = nil
+    UnitName = function(unit) assert(unit == 'player'); return 'Игрок' end
+    -- The player-facing module is registered without a staff marker.
+    local registered
+    ns.RegisterModule = function(spec) registered = spec; return spec end
+    assert(loadfile(ROOT..'/Addons/NobleNext/Modules/WorldObjects/Init.lua'))('NobleNext', ns)
+    assert(registered and registered.id == 'worldobjects' and registered.title == 'Объекты мира')
+    assert(registered.group == 'player' and registered.groupLabel == 'Игрок' and registered.order == 25)
+    assert((registered.requiredLevel or 0) == 0, 'player world module must not be staff-gated')
+    assert(registered.icon == 'Interface\\Icons\\INV_Box_01' and type(registered.init) == 'function')
 
 else
     error(SCENARIO)

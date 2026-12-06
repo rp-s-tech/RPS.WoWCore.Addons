@@ -104,6 +104,13 @@ elseif MODE=="catalogs" then
     level=2;loadCatalogs("NobleNextGM",gm)
     local count=CD.Count()
     assert(count>30 and gm.Find("rps phase reload") and gm.Find("rps pha set owner"))
+    local collectionAdd=gm.Find("collection add")
+    assert(collectionAdd and collectionAdd.serverPath=="collection add" and collectionAdd.executable
+        and collectionAdd.destructive=="db" and collectionAdd.requiredLevel==2)
+    local worldsettings=gm.Find("worldsettings")
+    assert(worldsettings and worldsettings.syntax==".worldsettings" and worldsettings.executable
+        and worldsettings.destructive==false)
+    assert(gm.Find("gob check") and gm.Find("gob check").key=="gobject check")
     assert(gm.Find("pet say").owner==basic.owner and gm.Find("pet say").requiredLevel==1)
     loadCatalogs("NobleNextDM",dm);loadCatalogs("NobleNextGM",gm)
     assert(CD.Count()==count,"repeated catalog loads cannot duplicate commands")

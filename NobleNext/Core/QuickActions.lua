@@ -8,12 +8,33 @@ local fallbackIcon = "Interface\\Icons\\INV_Misc_QuestionMark"
 local defaultVisible = {
     ["module:transmog"]=true, ["module:aurasemotes"]=true,
     character=true, profile=true, barbershop=true,
+    collection=true, worldsettings=true,
 }
 
 local function finiteNumber(value, fallback)
     value = tonumber(value)
     if not value or value ~= value or value == math.huge or value == -math.huge then return fallback end
     return value
+end
+
+-- Fixed player command through a personal whisper: the server sees an ordinary
+-- command from this character and still enforces its own permissions.
+local function sendSelfCommand(command)
+    if type(SendChatMessage) ~= "function" then
+        return false, "Отправка сообщений недоступна в этой версии клиента."
+    end
+    local name = UnitName("player")
+    if (issecretvalue and issecretvalue(name)) or type(name) ~= "string" or name == "" then
+        return false, "Не удалось определить имя персонажа."
+    end
+    SendChatMessage(command, "WHISPER", nil, name)
+end
+
+-- The collection browser registers its own slash command. Prefer it when the
+-- addon is loaded so the client opens the real window instead of sending text.
+local function collectionCommand()
+    local slash = SlashCmdList
+    return type(slash) == "table" and type(slash["NNCOLLECTION"]) == "function" or false
 end
 
 function ns.CloseQuickContextMenu()
@@ -28,7 +49,8 @@ function ns.RegisterQuickAction(spec, minimum, owner)
     if type(spec) ~= "table" or type(spec.id) ~= "string" or spec.id == ""
         or spec.id:find("^module:") or type(spec.title) ~= "string"
         or type(spec.onClick) ~= "function"
-        or (spec.isAvailable ~= nil and type(spec.isAvailable) ~= "function") then
+        or (spec.isAvailable ~= nil and type(spec.isAvailable) ~= "function")
+        or (spec.isActive ~= nil and type(spec.isActive) ~= "function") then
         ns.PrintError("Быстрое действие: нужны уникальный id, название и обработчик.")
         return false
     end
@@ -37,6 +59,9 @@ function ns.RegisterQuickAction(spec, minimum, owner)
         order=finiteNumber(spec.order, 500), owner=owner or "NobleNext",
         requiredLevel=math.max(0, finiteNumber(minimum, 0), finiteNumber(spec.requiredLevel, 0)),
         onClick=spec.onClick, isAvailable=spec.isAvailable,
+        -- Optional state predicate for world tools (for example the world
+        -- settings aura); the flyout evaluates it on rebuild and on UNIT_AURA.
+        isActive=spec.isActive, staff=spec.staff == true,
         allowInCombat=spec.allowInCombat == true,
     }
     local previous = actions[action.id]
@@ -156,9 +181,15 @@ function ns.GetAvailableQuickActions()
     local function append(action)
         if available(action) then
             local reason = combatReason(action)
+            local active = false
+            if type(action.isActive) == "function" then
+                local ok, value = pcall(action.isActive)
+                active = ok and value == true
+            end
             result[#result+1] = {id=action.id, title=action.title, icon=action.icon,
                 requiredLevel=action.requiredLevel, order=action.order,
                 enabled=reason == nil, disabledReason=reason,
+                staff=action.staff == true, isActive=action.isActive, active=active,
                 visible=ns.IsQuickActionVisible(action.id)}
         end
     end
@@ -200,6 +231,12 @@ function ns.ExecuteQuickAction(id)
     return true
 end
 
+-- Shared entry point for module cards and embedded surfaces. The registry
+-- rechecks availability, combat and access on every call.
+function ns.RunQuickAction(id)
+    return ns.ExecuteQuickAction(id)
+end
+
 local function trpReady()
     local api = TRP3_API
     return type(api) == "table" and type(api.register) == "table"
@@ -221,14 +258,36 @@ ns.RegisterQuickAction({id="profile", title="Описание персонажа
 ns.RegisterQuickAction({id="barbershop", title="Парикмахерская", order=40,
     icon="Interface\\Icons\\INV_Misc_Comb_02",
     isAvailable=function() return type(SendChatMessage) == "function" and type(UnitName) == "function" end,
+    onClick=function() return sendSelfCommand(".barbershop") end})
+
+-- Player object tools. Both route fixed commands and stay usable outside combat;
+-- permissions for the actual object actions remain server-side.
+ns.RegisterQuickAction({id="collection", title="Коллекция объектов", order=45,
+    icon="Interface\\Icons\\INV_Box_01", allowInCombat=false, staff=false,
+    isAvailable=function()
+        return collectionCommand()
+            or (type(SendChatMessage) == "function" and type(UnitName) == "function")
+    end,
     onClick=function()
-        local name = UnitName("player")
-        if (issecretvalue and issecretvalue(name)) or type(name) ~= "string" or name == "" then
-            return false, "Не удалось определить имя персонажа."
+        if collectionCommand() then
+            SlashCmdList["NNCOLLECTION"]()
+            return
         end
-        -- A fixed player command, not a lower-privilege generic GM transport.
-        SendChatMessage(".barbershop", "WHISPER", nil, name)
+        return sendSelfCommand(".collection")
     end})
+ns.RegisterQuickAction({id="worldsettings", title="Настройка мира", order=46,
+    icon="Interface\\Icons\\Trade_Engineering", allowInCombat=false, staff=false,
+    isAvailable=function() return type(SendChatMessage) == "function" and type(UnitName) == "function" end,
+    isActive=function()
+        -- The world settings mode is the active 1500020 player aura. Missing or
+        -- throwing aura APIs (and test stubs) mean "off", never a broken action.
+        if not (C_UnitAuras and type(C_UnitAuras.GetPlayerAuraBySpellID) == "function") then
+            return false
+        end
+        local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, 1500020)
+        return ok and aura ~= nil
+    end,
+    onClick=function() return sendSelfCommand(".worldsettings") end})
 
 function ns.OpenQuickContextMenu(anchor)
     local launcher = ns.MinimapLauncher

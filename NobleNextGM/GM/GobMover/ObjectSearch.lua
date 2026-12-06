@@ -42,6 +42,7 @@ local function render()
     ui.next:SetEnabled(ready and page * PAGE_SIZE < #rows or false)
     ui.spawn:SetEnabled(ready and selected ~= nil or false)
     ui.temporary:SetEnabled(ready and selected ~= nil or false)
+    ui.collection:SetEnabled(ready and selected ~= nil or false)
     ui.page:SetText(tostring(page))
     ui.selected:SetText(selected and string.format("Выбрано: %s\nEntry: %d", display(selected.name), selected.entry)
         or (mode == "nearby" and "Выберите объект в списке для редактирования." or "Выберите объект в списке для установки."))
@@ -123,6 +124,18 @@ local function spawn(temporary)
         setStatus("Команда установки отправлена. Подтверждение сервера появится в чате.")
     else
         setStatus("Не удалось отправить команду установки.")
+    end
+end
+
+local function grantToCollection()
+    if not allowed() or pending or not selected then return end
+    -- The stock belongs to the Battle.net account of the target (or of the sender):
+    -- no character name is sent, so the server resolves the current target or self.
+    local command = ".collection add " .. tostring(selected.entry) .. " 1"
+    if ns.RunGmCommand(command) then
+        setStatus("Команда выдачи в коллекцию отправлена. Подтверждение сервера появится в чате.")
+    else
+        setStatus("Не удалось отправить команду выдачи в коллекцию.")
     end
 end
 
@@ -211,12 +224,18 @@ local function createWindow()
     ui.selected:SetHeight(36)
     ui.selected:SetJustifyH("LEFT")
     ui.selected:SetWordWrap(true)
-    ui.spawn = ns.CreateNGButton(body, "Поставить здесь", 160, 24)
+    ui.spawn = ns.CreateNGButton(body, "Поставить здесь", 144, 24)
     ui.spawn:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", 12, 14)
     ui.spawn:SetScript("OnClick", function() spawn(false) end)
-    ui.temporary = NNL.Widgets.CreateButton(body, { text = "Поставить временно", width = 164, height = 24,
+    ui.temporary = NNL.Widgets.CreateButton(body, { text = "Поставить временно", width = 148, height = 24,
         tooltip = "Временный объект не сохраняется сам. Для сохранения его нужно запечь.", onClick = function() spawn(true) end })
     ui.temporary:SetPoint("LEFT", ui.spawn, "RIGHT", 8, 0)
+    -- Grant the selected template to the account of the current target (or to self):
+    -- `.collection add <entry> 1` without a character name lets the server pick it.
+    ui.collection = NNL.Widgets.CreateButton(body, { text = "В коллекцию цели", width = 128, height = 24,
+        tooltip = "Выдать выбранный объект в коллекцию аккаунта цели или себе: .collection add <entry> 1.",
+        onClick = function() grantToCollection() end })
+    ui.collection:SetPoint("LEFT", ui.temporary, "RIGHT", 8, 0)
     ui.next = ns.CreateNGButton(body, "Далее", 64, 24)
     ui.next:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -12, 14)
     ui.page = ns.CreateNGEditBox(body, "ObjectSearch_Page", 38, 24)

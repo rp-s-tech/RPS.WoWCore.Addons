@@ -60,6 +60,50 @@ local function paintRow(row, hovered)
     end
 end
 
+-- World tools can expose a live state predicate (for example the world
+-- settings aura). Missing APIs, stubs and throwing predicates all mean "off":
+-- a state check must never break the bar.
+local function actionActive(action)
+    if type(action) ~= "table" or type(action.isActive) ~= "function" then return false end
+    local ok, result = pcall(action.isActive)
+    return ok and result == true
+end
+
+-- A gold border ring marks the active state without changing the icon artwork
+-- or the row's existing hover/highlight textures. BackdropTemplate and the
+-- tooltip border ship with the client, so the marker cannot silently vanish.
+local function ensureActiveRing(row)
+    if row.ActiveRing then return row.ActiveRing end
+    local ring = CreateFrame("Frame", nil, row, "BackdropTemplate")
+    ring:SetPoint("TOPLEFT", row.Circle, "TOPLEFT", -3, 3)
+    ring:SetPoint("BOTTOMRIGHT", row.Circle, "BOTTOMRIGHT", 3, -3)
+    ring:SetBackdrop({
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        edgeSize = 10,
+        insets = { left = 1, right = 1, top = 1, bottom = 1 },
+    })
+    ring:SetBackdropBorderColor(1, 0.82, 0.28, 0.95)
+    ring:Hide()
+    row.ActiveRing = ring
+    return ring
+end
+
+local function paintActive(row, active)
+    if not row then return end
+    row.active = active and true or false
+    local ring = ensureActiveRing(row)
+    if row.active then ring:Show() else ring:Hide() end
+    if row.Label then
+        if row.active then
+            row.Label:SetTextColor(1, 0.86, 0.45)
+        elseif row.action and row.action.enabled == false then
+            row.Label:SetTextColor(0.5, 0.5, 0.5)
+        else
+            row.Label:SetTextColor(1, 1, 1)
+        end
+    end
+end
+
 function ns.CreateQuickFlyoutBar(anchor)
     local bar = CreateFrame("Frame", "NobleNextQuickFlyout", UIParent)
     bar:SetFrameStrata("DIALOG")
@@ -152,6 +196,7 @@ function ns.CreateQuickFlyoutBar(anchor)
             GameTooltip:SetOwner(self, "ANCHOR_LEFT")
             GameTooltip:SetText(self.action.title)
             if self.action.disabledReason then GameTooltip:AddLine(self.action.disabledReason, 0.8, 0.8, 0.8, true) end
+            if self.active then GameTooltip:AddLine("Режим активен", 0.94, 0.82, 0.48, true) end
             GameTooltip:Show()
         end)
         row:SetScript("OnLeave", function(self)
@@ -292,6 +337,7 @@ function ns.CreateQuickFlyoutBar(anchor)
             row:SetEnabled(enabled)
             row.Icon:SetDesaturated(not enabled)
             if enabled then row.Label:SetTextColor(1, 1, 1) else row.Label:SetTextColor(0.5, 0.5, 0.5) end
+            paintActive(row, actionActive(action))
             row:Show()
         end
         scroll:UpdateScrollChildRect()
@@ -322,6 +368,21 @@ function ns.CreateQuickFlyoutBar(anchor)
         animation:Play()
         return true
     end
+    -- The aura layer (world settings mode) changes while the bar is open; the
+    -- rows keep the action snapshot, so its predicate is re-evaluated in place.
+    function bar:UpdateActiveStates()
+        if not self:IsShown() then return end
+        for _, row in ipairs(self.rows) do
+            if row.action and row:IsShown() then paintActive(row, actionActive(row.action)) end
+        end
+    end
+    local auraWatcher = CreateFrame("Frame", nil, bar)
+    auraWatcher:RegisterEvent("UNIT_AURA")
+    auraWatcher:SetScript("OnEvent", function(_, event, unit)
+        if event == "UNIT_AURA" and (unit == "player" or unit == nil) then
+            bar:UpdateActiveStates()
+        end
+    end)
     if ns.Subscribe then
         local function refresh()
             if ns.MinimapLauncher:IsEditMode() then ns.MinimapLauncher:RefreshPreview() else bar:Hide() end

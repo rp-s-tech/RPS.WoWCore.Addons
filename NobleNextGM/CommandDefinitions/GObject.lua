@@ -5,6 +5,10 @@
 --
 -- Листья: vanilla + pick/rotate/replace + tele + group + blueprint.
 -- Все Console::No.
+--
+-- В конце файла — RolePlay-команды коллекции объектов и режима настройки мира
+-- (custom_collection_commands.cpp, custom_worldsettings_commands.cpp): это
+-- отдельные семейства, не входящие в `.gobject`.
 
 local _, ns = ...
 
@@ -127,7 +131,7 @@ ns.CommandDefinitions.RegisterMany({
         path = { "gobject", "check" },
         aliases = withGobAlias({ "gobject", "check" }),
         syntax = ".gobject check <guid>",
-        description = "Детали GO как у .gobject target (Owner account, RP phase), без смены last targeted.",
+        description = "Детали GO: автор (Owner account), поведение (телепорт/записка) и RP phase по spawn GUID, без смены last targeted.",
         args = {
             { name = "guid", type = "spawnId", required = true },
         },
@@ -1018,6 +1022,44 @@ ns.CommandDefinitions.RegisterMany({
         responseMode = "structured",
         packets = { "BLUEPRINT_STATUS", "BLUEPRINT_RESULT" },
         examples = { ".gobject blueprint status" },
+        executable = true,
+    },
+
+    ---------------------------------------------------------------------------
+    -- Collection — custom_collection_commands.cpp
+    -- В каталог входит только GM-лист `.collection add`; `.collection` открывает
+    -- окно игрока, а `.collection list|remove` в этот браузер не выносятся.
+    ---------------------------------------------------------------------------
+    {
+        path = { "collection", "add" },
+        serverPath = "collection add",
+        syntax = ".collection add <entry> [count] [character]",
+        description = "Выдать объект в коллекцию аккаунта цели (или персонажа по имени). count по умолчанию 1. Берутся только декор, стулья и почтовые ящики с моделью.",
+        args = {
+            { name = "entry", type = "entry", required = true },
+            { name = "count", type = "number", required = false, default = 1 },
+            { name = "character", type = "player", required = false },
+        },
+        destructive = "db",
+        console = true,
+        responseMode = "system",
+        examples = { ".collection add 185519", ".collection add 185519 5", ".collection add 185519 1 Bob" },
+        executable = true,
+    },
+
+    ---------------------------------------------------------------------------
+    -- WorldSettings — custom_worldsettings_commands.cpp
+    ---------------------------------------------------------------------------
+    {
+        path = { "worldsettings" },
+        serverPath = "worldsettings",
+        syntax = ".worldsettings",
+        description = "Включить или выключить режим настройки мира: телепорт, записка и перемещение своих объектов. Не чаще раза в 2 секунды; режим не переживает выход из игры.",
+        args = {},
+        destructive = false,
+        console = false,
+        responseMode = "system",
+        examples = { ".worldsettings" },
         executable = true,
     },
 })

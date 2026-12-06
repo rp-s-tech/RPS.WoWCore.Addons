@@ -26,6 +26,7 @@ Core/Extensions.lua
 Modules/RoleplayMessages/Init.lua
 Modules/RoleplayMessages/Typing.lua
 Modules/AurasEmotes/Init.lua
+Modules/WorldObjects/Init.lua
 Modules/Transmog/Outfits.lua
 Modules/Transmog/MogIt.lua
 Modules/Transmog/Wardrobe.lua
