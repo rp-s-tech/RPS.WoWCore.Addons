@@ -9,6 +9,9 @@ local defaultVisible = {
     ["module:transmog"]=true, ["module:aurasemotes"]=true,
     character=true, profile=true, barbershop=true,
     collection=true, worldsettings=true,
+    -- Appearance lives in the module registry but gets its own bar entry so it
+    -- sits next to the other player tools instead of the sidebar order.
+    appearance=true,
 }
 
 local function finiteNumber(value, fallback)
@@ -59,6 +62,9 @@ function ns.RegisterQuickAction(spec, minimum, owner)
         order=finiteNumber(spec.order, 500), owner=owner or "NobleNext",
         requiredLevel=math.max(0, finiteNumber(minimum, 0), finiteNumber(spec.requiredLevel, 0)),
         onClick=spec.onClick, isAvailable=spec.isAvailable,
+        -- Optional module claim: the registry then lists this action instead of
+        -- the automatic module:<id> entry, so one section never appears twice.
+        moduleId=type(spec.moduleId) == "string" and spec.moduleId or nil,
         -- Optional state predicate for world tools (for example the world
         -- settings aura); the flyout evaluates it on rebuild and on UNIT_AURA.
         isActive=spec.isActive, staff=spec.staff == true,
@@ -194,7 +200,15 @@ function ns.GetAvailableQuickActions()
         end
     end
     for _, action in pairs(actions) do append(action) end
-    for id in pairs(ns.modules or {}) do append(resolve("module:" .. id)) end
+    -- A module claimed by an explicit action (moduleId) is not listed again as
+    -- module:<id>; the explicit action owns its order and click behaviour.
+    local claimed = {}
+    for _, action in pairs(actions) do
+        if type(action.moduleId) == "string" then claimed[action.moduleId] = true end
+    end
+    for id in pairs(ns.modules or {}) do
+        if not claimed[id] then append(resolve("module:" .. id)) end
+    end
     table.sort(result, function(a, b)
         if a.requiredLevel ~= b.requiredLevel then return a.requiredLevel < b.requiredLevel end
         if a.order ~= b.order then return a.order < b.order end
@@ -288,6 +302,24 @@ ns.RegisterQuickAction({id="worldsettings", title="Настройка мира",
         return ok and aura ~= nil
     end,
     onClick=function() return sendSelfCommand(".worldsettings") end})
+
+-- Appearance is an embedded module, but it gets its own bar entry next to the
+-- other player tools: the explicit action claims module:appearance so the
+-- sidebar entry is not listed a second time. The click opens the compact
+-- mini-window, exactly like a module quick action; a missing popout API (or a
+-- refused popout) degrades to the full window instead of failing the click.
+ns.RegisterQuickAction({id="appearance", title="Облики", order=44,
+    icon="Interface\\Icons\\Spell_Nature_Polymorph", allowInCombat=true, staff=false,
+    moduleId="appearance",
+    isAvailable=function()
+        return type(ns.modules) == "table" and ns.modules.appearance ~= nil
+    end,
+    onClick=function()
+        if type(ns.PopoutModule) == "function" and ns.PopoutModule("appearance") ~= false then
+            return true
+        end
+        return ns.ShowModule("appearance")
+    end})
 
 function ns.OpenQuickContextMenu(anchor)
     local launcher = ns.MinimapLauncher

@@ -458,7 +458,18 @@ local currentModuleId
 local menuHint
 local popoutWindows = {}
 
+-- «Облики» держат единственное 3D-превью в отдельном втором мини-окне.
+-- Оболочка сообщает модулю о popout/dock/закрытии, чтобы колонка превью
+-- переезжала между правым краем раздела и вторым мини-окном.
+local function SetAppearancePopout(id, isPopout, pop)
+    if id ~= "appearance" then return end
+    local appearance = ns.Appearance
+    if not appearance or type(appearance.SetPopoutMode) ~= "function" then return end
+    SafeCall("SetPopoutMode appearance", appearance.SetPopoutMode, isPopout == true, pop)
+end
+
 local function DockModuleInternal(id)
+    SetAppearancePopout(id, false)
     local mod = id and ns.modules[id]
     local pop = id and popoutWindows[id]
     if pop then
@@ -482,6 +493,8 @@ function ns.DockModule(nameOrId)
     if id == "gobmover" and _G.NobleNextGobMover and _G.NobleNextGobMover.CloseMiniSuite then
         _G.NobleNextGobMover.CloseMiniSuite()
     end
+    -- Возврат в общее окно: второе мини-окно превью прячется.
+    SetAppearancePopout(id, false)
     DockModuleInternal(id)
     return ns.ShowModule(id)
 end
@@ -523,6 +536,8 @@ function ns.PopoutModule(nameOrId)
                 ns.DockModule(id)
             end,
             onClose = function()
+                -- Закрытие главного мини-окна уводит и окно превью.
+                SetAppearancePopout(id, false)
                 if contentFrame and module.frame then
                     if module.frame.SetParent then
                         module.frame:SetParent(contentFrame)
@@ -533,6 +548,13 @@ function ns.PopoutModule(nameOrId)
                 end
             end,
         })
+        -- Любое скрытие главного мини-окна (кнопка, Dock, смена доступа)
+        -- возвращает окно превью «Обликов» обратно в раздел.
+        if id == "appearance" and pop.frame and pop.frame.HookScript then
+            pop.frame:HookScript("OnHide", function()
+                SetAppearancePopout(id, false)
+            end)
+        end
         popoutWindows[id] = pop
     end
 
@@ -555,6 +577,8 @@ function ns.PopoutModule(nameOrId)
         shell:Hide()
     end
     pop:Show()
+    -- Мини-окно: раздел занимает всю ширину, превью уезжает во второе окно.
+    SetAppearancePopout(id, true, pop)
     local w, h = host:GetWidth(), host:GetHeight()
     local bp = NNL.Layout.GetBreakpoint(w)
     if module.OnContentSizeChanged then

@@ -5,6 +5,7 @@ local moduleVisible = {}
 local ns = {
     modules = {
         transmog = {title='Трансмог', requiredLevel=0, order=500, slash='/nn transmog'},
+        appearance = {title='Облики', requiredLevel=0, order=15},
         army = {title='Армия', requiredLevel=1, order=310},
         poi = {title='POI', requiredLevel=2, order=110},
         external = {title='Внешний модуль', requiredLevel=0, order=120, open=true},
@@ -57,6 +58,7 @@ if SCENARIO == 'navigation' then
     local visible = ids()
     assert(visible.character and visible.barbershop and visible['module:transmog'])
     assert(not visible['module:army'] and not visible['module:poi'], 'staff actions are hidden by default')
+    assert(visible.appearance, 'appearance is a player-facing default action')
     assert(visible.profile == nil)
     -- No client role gate: every registered action can be enabled by the user.
     assert(ns.SetQuickActionVisible('module:army', true))
@@ -64,6 +66,8 @@ if SCENARIO == 'navigation' then
     assert(ns.ExecuteQuickAction('module:poi') and popouts[1] == 'poi',
         'the server, not the client, decides whether a staff module command succeeds')
     assert(ns.ExecuteQuickAction('module:transmog') and popouts[2] == 'transmog')
+    assert(ns.ExecuteQuickAction('appearance') and popouts[3] == 'appearance',
+        'the appearance action opens the compact mini-window')
     assert(ns.ExecuteQuickAction('barbershop'))
     assert(#writes == 1 and writes[1][1] == '.barbershop' and writes[1][2] == 'WHISPER' and writes[1][4] == 'Игрок')
     combat = true
@@ -198,9 +202,15 @@ elseif SCENARIO == 'selection' then
     TRP3_API = {register={openPageByUnitID=function() end}, navigation={openMainFrame=function() end},
         globals={player_id='self'}}
     local defaults = ids()
-    assert(#ns.GetVisibleQuickActions() == 6 and defaults.character and defaults.profile
+    assert(#ns.GetVisibleQuickActions() == 7 and defaults.character and defaults.profile
         and defaults.barbershop and defaults.collection and defaults.worldsettings
-        and defaults['module:transmog'], 'only player-facing actions are visible by default')
+        and defaults['module:transmog'] and defaults.appearance,
+        'only player-facing actions are visible by default')
+    assert(defaults.appearance.order == 44
+        and defaults.appearance.icon == 'Interface\\Icons\\Spell_Nature_Polymorph',
+        'appearance keeps its own order and icon in the bar')
+    assert(not defaults['module:appearance'],
+        'the explicit appearance action replaces the automatic module entry')
     for _, id in ipairs({'module:phase', 'module:master', 'module:gobmover'}) do
         assert(not defaults[id], 'staff action must stay hidden by default: '..id)
         assert(not ns.IsQuickActionVisible(id))
