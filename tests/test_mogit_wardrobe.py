@@ -8,6 +8,21 @@ class MogItWardrobe(runtime.LuaRuntimeCase):
         self.run_lua("ROOT=[[" + runtime.ROOT.as_posix() + "]]\nlocal setup=assert(loadfile([["
                      + fixture.as_posix() + "]]))();local t=setup(" + options + ");\n" + body)
 
+    def test_restricted_owner_strata_is_not_forwarded(self):
+        self.check_bridge(r'''
+local secret = {}
+issecretvalue = function(value) return value == secret end
+local owner = t.node('Frame')
+owner.GetFrameStrata = function() return secret end
+local set = t.mog.frame.SetFrameStrata
+t.mog.frame.SetFrameStrata = function(self, value)
+    assert(value ~= secret, 'restricted owner strata forwarded')
+    return set(self, value)
+end
+assert(t:Open('head', {label='Head', owner=owner}))
+t:Flush()
+''')
+
     def test_unmodified_vendor_api_is_sufficient_and_unsupported_api_fails_closed(self):
         self.check_bridge(r'''
 assert(t.bridge:IsAvailable())

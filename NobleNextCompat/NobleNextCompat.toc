@@ -1,4 +1,4 @@
-## Interface: 120005, 120007, 120100, 120105
+## Interface: 120005, 120007, 120100, 120105, 120107
 ## Title: NobleNext Compat
 ## Notes: Non-invasive 12.1.5 runtime compatibility patches for upstream third-party addons (MogIt, HereBeDragons, UnlimitedChatMessage, etc.)
 ## Version: 0.3.182

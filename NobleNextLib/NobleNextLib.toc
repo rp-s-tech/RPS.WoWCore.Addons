@@ -1,4 +1,4 @@
-## Interface: 120005, 120007, 120100, 120105
+## Interface: 120005, 120007, 120100, 120105, 120107
 ## Title: NobleNextLib
 ## Notes: Shared runtime and presentation toolkit for NobleNext. No privileged modules.
 ## Author: Role Play Systems & Noblegarden

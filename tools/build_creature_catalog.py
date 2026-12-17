@@ -175,7 +175,7 @@ def build_files(source: Path, selection_path: Path = SELECTION, output_dir: Path
     auras_emotes = [reference for reference in ("auras_emotes/Auras.lua", "auras_emotes/Emotes.lua")
                     if (output_dir / "NobleNextDB" / reference).is_file()]
     files["NobleNextDB/NobleNextDB.toc"] = (
-        "## Interface: 120005, 120007, 120100, 120105\n## Title: NobleNextDB\n"
+        "## Interface: 120005, 120007, 120100, 120105, 120107\n## Title: NobleNextDB\n"
         "## Notes: Appearance reference catalog for NobleNext.\n"
         "## Author: Role Play Systems & Noblegarden\n## Version: 0.3.182\n"
         "## LoadOnDemand: 1\n## X-NobleNext-Data: creature-templates-v2\n"

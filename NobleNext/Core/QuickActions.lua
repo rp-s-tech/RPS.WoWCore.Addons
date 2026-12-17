@@ -299,7 +299,7 @@ ns.RegisterQuickAction({id="worldsettings", title="Настройка мира",
             return false
         end
         local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, 1500020)
-        return ok and aura ~= nil
+        return ok and not (issecretvalue and issecretvalue(aura)) and aura ~= nil
     end,
     onClick=function() return sendSelfCommand(".worldsettings") end})
 

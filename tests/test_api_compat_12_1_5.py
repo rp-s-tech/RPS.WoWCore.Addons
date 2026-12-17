@@ -274,7 +274,7 @@ class ApiCompatibility12_1_5(unittest.TestCase):
             + _format_problems(problems, "_ERRORMESSAGE"))
 
     def test_every_shipped_toc_declares_interface_120105(self):
-        for name in SHIPPED_PACKAGES:
+        for name in SHIPPED_PACKAGES + ("UnlimitedChatMessage", "NobleNextMogIt"):
             path = ADDONS / name / (name + ".toc")
             self.assertTrue(path.is_file(), path)
             interface = ""
@@ -283,6 +283,7 @@ class ApiCompatibility12_1_5(unittest.TestCase):
                     interface = line.split(":", 1)[1]
                     break
             declared = {value.strip() for value in interface.split(",") if value.strip()}
+            self.assertIn("120107", declared, path)
             self.assertIn(
                 "120105", declared,
                 f"{path.relative_to(ADDONS).as_posix()}: ## Interface must declare "

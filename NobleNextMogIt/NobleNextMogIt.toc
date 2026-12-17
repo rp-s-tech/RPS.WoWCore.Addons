@@ -1,4 +1,4 @@
-## Interface: 120000, 120105
+## Interface: 120000, 120105, 120107
 ## Title: MogIt (NobleNext Mod 0.1.0)
 ## Author: Aelobin (The Maelstrom EU) & Lombra (Defias Brotherhood EU)
 ## Version: v4.1.7-mod.0.1.0

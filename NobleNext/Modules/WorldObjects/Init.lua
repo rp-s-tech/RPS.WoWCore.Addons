@@ -36,7 +36,7 @@ local function WorldSettingsActive()
         return false
     end
     local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, WORLD_SETTINGS_AURA)
-    return ok and aura ~= nil
+    return ok and not (issecretvalue and issecretvalue(aura)) and aura ~= nil
 end
 
 -- Карточки не дублируют игровую логику: они идут через тот же реестр быстрых

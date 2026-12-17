@@ -671,6 +671,15 @@ local function install(candidate)
     end
 end
 
+-- 12.1.7 can restrict the strata of a frame. Never store or forward a secret.
+local function readableStrata(frame)
+    if not frame.GetFrameStrata then return nil end
+    local ok, value = pcall(frame.GetFrameStrata, frame)
+    if ok and not (issecretvalue and issecretvalue(value)) and type(value) == "string" then
+        return value
+    end
+end
+
 function Bridge:Open(slot,callback,drawCard,options)
     local available = self:IsAvailable()
     if not available or not slots[slot] or type(callback)~="function" or type(drawCard)~="function" then return false end
@@ -716,7 +725,7 @@ function Bridge:Open(slot,callback,drawCard,options)
     local activate3DHost = windowLib and type(windowLib.Activate3DHost) == "function" and windowLib.Activate3DHost
     if owner or activate3DHost then
         -- Remember the native strata for detach(): Activate3DHost changed it.
-        active.strata = active.strata or (mog.frame.GetFrameStrata and mog.frame:GetFrameStrata())
+        active.strata = active.strata or readableStrata(mog.frame)
     end
     if activate3DHost then
         if mog.frame.SetToplevel then mog.frame:SetToplevel(true) end
@@ -724,8 +733,9 @@ function Bridge:Open(slot,callback,drawCard,options)
         -- Fallback without a 3D-host registry (older NobleNextLib and tests):
         -- share the host strata and stay top-level so whichever window is
         -- clicked comes to the front and the catalogue opens above its parent.
-        if mog.frame.SetFrameStrata and owner.GetFrameStrata then
-            mog.frame:SetFrameStrata(owner:GetFrameStrata())
+        local strata = readableStrata(owner)
+        if strata and active.strata and mog.frame.SetFrameStrata then
+            mog.frame:SetFrameStrata(strata)
         end
         if mog.frame.SetToplevel then mog.frame:SetToplevel(true) end
     elseif active.strata then
