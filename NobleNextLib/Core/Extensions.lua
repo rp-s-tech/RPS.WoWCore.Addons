@@ -117,7 +117,7 @@ function Extensions.LoadAllowed()
                 elseif ns.PrintError and reporting then
                     local failure=tostring(ok and reason or success)
                     if failures[package.name]~=failure then
-                        ns.PrintError("Не загружен " .. package.name .. ": " .. failure .. ". /nn status — диагностика.")
+                        ns.PrintError("Не загружен " .. package.name .. ": " .. failure .. ". /nn status - диагностика.")
                     end
                     failures[package.name]=failure
                 else

@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- GM/ChatActions/Kinds/Gob.lua — GO chat buttons (payload совместим с прежним GobChat)
+-- GM/ChatActions/Kinds/Gob.lua - GO chat buttons (payload совместим с прежним GobChat)
 
 local _, ns = ...
 

@@ -1,4 +1,4 @@
-"""Check owned addon sources; never rewrite user/server text or vendor libraries."""
+"""Validate owned client and server UI sources without modifying them."""
 import argparse
 import html
 import json
@@ -51,32 +51,48 @@ def inspect_text(text):
     return issues
 
 
-def check_file(path):
+def check_file(path, *, localized_toc=False):
     try:
         text = path.read_bytes().decode("utf-8")
     except UnicodeDecodeError as error:
         return [(1, f"Invalid UTF-8 at byte {error.start}")]
+    if localized_toc:
+        # Keep non-Russian translations intact, including their line numbers.
+        text = re.sub(r"(?m)^##\s*\w+-(?!ruRU|enUS|enGB)[a-z]{2}[A-Z]{2}:.*$", "", text)
     return inspect_text(text)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument("--server-root", type=Path, help="NobleNextLua runtime tree")
     args = parser.parse_args()
     errors, count = 0, 0
-    for package in POLICY["packages"]:
-        folder = args.root / package
+    folders = [(name, args.root / name) for name in POLICY["packages"]]
+    if args.server_root:
+        folders.append(("NobleNextLua", args.server_root))
+    for package, folder in folders:
         if not folder.is_dir():
             print(f"Missing package: {folder}")
             errors += 1
             continue
         for path in sorted(folder.rglob("*")):
+            if package == "NobleNextLua" and path.suffix.lower() != ".lua":
+                continue
             if path.suffix.lower() not in POLICY["extensions"] or any(
                     part in POLICY["excluded_directories"] for part in path.relative_to(folder).parts):
                 continue
+            relative = path.relative_to(folder)
+            if package == "NobleNextLua" and relative.parts[0] in ("tests", "AIO_Server"):
+                continue
+            if package == "NobleNextMogIt":
+                if relative.parts[0] == "Libs":
+                    continue
+                if relative.parts[0] == "Locale" and re.fullmatch(r"[a-z]{2}[A-Z]{2}", path.stem) and path.stem not in ("ruRU", "enUS", "enGB"):
+                    continue
             count += 1
-            for line, message in check_file(path):
-                print(f"{path.relative_to(args.root)}:{line}: {message}")
+            for line, message in check_file(path, localized_toc=package == "NobleNextMogIt" and path.suffix.lower() == ".toc"):
+                print(f"{Path(package) / relative}:{line}: {message}")
                 errors += 1
     print(f"UI text: {count} files, {errors} errors")
     return bool(errors)

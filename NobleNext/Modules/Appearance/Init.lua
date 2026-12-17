@@ -22,8 +22,9 @@ local CFG = {
     -- Заклинания переключения слотов 1-3 (RpsAppearance.h).
     slotSpells = { 1500030, 1500031, 1500032 },
     -- Пределы сервера (NobleNextLua/Modules/PermanentAppearance):
-    -- игрок 0.5..1.3, ГМ 0.1..10, шаг ползунка 0.05.
-    playerScale = { min = 0.5, max = 1.3, step = 0.05 },
+    -- рост 0.80..1.05, слоты 0.5..1.3, ГМ 0.1..10, шаг ползунка 0.05.
+    playerScale = { min = 0.80, max = 1.05, step = 0.05 },
+    slotScale = { min = 0.5, max = 1.3, step = 0.05 },
     staffScale = { min = 0.1, max = 10.0, step = 0.05 },
     displayIdMax = 4294967295,
     modeSelf = "self",
@@ -81,6 +82,7 @@ local state = {
     isStaff = false,
     permScale = 1,
     permMorph = 0,
+    unavailableMorphs = {},
     activeSlot = 0,
     slots = {
         { morph = 0, size = 0, effect = 0 },
@@ -180,6 +182,10 @@ function H.NormalizeTargetName(value)
     return name
 end
 
+function H.SlotLimits(mode)
+    return mode == CFG.modeTarget and CFG.staffScale or CFG.slotScale
+end
+
 function H.ScaleLimits(mode)
     if mode == CFG.modeTarget then return CFG.staffScale end
     return CFG.playerScale
@@ -209,10 +215,10 @@ function H.FormatScale(value)
 end
 
 -- Понятная подпись диапазона над ползунком: значение + границы режима.
--- Формат: "Текущее: 0.80 (мин 0.5 — макс 1.3)".
+-- Формат: "Текущее: 0.80 (мин 0.8 - макс 1.05)".
 function H.FormatRangeLabel(value, limits)
     local current = tonumber(value) or limits.min
-    return ("Текущее: %.2f (мин %s — макс %s)"):format(current,
+    return ("Текущее: %.2f (мин %s - макс %s)"):format(current,
         H.FormatScale(limits.min), H.FormatScale(limits.max))
 end
 
@@ -423,10 +429,10 @@ end
 
 -- Два ползунка на одну строку: игрок и ГМ. Показывается только нужный,
 -- поэтому смена режима не требует переинициализации диапазона.
-function H.CreateScaleSliderPair(parent, onChange)
+function H.CreateScaleSliderPair(parent, onChange, limitsFor)
     local pair = {}
     for _, mode in ipairs({ CFG.modeSelf, CFG.modeTarget }) do
-        local limits = H.ScaleLimits(mode)
+        local limits = limitsFor(mode)
         pair[mode] = H.CreateScaleSlider(parent, limits, 1, function(value)
             onChange(mode, value)
         end)
@@ -468,7 +474,7 @@ function H.SyncScaleSliders(pair, value)
     Ui.syncing = true
     for mode, slider in pairs(pair) do
         if slider then
-            local limits = H.ScaleLimits(mode)
+            local limits = pair == Ui.SlotSizeSliders and H.SlotLimits(mode) or H.ScaleLimits(mode)
             local clamped = H.NormalizeScale(value, limits, true)
             if clamped then H.SetSliderValue(slider, clamped) end
         end
@@ -488,7 +494,7 @@ function H.ScaleBoxValue()
 end
 
 function H.SlotBoxValue()
-    local limits = H.ScaleLimits(state.mode)
+    local limits = H.SlotLimits(state.mode)
     local raw = H.ParseScaleText(Ui.SlotSizeBox and Ui.SlotSizeBox.GetText
         and Ui.SlotSizeBox:GetText())
     if raw and raw > 0 then
@@ -509,7 +515,7 @@ end
 
 function H.UpdateSlotRange()
     if Ui.SlotRangeLabel and Ui.SlotRangeLabel.SetText then
-        Ui.SlotRangeLabel:SetText(H.FormatRangeLabel(H.SlotBoxValue(), H.ScaleLimits(state.mode)))
+        Ui.SlotRangeLabel:SetText(H.FormatRangeLabel(H.SlotBoxValue(), H.SlotLimits(state.mode)))
     end
 end
 
@@ -539,10 +545,20 @@ function H.SlotHintText()
     if not state.slotsSupported then
         return "Слотовые облики недоступны на сервере."
     end
-    if state.activeSlot >= 1 and state.activeSlot <= CFG.slotCount then
-        return "Активный слот: " .. state.activeSlot .. ". Переключение — заклинанием из книги."
+    if state.mode == CFG.modeTarget then
+        return "Настройки сохраняются для цели. Заклинание меняет ваш облик."
     end
-    return "Активный слот не выбран. Переключение — заклинанием из книги."
+    local morph = state.slots[state.selectedSlot].morph
+    if state.unavailableMorphs[morph] then
+        return "Сохранённый DisplayID " .. morph .. " недоступен. Выберите другую модель."
+    end
+    if state.activeSlot == state.selectedSlot then
+        return "Повторное применение снимает облик. Форма друида временно скрывает его."
+    end
+    if morph == 0 then
+        return "Слот " .. state.selectedSlot .. " пуст. Укажите DisplayID и нажмите «Сохранить»."
+    end
+    return "Включите облик кнопкой или заклинанием из книги."
 end
 
 function H.TargetNameFromUi()
@@ -647,7 +663,7 @@ function F.BuildCommand(spec)
             if number == 0 then
                 raw = "0"
             else
-                local value = H.NormalizeScale(number, H.ScaleLimits(mode), false)
+                local value = H.NormalizeScale(number, H.SlotLimits(mode), false)
                 if not value then return nil end
                 raw = H.FormatScale(value)
             end
@@ -769,6 +785,7 @@ function F.SyncState(payload)
         state.permScale = 1
     end
     state.permMorph = H.ParseDisplayId(payload.permMorph) or 0
+    state.unavailableMorphs = type(payload.unavailableMorphs) == "table" and payload.unavailableMorphs or {}
 
     local active = tonumber(payload.activeSlot)
     if active and active == math.floor(active) and active >= 1 and active <= CFG.slotCount then
@@ -838,7 +855,7 @@ function H.SlotMorphValue(slot)
     return data and (H.ParseDisplayId(data.morph) or 0) or 0
 end
 
--- Размер слота: 0 в поле — наследовать основной рост, как это делает сервер.
+-- Размер слота: 0 в поле - наследовать основной рост, как это делает сервер.
 function H.SlotPreviewScale(slot)
     if slot == (state.selectedSlot or 1) then
         local box = Ui.SlotSizeBox
@@ -846,7 +863,7 @@ function H.SlotPreviewScale(slot)
             local raw = H.ParseScaleText(box:GetText())
             if raw == 0 then return state.permScale or 1 end
             if raw then
-                local typed = H.NormalizeScale(raw, H.ScaleLimits(state.mode), true)
+                local typed = H.NormalizeScale(raw, H.SlotLimits(state.mode), true)
                 if typed then return typed end
             end
         end
@@ -866,15 +883,14 @@ function H.PreviewValues()
     return H.MainMorphValue(), H.ScaleBoxValue()
 end
 
-function H.UpdatePreviewCaption()
-    local morph, scale = H.PreviewValues()
+function H.UpdatePreviewCaption(morph, scale, unavailable)
     local source = H.NormalizePreviewSource(state.previewSource) or "main"
     if Ui.PreviewCaption and Ui.PreviewCaption.SetText then
         Ui.PreviewCaption:SetText("Превью: " .. H.PreviewSourceLabel(source))
     end
     if Ui.PreviewDetail and Ui.PreviewDetail.SetText then
-        Ui.PreviewDetail:SetText(("DisplayID %s — рост %s"):format(tostring(morph or 0),
-            H.FormatScale(scale or 1)))
+        Ui.PreviewDetail:SetText(unavailable and ("DisplayID " .. morph .. " недоступен")
+            or ("DisplayID %s - рост %s"):format(tostring(morph or 0), H.FormatScale(scale or 1)))
     end
     if Ui.PreviewSourceSelect then
         local itemLabel = H.PreviewSourceItemLabel(source)
@@ -1037,9 +1053,7 @@ function H.EnsurePreviewMini()
     return mini
 end
 
--- Защищённая кнопка переключения слота: вне боя вешает type=spell и spell
--- активного слота. Если шаблон недоступен (старый клиент или бой при создании),
--- остаётся обычная кнопка с подсказкой о книге заклинаний.
+-- Заклинание закреплено за выбранной вкладкой, даже если активен другой слот.
 function H.CreateSlotSwitchButton(parent)
     local inCombat = type(InCombatLockdown) == "function" and InCombatLockdown()
     local button
@@ -1051,6 +1065,7 @@ function H.CreateSlotSwitchButton(parent)
             button.nnSecure = true
             if button.SetSize then button:SetSize(168, 26) end
             if button.RegisterForClicks then button:RegisterForClicks("AnyUp") end
+            button:SetAttribute("useOnKeyDown", false)
             local label = nil
             if type(button.CreateFontString) == "function" then
                 label = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -1071,12 +1086,15 @@ function H.CreateSlotSwitchButton(parent)
             end
         end
     end
-    if not button then
+    if not button and not Ui.SlotSwitch then
         button = H.CreateButton(parent, "Переключить слот", 168, 26, nil,
             "Переключение слота заклинанием из книги заклинаний")
-        if button then button.nnSecure = false end
+        if button then
+            button.nnSecure = false
+            button.nnRetryAfterCombat = inCombat
+        end
     end
-    if not button then return nil end
+    if not button then return end
     if button.nnLabel == nil then button.nnLabel = button end
     if not button.nnSecure and button.SetScript then
         button:SetScript("OnClick", function()
@@ -1085,7 +1103,15 @@ function H.CreateSlotSwitchButton(parent)
                 .. "перетащите его на панель.")
         end)
     end
-    return button
+    if Ui.SlotSwitch then Ui.SlotSwitch:Hide() end
+    Ui.SlotSwitch = button
+    Ui.SlotSwitchLabel = button.nnLabel
+    local anchor = Ui.SlotTabs[CFG.slotCount]
+    if anchor then
+        button:SetPoint("LEFT", anchor, "RIGHT", 14, 0)
+    else
+        button:SetPoint("TOPLEFT", parent, "TOPLEFT", 12, -32)
+    end
 end
 
 -- ---------------------------------------------------------------------------
@@ -1118,7 +1144,7 @@ function F.ApplyState()
 
     if Ui.MainHint and Ui.MainHint.SetText then
         if state.enabled then
-            Ui.MainHint:SetText("Изменения сохраняются на сервере и переживают перезаход.")
+            Ui.MainHint:SetText("При входе рост вне 0.80-1.05 сбрасывается до 1.00, даже после изменения ГМ.")
         else
             Ui.MainHint:SetText("Сервер отключил постоянную внешность: команды могут быть отклонены.")
         end
@@ -1246,10 +1272,10 @@ function F.BuildUi(parent)
         if Ui.NameBox.SetMaxLetters then Ui.NameBox:SetMaxLetters(64) end
         if type(H.Widgets().SetTooltip) == "function" then
             pcall(H.Widgets().SetTooltip, Ui.NameBox, "Имя персонажа для правки офлайн",
-                "Пустое поле — правка текущей цели.")
+                "Пустое поле - правка текущей цели.")
         end
     end
-    Ui.NameHint = H.CreateLabel(nameRow, "Пусто — текущая цель", CFG.colors.muted)
+    Ui.NameHint = H.CreateLabel(nameRow, "Пусто - текущая цель", CFG.colors.muted)
     if Ui.NameHint then
         local anchor = Ui.NameBox or nameRow
         Ui.NameHint:SetPoint("LEFT", anchor, "RIGHT", 10, 0)
@@ -1284,7 +1310,7 @@ function F.BuildUi(parent)
         -- Правка основного роста показывает в превью основной облик.
         F.SetPreviewSource("main")
     end
-    Ui.ScaleSliders = H.CreateScaleSliderPair(main, OnScaleSlider)
+    Ui.ScaleSliders = H.CreateScaleSliderPair(main, OnScaleSlider, H.ScaleLimits)
     H.AnchorSliderPair(Ui.ScaleSliders, main, -50)
 
     Ui.ScaleBox = H.CreateEditBox(main, 96, 22, false)
@@ -1395,16 +1421,7 @@ function F.BuildUi(parent)
         end
     end
 
-    Ui.SlotSwitch = H.CreateSlotSwitchButton(slots)
-    if Ui.SlotSwitch then
-        local anchor = Ui.SlotTabs[CFG.slotCount]
-        if anchor and anchor ~= slots then
-            Ui.SlotSwitch:SetPoint("LEFT", anchor, "RIGHT", 14, 0)
-        else
-            Ui.SlotSwitch:SetPoint("TOPLEFT", slots, "TOPLEFT", 12, -32)
-        end
-        Ui.SlotSwitchLabel = Ui.SlotSwitch.nnLabel or Ui.SlotSwitch
-    end
+    H.CreateSlotSwitchButton(slots)
 
     -- Второго PlayerModel нет: тот же Ui.Model показывает выбранный слот.
     Ui.SlotHint = H.CreateLabel(slots, H.SlotHintText(), CFG.colors.muted)
@@ -1453,14 +1470,14 @@ function F.BuildUi(parent)
     local slotSizeLabel = H.CreateLabel(slots, "Размер слота", CFG.colors.normal)
     if slotSizeLabel then slotSizeLabel:SetPoint("TOPLEFT", slots, "TOPLEFT", 12, -146) end
     Ui.SlotRangeLabel = H.CreateLabel(slots, H.FormatRangeLabel(state.permScale or 1,
-        H.ScaleLimits(state.mode)), CFG.colors.muted)
+        H.SlotLimits(state.mode)), CFG.colors.muted)
     if Ui.SlotRangeLabel then
         Ui.SlotRangeLabel:SetPoint("TOPRIGHT", slots, "TOPRIGHT", -12, -146)
     end
 
     local function OnSlotSizeSlider(mode, value)
         if Ui.syncing then return end
-        local limits = H.ScaleLimits(mode)
+        local limits = H.SlotLimits(mode)
         local clamped = H.NormalizeScale(value, limits, true) or limits.min
         if Ui.SlotSizeBox and Ui.SlotSizeBox.SetText then
             Ui.SlotSizeBox:SetText(H.FormatScale(clamped))
@@ -1470,7 +1487,7 @@ function F.BuildUi(parent)
         -- Правка размера слота показывает в превью этот слот.
         F.SetPreviewSource("slot" .. (state.selectedSlot or 1))
     end
-    Ui.SlotSizeSliders = H.CreateScaleSliderPair(slots, OnSlotSizeSlider)
+    Ui.SlotSizeSliders = H.CreateScaleSliderPair(slots, OnSlotSizeSlider, H.SlotLimits)
     H.AnchorSliderPair(Ui.SlotSizeSliders, slots, -164)
 
     Ui.SlotSizeBox = H.CreateEditBox(slots, 96, 22, false)
@@ -1484,7 +1501,7 @@ function F.BuildUi(parent)
             Ui.SlotSizeBox:HookScript("OnTextChanged", function(self, user)
                 if Ui.syncing or user == false then return end
                 local v = H.NormalizeScale(H.ParseScaleText(self:GetText()),
-                    H.ScaleLimits(state.mode), true)
+                    H.SlotLimits(state.mode), true)
                 if v then
                     H.SyncScaleSliders(Ui.SlotSizeSliders, v)
                     H.UpdateSlotRange()
@@ -1518,16 +1535,16 @@ function F.BuildUi(parent)
             if Ui.EffectBox and Ui.EffectBox.SetText then Ui.EffectBox:SetText(tostring(id)) end
             F.UpdateEffectDropdown()
         end
-        root:CreateRadio("0 — Без эффекта", function() return current() == 0 end,
+        root:CreateRadio("0 - Без эффекта", function() return current() == 0 end,
             function() choose(0) end)
         for _, effect in ipairs(state.effects) do
             local id = effect.id
-            root:CreateRadio(tostring(id) .. " — " .. effect.name, function() return current() == id end,
+            root:CreateRadio(tostring(id) .. " - " .. effect.name, function() return current() == id end,
                 function() choose(id) end)
         end
     end
 
-    Ui.EffectDropdown = H.CreateDropdown(slots, 244, "0 — Без эффекта", BuildEffectMenu)
+    Ui.EffectDropdown = H.CreateDropdown(slots, 244, "0 - Без эффекта", BuildEffectMenu)
     if Ui.EffectDropdown then
         Ui.EffectDropdown:SetPoint("TOPLEFT", slots, "TOPLEFT", 12, -248)
     end
@@ -1660,7 +1677,7 @@ function F.BuildUi(parent)
     end
 
     Ui._SlotSizeSave = function()
-        local limits = H.ScaleLimits(state.mode)
+        local limits = H.SlotLimits(state.mode)
         local raw = H.ParseScaleText(Ui.SlotSizeBox and Ui.SlotSizeBox.GetText
             and Ui.SlotSizeBox:GetText())
         local value
@@ -1686,7 +1703,7 @@ function F.BuildUi(parent)
     end
 
     Ui._SlotSizeReset = function()
-        local limits = H.ScaleLimits(state.mode)
+        local limits = H.SlotLimits(state.mode)
         local command = SubmitFromUi({ kind = "slot", slot = state.selectedSlot,
             property = "size", value = 0 })
         if command then
@@ -1726,16 +1743,29 @@ function F.BuildUi(parent)
     F.SetDockedLayout()
     F.RefreshPreview()
 
-    if frame.RegisterEvent then frame:RegisterEvent("PLAYER_REGEN_ENABLED") end
+    if frame.RegisterEvent then
+        frame:RegisterEvent("PLAYER_REGEN_ENABLED")
+        if frame.RegisterUnitEvent then frame:RegisterUnitEvent("UNIT_AURA", "player")
+        else frame:RegisterEvent("UNIT_AURA") end
+    end
     if frame.SetScript then
-        frame:SetScript("OnEvent", function(_, event)
-            if event ~= "PLAYER_REGEN_ENABLED" then return end
-            F.UpdateSlotSpell()
+        frame:SetScript("OnEvent", function(self, event, unit)
+            if event == "PLAYER_REGEN_ENABLED" then
+                if Ui.SlotSwitch and Ui.SlotSwitch.nnRetryAfterCombat then
+                    Ui.SlotSwitch.nnRetryAfterCombat = false
+                    H.CreateSlotSwitchButton(Ui.SlotSection)
+                    F.UpdateSlotTabs()
+                end
+                F.UpdateSlotSpell()
+            elseif event ~= "UNIT_AURA" or (issecretvalue and issecretvalue(unit)) or unit ~= "player" then
+                return
+            end
+            if not self.IsVisible or self:IsVisible() then H.RefreshActiveSlot() end
         end)
         frame:SetScript("OnShow", function()
             H.BindHandlers()
             F.ApplyState()
-            if not state.synced then H.RequestState() end
+            if not state.synced then H.RequestState() else H.RefreshActiveSlot() end
         end)
     end
 
@@ -1754,6 +1784,11 @@ end
 function F.SelectSlot(slot)
     slot = tonumber(slot)
     if not slot or slot ~= math.floor(slot) or slot < 1 or slot > CFG.slotCount then
+        return false
+    end
+    if slot ~= state.selectedSlot and Ui.SlotSwitch and Ui.SlotSwitch.nnSecure
+        and type(InCombatLockdown) == "function" and InCombatLockdown() then
+        H.Print("В бою вкладка облика заблокирована. Используйте заклинание из книги или с панели.")
         return false
     end
     state.selectedSlot = slot
@@ -1781,12 +1816,13 @@ end
 
 function F.RefreshPreview()
     local morph, scale = H.PreviewValues()
-    local ok, shown = H.RenderPreview(Ui.Model, morph, scale)
+    local unavailable = state.unavailableMorphs[morph] == true
+    local ok, shown = H.RenderPreview(Ui.Model, unavailable and 0 or morph, scale)
     if ok then
         Ui.PreviewDisplayId = shown
         Ui.PreviewScale = scale
     end
-    H.UpdatePreviewCaption()
+    H.UpdatePreviewCaption(morph, scale, unavailable)
     return ok
 end
 
@@ -1917,7 +1953,27 @@ function F.ApplyMode(mode)
     H.UpdateScaleRange()
     H.UpdateSlotRange()
     F.RefreshPreview()
+    F.UpdateSlotTabs()
     F.UpdateSlotSpell()
+end
+
+-- Книга, панель и снятие ауры меняют тот же слот. Не перезаписываем поля
+-- редактирования и не запрашиваем БД при каждом обновлении аур.
+function H.RefreshActiveSlot()
+    if not state.slotsSupported or not C_UnitAuras or type(C_UnitAuras.GetPlayerAuraBySpellID) ~= "function" then return end
+    local active = 0
+    for slot, spell in ipairs(CFG.slotSpells) do
+        local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, spell)
+        if not ok or (issecretvalue and issecretvalue(aura)) then return end
+        if aura then
+            active = slot
+            break
+        end
+    end
+    if active ~= state.activeSlot then
+        state.activeSlot = active
+        F.UpdateSlotTabs()
+    end
 end
 
 function F.UpdateSlotTabs()
@@ -1927,13 +1983,14 @@ function F.UpdateSlotTabs()
             local label = "Слот " .. slot
             if state.activeSlot == slot then label = label .. " (активен)" end
             if button.SetText then button:SetText(label) end
-            -- Золотом отмечается и активный слот, и выбранный для настройки.
-            H.SetButtonActive(button, state.selectedSlot == slot or state.activeSlot == slot)
+            H.SetButtonActive(button, state.selectedSlot == slot)
         end
     end
     if Ui.SlotHint and Ui.SlotHint.SetText then Ui.SlotHint:SetText(H.SlotHintText()) end
     if Ui.SlotSwitchLabel and Ui.SlotSwitchLabel.SetText then
-        Ui.SlotSwitchLabel:SetText("Переключить слот " .. tostring(state.selectedSlot))
+        local action = state.activeSlot == state.selectedSlot and "Снять слот " or "Включить слот "
+        if not Ui.SlotSwitch.nnSecure then action = "Где найти слот " end
+        Ui.SlotSwitchLabel:SetText(action .. state.selectedSlot)
     end
 end
 
@@ -1969,15 +2026,15 @@ function F.UpdateEffectDropdown()
     if Ui.EffectBox and type(Ui.EffectBox.GetText) == "function" then
         id = H.ParseInteger(Ui.EffectBox:GetText()) or 0
     end
-    local label = "0 — Без эффекта"
+    local label = "0 - Без эффекта"
     for _, effect in ipairs(state.effects) do
         if effect.id == id then
-            label = tostring(effect.id) .. " — " .. effect.name
+            label = tostring(effect.id) .. " - " .. effect.name
             break
         end
     end
-    if id > 0 and label == "0 — Без эффекта" then
-        label = tostring(id) .. " — не в списке"
+    if id > 0 and label == "0 - Без эффекта" then
+        label = tostring(id) .. " - не в списке"
     end
     if dropdown.SetDefaultText then dropdown:SetDefaultText(label) end
     if dropdown.GenerateMenu then pcall(dropdown.GenerateMenu, dropdown) end

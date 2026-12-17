@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- GM/POI/Editor.lua — UI /nnpoi
+-- GM/POI/Editor.lua - UI /nnpoi
 local _, ns = ...
 local NNL = LibStub("NobleNextLib-1.0")
 

@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- GM/ChatActions/Kinds/Npc.lua — кнопки для .npc near / .lookup creature / spawn GUID
+-- GM/ChatActions/Kinds/Npc.lua - кнопки для .npc near / .lookup creature / spawn GUID
 
 local _, ns = ...
 
@@ -69,7 +69,7 @@ local function ExtractCreatureGuid(msg)
     if guid then
         return guid
     end
-    -- raw add success: Creature … [GUID: N] / GUID: N
+    -- raw add success: Creature ... [GUID: N] / GUID: N
     if msg:lower():find("creature", 1, true) or msg:find("NPC", 1, true) then
         guid = msg:match("[Gg]UID:%s*(%d+)")
     end
@@ -147,6 +147,23 @@ local function ConfirmNpcDelete(guid)
     StaticPopup_Show("NOBLENEXT_NPCCHAT_DELETE")
 end
 
+local INFO_PATTERN = "^NN_NPC_INFO:([1-9]%d*):([1-9]%d*):(%d+)$"
+
+local function ConfirmSpawn(entry)
+    StaticPopupDialogs["NOBLENEXT_NPCCHAT_SPAWN"] = {
+        text = "Создать постоянного НИП (Entry " .. entry .. ") в вашей позиции?",
+        button1 = YES,
+        button2 = CANCEL,
+        OnAccept = function()
+            if R.IsAllowed() then
+                SendCmd(".npc add " .. entry, "npcchat:spawn")
+            end
+        end,
+        timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
+    }
+    StaticPopup_Show("NOBLENEXT_NPCCHAT_SPAWN")
+end
+
 local function HandleNpcAction(action, guid, entry)
     guid = tostring(guid or "")
     if not guid:match("^%d+$") then
@@ -155,6 +172,16 @@ local function HandleNpcAction(action, guid, entry)
     entry = tostring(entry or "")
     if not entry:match("^%d+$") then
         entry = nil
+    end
+
+    if action == "spawn" or action == "morph" then
+        if not entry or not entry:match("^[1-9]%d*$") then return end
+        if action == "spawn" then
+            ConfirmSpawn(entry)
+        else
+            SendCmd(".morph " .. entry, "npcchat:morph")
+        end
+        return
     end
 
     if action == "add" then
@@ -204,16 +231,21 @@ local function HandleNpcAction(action, guid, entry)
     end
 
     if action == "info" then
-        -- info работает по выделенному NPC; сначала пробуем go? нет — только info + context
         if ns.SelectionContext then
             ns.SelectionContext.SetNpc(guid, entry, nil)
         end
-        SendCmd(FormatCmd("npc info", {}, ".npc info"), "npcchat:info")
+        SendCmd(".npc info " .. guid, "npcchat:info")
         return
     end
 end
 
 local function Rewrite(msg)
+    local template, display, spawn = msg:match(INFO_PATTERN)
+    if template then
+        return ("НИП %s (Entry %s, DisplayID %s) "):format(spawn, template, display)
+            .. R.MakeLink("npc", "spawn", spawn, template, "Спавн", BTN.add.color) .. " "
+            .. R.MakeLink("npc", "morph", spawn, display, "Морф", BTN.sel.color)
+    end
     if IsCreatureEntryLookup(msg) then
         local entry = ExtractCreatureEntry(msg)
         if entry then
@@ -241,7 +273,7 @@ end
 
 R.RegisterKind("npc", {
     match = function(msg)
-        return IsCreatureEntryLookup(msg) or IsCreatureInstanceMessage(msg)
+        return msg:match(INFO_PATTERN) ~= nil or IsCreatureEntryLookup(msg) or IsCreatureInstanceMessage(msg)
     end,
     rewrite = Rewrite,
     handle = HandleNpcAction,

@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextDM private extension namespace.
--- GM/Army/Init.lua — модуль управления армией NPC
+-- GM/Army/Init.lua - модуль управления армией NPC
 
 local _, ns = ...
 

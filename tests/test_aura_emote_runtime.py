@@ -28,6 +28,15 @@ BRAND_FREE_SOURCES = (
 
 
 class AuraEmoteStaticData(unittest.TestCase):
+    def test_camouflage_is_cosmetic_and_uses_catalog_id(self):
+        client = (ROOT / "Addons/NobleNextDB/auras_emotes/Auras.lua").read_text(encoding="utf-8")
+        server = (ROOT / "NobleNextLua/Modules/AurasEmotes/NNAuraEmoteData.lua").read_text(encoding="utf-8")
+        self.assertIn('[1] = { spellId = 95047, name = "Камуфляж" }', server)
+        row = next(line for line in client.splitlines() if '{ id = 1,' in line)
+        self.assertIn('name = "Камуфляж"', row)
+        self.assertIn("не даёт невидимости", row.lower())
+        self.assertNotIn("95047", row)
+
     def test_brand_token_is_absent_from_owned_sources(self):
         for relative in BRAND_FREE_SOURCES:
             with self.subTest(source=relative):

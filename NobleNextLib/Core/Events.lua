@@ -1,4 +1,4 @@
--- Core/Events.lua — keyed pub/sub + slash registration + sender helpers
+-- Core/Events.lua - keyed pub/sub + slash registration + sender helpers
 
 local ns = LibStub("NobleNextLib-1.0").Runtime
 
@@ -90,7 +90,7 @@ ns.Events.Emit = ns.Emit
 -- ---------------------------------------------------------------------------
 local registeredSlash = {} -- key -> handler
 
----Зарегистрировать slash-команду. Повторный key с другим handler — диагностика, без silent overwrite.
+---Зарегистрировать slash-команду. Повторный key с другим handler - диагностика, без silent overwrite.
 ---@param key string ключ SlashCmdList (например "NNARMY")
 ---@param handler fun(msg: string, editBox: any)
 ---@param aliases string|string[] алиасы без ведущего "/"

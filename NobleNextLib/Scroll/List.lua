@@ -82,7 +82,7 @@ end
 --- Legacy call (scrollChild):
 ---   Scroll.CreateVirtualList(scrollChild, opts)
 ---
---- onClick contract: onClick(row, button) — first arg is always the row data.
+--- onClick contract: onClick(row, button) - first arg is always the row data.
 function Scroll.CreateVirtualList(scrollChild, opts)
     opts = opts or {}
     local state = {

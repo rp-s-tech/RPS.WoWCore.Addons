@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- GM/ChatActions/Registry.lua — реестр kind-обработчиков system-chat action links
+-- GM/ChatActions/Registry.lua - реестр kind-обработчиков system-chat action links
 
 local _, ns = ...
 

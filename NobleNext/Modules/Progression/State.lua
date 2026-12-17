@@ -8,7 +8,7 @@ ns.Progression = P
 local ERRORS = {
     invalid_request_id = "Некорректный идентификатор запроса.",
     invalid_amount     = "Количество опыта: целое число от 1 до 500.",
-    invalid_reason     = "Укажите причину (3–200 символов).",
+    invalid_reason     = "Укажите причину (3-200 символов).",
     invalid_target     = "Выберите игрока.",
     target_unavailable = "Игрок не в сети.",
     target_dead        = "Мёртвый персонаж не получает опыт.",
@@ -37,7 +37,7 @@ end
 
 function P.Lines(data)
     data = data or P.data
-    if type(data) ~= "table" then return { "Данные развития загружаются…" } end
+    if type(data) ~= "table" then return { "Данные развития загружаются..." } end
     local lines = {}
     lines[#lines + 1] = string.format("RP-уровень: %d из %d (уровень персонажа %d)",
         data.rpLevel or 1, data.maxRpLevel or 10, data.serverLevel or 0)
@@ -53,12 +53,12 @@ function P.Lines(data)
     lines[#lines + 1] = string.format("Персональные способности: открыто %d из %d%s",
         data.abilitySlots or 0, total, data.gifted and " (Одарённость)" or "")
     for _, slot in ipairs(type(data.slots) == "table" and data.slots or {}) do
-        lines[#lines + 1] = string.format("  Слот %d — %d ОЭ, RP-уровень %d: %s", slot.slot or 0, slot.cost or 0,
+        lines[#lines + 1] = string.format("  Слот %d - %d ОЭ, RP-уровень %d: %s", slot.slot or 0, slot.cost or 0,
             slot.unlockLevel or 0, slot.open and "открыт" or "закрыт")
     end
     local nextUnlock = data.nextUnlock
     if type(nextUnlock) == "table" then
-        lines[#lines + 1] = string.format("Следующее открытие: RP-уровень %d — %s", nextUnlock.rpLevel or 0,
+        lines[#lines + 1] = string.format("Следующее открытие: RP-уровень %d - %s", nextUnlock.rpLevel or 0,
             tostring(nextUnlock.text or ""))
     else
         lines[#lines + 1] = "Все слоты персональных способностей открыты."
@@ -151,7 +151,7 @@ local function InstallSlash()
         elseif previous then
             previous(msg)
         elseif ns.Print then
-            ns.Print("/rps dev — развитие персонажа.")
+            ns.Print("/rps dev - развитие персонажа.")
         end
     end
     if previous then

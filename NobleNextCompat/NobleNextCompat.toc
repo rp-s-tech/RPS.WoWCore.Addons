@@ -6,3 +6,4 @@
 Init.lua
 Patches/MogIt.lua
 Patches/UnlimitedChatMessage.lua
+Patches/Chomp.lua

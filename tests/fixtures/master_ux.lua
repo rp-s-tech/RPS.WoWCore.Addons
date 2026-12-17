@@ -207,3 +207,5 @@ print('Master UX: dynamic speech fields, text command contracts, grouped/radius 
 click('Убрать оружие');assert(commands[#commands]=='.weapon 0')
 click('В руку');assert(commands[#commands]=='.weapon 1')
 click('Дальний бой');assert(commands[#commands]=='.weapon 2')
+click('Колено');assert(commands[#commands]=='.npcsetstate 8')
+click('Сохранить позу и оружие');assert(commands[#commands]=='.npcsave')

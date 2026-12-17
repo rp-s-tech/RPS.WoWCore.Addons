@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- CommandDefinitions/Completeness.lua — эталон пользовательских leaf paths
+-- CommandDefinitions/Completeness.lua - эталон пользовательских leaf paths
 -- Источник: локальные C++ trees (cs_gobject / GobTele / GobGroup / cs_npc / cs_go / cs_tele / gps / cs_lookup).
 -- Внутренний transport endpoint capabilities в браузер команд не входит.
 
@@ -38,7 +38,7 @@ ns.CommandDefinitionExpectedCounts = {
 ---------------------------------------------------------------------------
 
 ns.CommandDefinitionExpectedPaths = {
-    -- gobject vanilla (20) — cs_gobject.cpp
+    -- gobject vanilla (20) - cs_gobject.cpp
     "gobject activate",
     "gobject delete",
     "gobject info",
@@ -59,10 +59,10 @@ ns.CommandDefinitionExpectedPaths = {
     "gobject replace radius",
     "gobject replace",
     "gobject visibility",
-    -- GobTele (2) — custom_gobtele_commands.cpp
+    -- GobTele (2) - custom_gobtele_commands.cpp
     "gobject tele",
     "gobject teleport",
-    -- GobGroup (26) — custom_gobgroup_commands.cpp
+    -- GobGroup (26) - custom_gobgroup_commands.cpp
     "gobject group help",
     "gobject group create",
     "gobject group use",
@@ -89,7 +89,7 @@ ns.CommandDefinitionExpectedPaths = {
     "gobject group relocate",
     "gobject group reload",
     "gobject group cleanup",
-    -- GobBlueprint (15) — custom_gobblueprint_commands.cpp
+    -- GobBlueprint (15) - custom_gobblueprint_commands.cpp
     "gobject blueprint help",
     "gobject blueprint list",
     "gobject blueprint info",
@@ -106,7 +106,7 @@ ns.CommandDefinitionExpectedPaths = {
     "gobject blueprint member setroot",
     "gobject blueprint member setcenter",
 
-    -- npc (46) — cs_npc.cpp active leaves
+    -- npc (46) - cs_npc.cpp active leaves
     "npc add formation",
     "npc add item",
     "npc add move",
@@ -154,7 +154,7 @@ ns.CommandDefinitionExpectedPaths = {
     "npc evade",
     "npc showloot",
 
-    -- go (18) — cs_go.cpp (.go default + xyz share HandleGoXYZCommand)
+    -- go (18) - cs_go.cpp (.go default + xyz share HandleGoXYZCommand)
     "go",
     "go creature",
     "go creature id",
@@ -174,7 +174,7 @@ ns.CommandDefinitionExpectedPaths = {
     "go instance",
     "go boss",
 
-    -- tele (8) — cs_tele.cpp
+    -- tele (8) - cs_tele.cpp
     "tele",
     "tele add",
     "tele del",
@@ -184,10 +184,10 @@ ns.CommandDefinitionExpectedPaths = {
     "tele name npc guid",
     "tele name npc name",
 
-    -- gps (1) — cs_misc.cpp
+    -- gps (1) - cs_misc.cpp
     "gps",
 
-    -- lookup (7) — cs_lookup.cpp Wave 2A + RP phase
+    -- lookup (7) - cs_lookup.cpp Wave 2A + RP phase
     "lookup creature",
     "lookup object",
     "lookup object like",
@@ -285,7 +285,7 @@ ns.CommandDefinitionExpectedPaths = {
     "npccontrol",
     "deleteselected",
 
-    -- RP World Maps / logical phases (26) — CommandDefinitions/RpPhase.lua
+    -- RP World Maps / logical phases (26) - CommandDefinitions/RpPhase.lua
     "rps phase help",
     "rps phase create",
     "rps phase list",
@@ -309,7 +309,7 @@ ns.CommandDefinitionExpectedPaths = {
     "rps phase goto",
     "rps pha set owner",
 
-    -- Persistence helpers (4) — .rps persist *
+    -- Persistence helpers (4) - .rps persist *
     "rps persist npc-bake",
     "rps persist wp-bake",
     "rps persist go-bake",
@@ -459,13 +459,13 @@ local function reportResult(result)
         result.familyCounts.tele or 0,
         result.familyCounts.gps or 0,
         result.familyCounts.lookup or 0,
-        result.ok and " — OK" or " — ISSUES"
+        result.ok and " - OK" or " - ISSUES"
     ))
 
     if result.usedAssertComplete then
         chatPrint(prefix .. "AssertComplete: " .. (result.assertCompleteOk and "ok" or "missing defs"))
     else
-        chatPrint(prefix .. "AssertComplete API missing — used local fallback")
+        chatPrint(prefix .. "AssertComplete API missing - used local fallback")
     end
 
     if result.expectedCountsOk == false then

@@ -380,9 +380,9 @@ end
 function NobleNext_OnAddonCompartmentEnter(_, menuButton)
     GameTooltip:SetOwner(menuButton, "ANCHOR_LEFT")
     GameTooltip:AddLine("NobleNext")
-    GameTooltip:AddLine("ЛКМ — быстрые действия", 0.8, 0.8, 0.8)
-    GameTooltip:AddLine("ПКМ — главное окно", 0.8, 0.8, 0.8)
-    GameTooltip:AddLine("Shift+ПКМ — все действия и настройки", 0.8, 0.8, 0.8)
+    GameTooltip:AddLine("ЛКМ - быстрые действия", 0.8, 0.8, 0.8)
+    GameTooltip:AddLine("ПКМ - главное окно", 0.8, 0.8, 0.8)
+    GameTooltip:AddLine("Shift+ПКМ - все действия и настройки", 0.8, 0.8, 0.8)
     GameTooltip:Show()
 end
 

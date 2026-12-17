@@ -371,6 +371,15 @@ class DeploymentPreflight(unittest.TestCase):
             before = self.snapshot()
             self.assert_failed_without_writes(self.run_script('addonSync.ps1', '-WhatIf'), before)
 
+    def test_server_and_mogit_glyphs_block_sync_before_copy(self):
+        for name, glyph in (("NobleNextLua/NobleNext.lua", "—"), ("Addons/NobleNextMogIt/bad.lua", "–")):
+            (self.root / name).write_text('return "' + glyph + '"', encoding='utf-8')
+        before = self.snapshot()
+        result = self.run_script('addonSync.ps1', '-WhatIf')
+        self.assert_failed_without_writes(result, before)
+        self.assertIn('U+2013', result.stdout)
+        self.assertIn('U+2014', result.stdout)
+
     def test_data_package_is_checked_by_ui_text_policy(self):
         toc = self.root / 'Addons/NobleNextDB/NobleNextDB.toc'
         toc.write_text(toc.read_text(encoding='utf-8') + '# \u25a0\n', encoding='utf-8')

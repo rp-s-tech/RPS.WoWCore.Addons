@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- GM/GobChat/Init.lua — thin stub; filter/handler живут в GM/ChatActions/Init.lua
+-- GM/GobChat/Init.lua - thin stub; filter/handler живут в GM/ChatActions/Init.lua
 
 local _, ns = ...
 

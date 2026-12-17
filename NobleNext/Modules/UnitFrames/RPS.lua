@@ -314,8 +314,8 @@ local function Update(bar, unit, current, maximum, color, label, vehicle, textOf
     Paint(bar)
 end
 
--- Overlay fill and caption for a state without values: none = full grey "—",
--- loading/unknown = empty "…", error = empty "ошибка"; nil = native bar (module unavailable).
+-- Overlay fill and caption for a state without values: none = full grey "-",
+-- loading/unknown = empty "...", error = empty "ошибка"; nil = native bar (module unavailable).
 local function NoDataView(displayState)
     local text = R.RESOURCE_STATE_TEXT[displayState]
     if not text then return nil end

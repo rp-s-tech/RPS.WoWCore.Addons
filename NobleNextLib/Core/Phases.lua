@@ -1,4 +1,4 @@
--- Core/Phases.lua — клиент API протокола NN_RPPHASE.
+-- Core/Phases.lua - клиент API протокола NN_RPPHASE.
 -- ВАЖНО: phase/character/version IDs остаются decimal strings: не tonumber().
 
 local ns = LibStub("NobleNextLib-1.0").Runtime

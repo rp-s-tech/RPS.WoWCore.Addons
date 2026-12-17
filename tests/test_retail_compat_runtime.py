@@ -4,6 +4,29 @@ import lua_runtime as runtime
 
 
 class RetailCompatRuntime(runtime.LuaRuntimeCase):
+    def test_chomp_local_profile_whispers(self):
+        self.run_lua("ROOT=[[" + runtime.ROOT.as_posix() + "]]\n" + """
+            local path = ROOT .. "/Addons/NobleNextCompat/"
+            local frame = {
+                RegisterEvent = function() end, UnregisterEvent = function() end,
+                SetScript = function(self, _, f) self.login = f end,
+            }
+            CreateFrame = function() return frame end
+            GetRealmName = function() return "NG-Dev" end
+            local function send(_, _, _, target, ...) return target, ... end
+            local chomp = { SendAddonMessage = send, SendAddonMessageLogged = send }
+            LibStub = { GetLibrary = function() return chomp end }
+            dofile(path .. "Init.lua")
+            dofile(path .. "Patches/Chomp.lua")
+            frame:login()
+            local target, queue = chomp.SendAddonMessage("TRP3.3", "", "WHISPER", "Allen-NGDev", "queue")
+            assert(target == "Allen" and queue == "queue")
+            assert(chomp.SendAddonMessageLogged("MSP2", "", "WHISPER", "Test-NGDev") == "Test")
+            assert(chomp.SendAddonMessage("RPB1", "", "WHISPER", "Test-Other") == "Test-Other")
+            assert(chomp.SendAddonMessage("TRP3.3", "", "CHANNEL", 1) == 1)
+            assert(chomp.SendAddonMessage("OTHER", "", "WHISPER", "Test-NGDev") == "Test-NGDev")
+        """)
+
     def check(self, scenario):
         fixture = runtime.ROOT / "Addons/tests/fixtures/retail_compat.lua"
         self.run_lua("ROOT=[[" + runtime.ROOT.as_posix() + "]]\nSCENARIO='" + scenario

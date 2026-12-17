@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- GM/GobMover/Init.lua — редактирование GameObject (встроенная панель + модульные мини-окна в стиле Epsilon)
+-- GM/GobMover/Init.lua - редактирование GameObject (встроенная панель + модульные мини-окна в стиле Epsilon)
 
 local _, ns = ...
 local NNL = LibStub("NobleNextLib-1.0")
@@ -260,7 +260,7 @@ function _G.NobleNextGobMover.RequestTarget(guid)
     pendingSelection = request
     activeGuid, activeName, activeEntry, activeServerPhaseId = 0, "?", nil, 0
     if ns.SelectionContext and ns.SelectionContext.ClearGo then ns.SelectionContext.ClearGo() end
-    if _G.NobleNextGobMover._nameLabel then _G.NobleNextGobMover._nameLabel:SetText("Выбор объекта…") end
+    if _G.NobleNextGobMover._nameLabel then _G.NobleNextGobMover._nameLabel:SetText("Выбор объекта...") end
     SyncTargetPresentation()
     local function expire()
         if pendingSelection ~= request then return end
@@ -455,7 +455,7 @@ SyncTargetPresentation = function()
     local hasTarget = tonumber(activeGuid) and tonumber(activeGuid) > 0
     local shortTitle = hasTarget
         and string.format("%s", tostring(activeName or "?"))
-        or (pendingSelection and "Выбор объекта…" or "Цель не выбрана")
+        or (pendingSelection and "Выбор объекта..." or "Цель не выбрана")
     local subInfo = hasTarget
         and string.format("GUID: %s%s  |  Фаза: %s  |  %s",
             tostring(activeGuid),
@@ -1139,7 +1139,7 @@ local function EnsureMiniHistory()
 
     local loBtn = MakeGobBtn(toolbar, "Найти", 50, 20, "primary", function()
         LookupObjectsByQuery(filterBox)
-    end, "Открыть поиск объектов по всем словам названия — результаты появятся в отдельном окне")
+    end, "Открыть поиск объектов по всем словам названия - результаты появятся в отдельном окне")
     loBtn:SetPoint("LEFT", filterBox, "RIGHT", 4, 0)
 
     local nearBtn = MakeGobBtn(toolbar, "Рядом", 54, 20, nil, function()
@@ -2039,7 +2039,7 @@ local function InitGobMoverModule(parent)
     local HeightLabel = ns.CreateNGLabel(MoveSection, "Высота")
     HeightLabel:SetPoint("BOTTOM", UpBtn, "TOP", 0, 6)
     HeightBadge(MoveSection, UpBtn, -PAD_GAP - PAD / 2)
-    local MoveHint = ns.CreateNGLabel(MoveSection, "Горизонталь — относительно взгляда персонажа.\nВысота — вверх и вниз.")
+    local MoveHint = ns.CreateNGLabel(MoveSection, "Горизонталь - относительно взгляда персонажа.\nВысота - вверх и вниз.")
     MoveHint:SetPoint("TOPLEFT", 12, -238)
     MoveHint:SetPoint("TOPRIGHT", -12, -238)
     MoveHint:SetWordWrap(true)
@@ -2201,7 +2201,7 @@ local function InitGobMoverModule(parent)
     end)
     CheckInfoBtn:SetPoint("LEFT", ActivateBtn, "RIGHT", 6, 0)
 
-    local ToGroupBtn = MakeGobBtn(WorldSection, "В группу…", 86, 22, nil, OpenInGobGroup)
+    local ToGroupBtn = MakeGobBtn(WorldSection, "В группу...", 86, 22, nil, OpenInGobGroup)
     ToGroupBtn:SetPoint("LEFT", CheckInfoBtn, "RIGHT", 6, 0)
 
     local DeleteGoBtn = MakeGobBtn(WorldSection, "Удалить GO", 96, 22, "danger", function()

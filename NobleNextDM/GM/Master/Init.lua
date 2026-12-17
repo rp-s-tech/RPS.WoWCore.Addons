@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextDM private extension namespace.
--- GM/Master/Init.lua — панель мастера (речь, GO, NPC, инструменты, время/погода)
+-- GM/Master/Init.lua - панель мастера (речь, GO, NPC, инструменты, время/погода)
 
 local _, ns = ...
 
@@ -441,7 +441,7 @@ local function InitMasterModule(parent)
         radiusHint:ClearAllPoints()
         radiusHint:SetPoint("TOPLEFT", OptSection, "TOPLEFT", 10, hasColor and -92 or -64)
         radiusHint:SetPoint("RIGHT", OptSection, "RIGHT", -10, 0)
-        radiusHint:SetText("0 — участники вашей группы. 1–90 ярдов — игроки рядом.")
+        radiusHint:SetText("0 - участники вашей группы. 1-90 ярдов - игроки рядом.")
         SendBtn:ClearAllPoints()
         SendBtn:SetPoint("TOPLEFT", hasAudience and OptSection or ChatSection, "BOTTOMLEFT", 10, -12)
         if currentState == 5 then
@@ -617,7 +617,7 @@ local function InitMasterModule(parent)
         btn:SetPoint("TOPLEFT", StateSection, "TOPLEFT", 10 + col * 118, -34 - row * 28)
     end
 
-    local MiscSection = CreateSection(NpcTab, "Состояние", 620, 70)
+    local MiscSection = CreateSection(NpcTab, "Оружие и сохранение позы", 620, 70)
     MiscSection:SetPoint("TOPLEFT", StateSection, "BOTTOMLEFT", 0, -10)
 
     local WeaponBtn = ns.CreateNGButton(MiscSection, "Убрать оружие", 110, 24)
@@ -640,7 +640,7 @@ local function InitMasterModule(parent)
         SendGmCommand(".weapon 2")
     end)
 
-    local SavePoseBtn = ns.CreateNGButton(MiscSection, "Сохранить позу", 150, 24)
+    local SavePoseBtn = ns.CreateNGButton(MiscSection, "Сохранить позу и оружие", 190, 24)
     SavePoseBtn:SetPoint("LEFT", RangedBtn, "RIGHT", 10, 0)
     SavePoseBtn:SetScript("OnClick", function()
         if not IsNpcTarget() then ns.PrintError("Возьмите в цель NPC."); return end

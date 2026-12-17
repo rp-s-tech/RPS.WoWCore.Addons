@@ -68,10 +68,10 @@ elseif SCENARIO=="poi" then
     load("NobleNextGM/GM/POI/MapPins.lua")
     ns.PoiMapPins.RedrawAll();local button=next(world);assert(button and next(mini))
     button.scripts.OnClick();assert(NNPoiDetailFrame:IsShown())
-    access(1);assert(next(world)==nil and next(mini)==nil and not NNPoiDetailFrame:IsShown())
+    access(nil);assert(next(world)==nil and next(mini)==nil and not NNPoiDetailFrame:IsShown())
     button.scripts.OnClick();button.scripts.OnEnter();assert(not NNPoiDetailFrame:IsShown() and not GameTooltip:IsShown())
     ns.PoiMapPins.RedrawAll();assert(next(world)==nil)
-    access(2);assert(next(world) and next(mini))
+    access(0);assert(next(world) and next(mini), "public POIs must be visible to players")
     local calls,sends,allowSend=0,0,false
     ns.PoiEditor={}
     ns.PoiSync={ApplyDelta=function() calls=calls+1 end};ns.PoiParsePacket=function() return {} end
@@ -85,7 +85,7 @@ elseif SCENARIO=="poi" then
     assert(ns.PoiRequestSyncFromAddon()==false and sends==2)
     onPacket("RPC_POI_INFO","row");assert(calls==1)
     access(nil);onPacket("RPC_POI_INFO","row");assert(calls==1)
-    access(2);drain();assert(sends==3,"access regain requests one fresh sync")
+    access(0);drain();assert(sends==3,"access regain requests one fresh sync")
     -- Repeat ACCESS_CHANGED while already allowed must not re-spam .poi sync.
     access(2);drain();assert(sends==3,"redundant access confirmation must not re-run .poi sync")
     -- Coalesced POI delta burst: 50 packets in a burst must flush RedrawAll/UpdateListFromCache only once.

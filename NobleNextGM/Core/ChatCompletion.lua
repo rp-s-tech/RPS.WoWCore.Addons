@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- Core/ChatCompletion.lua — Tab-дополнение GM-команд через ns.CommandDefinitions.Complete
+-- Core/ChatCompletion.lua - Tab-дополнение GM-команд через ns.CommandDefinitions.Complete
 -- Активируется только для корней: .gobject / .gob / .lookup / .lo / .npc / .go / .tele / .gps
 -- (longest-token: .go не перехватывает .gob / .gobject; .lo не перехватывает .lookup)
 
@@ -231,7 +231,7 @@ local function onTabPressed(editBox)
 
     local reverse = IsShiftKeyDown and IsShiftKeyDown()
 
-    -- Продолжаем цикл, если текст — один из текущих кандидатов (после предыдущего Tab)
+    -- Продолжаем цикл, если текст - один из текущих кандидатов (после предыдущего Tab)
     local continueCycle = false
     if cycle.base and #cycle.candidates > 0 then
         local cur = normalizeInsert(text)
@@ -262,7 +262,7 @@ local function onTabPressed(editBox)
         end
         if #cycle.candidates == 0 then
             hidePopup()
-            -- Нет наших кандидатов — отдаём Tab штатному Blizzard-complete.
+            -- Нет наших кандидатов - отдаём Tab штатному Blizzard-complete.
             return false
         end
     end

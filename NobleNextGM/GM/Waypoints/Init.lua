@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- GM/Waypoints/Init.lua — маршруты NPC
+-- GM/Waypoints/Init.lua - маршруты NPC
 
 local _, ns = ...
 local NNL = LibStub("NobleNextLib-1.0")

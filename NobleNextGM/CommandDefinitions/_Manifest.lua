@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- CommandDefinitions/_Manifest.lua — точка подключения каталогов команд
+-- CommandDefinitions/_Manifest.lua - точка подключения каталогов команд
 -- Ядро: Core/CommandDefinitions.lua (ns.CommandDefinitions).
 -- Каталоги (GObject/Npc/Go/Tele/Gps/Lookup и др.) регистрируются через
 --   ns.CommandDefinitions.Register / RegisterMany / RegisterFamily

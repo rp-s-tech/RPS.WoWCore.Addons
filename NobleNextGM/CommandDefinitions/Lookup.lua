@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- CommandDefinitions/Lookup.lua — каталог `.lookup *` (cs_lookup.cpp)
+-- CommandDefinitions/Lookup.lua - каталог `.lookup *` (cs_lookup.cpp)
 -- Wave 2A: creature / object / object like / item / tele / quest (+ алиасы `.lo`).
 
 local _, ns = ...

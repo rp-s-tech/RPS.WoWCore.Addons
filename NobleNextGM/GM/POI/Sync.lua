@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- GM/POI/Sync.lua — применение delta от C++ (RPC_POI_INFO) с батчингом пачки .poi sync
+-- GM/POI/Sync.lua - применение delta от C++ (RPC_POI_INFO) с батчингом пачки .poi sync
 local _, ns = ...
 
 ns.PoiSync = ns.PoiSync or {}

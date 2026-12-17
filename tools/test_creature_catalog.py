@@ -55,13 +55,19 @@ class CreatureCatalogTests(unittest.TestCase):
                 options = [row for row in tables[catalog.TABLES["O"]] if row["chr_model_id"] in models]
                 self.assertEqual({row["option_id"] for row in options}, {row["option_id"] for row in decoded["O"]})
                 for tag in catalog.TABLES:
-                    originals = [{key: value for key, value in row.items() if value != ""}
+                    originals = [{key: value.translate(catalog.DISPLAY_PUNCTUATION) if key in catalog.DISPLAY_FIELDS else value
+                                  for key, value in row.items() if value != ""}
                                  for row in tables[catalog.TABLES[tag]]]
                     for row in decoded[tag]:
                         self.assertIn(row, originals, (race_id, sex, tag))
                 wanted_options = {row["option_id"] for row in options}
                 self.assertEqual({row["choice_id"] for row in tables[catalog.TABLES["C"]] if row["option_id"] in wanted_options},
                                  {row["choice_id"] for row in decoded["C"]})
+
+    def test_display_labels_use_safe_punctuation_without_changing_keys(self):
+        row = {"name": "Имя – вид…", "option_name": "Цвет · тон", "client_prefix": "X-Y"}
+        self.assertEqual(catalog.lua_row(row),
+                         '{ name = "Имя - вид...", option_name = "Цвет / тон", client_prefix = "X-Y" }')
 
     def test_selection_must_match_recorded_site_policy(self):
         with tempfile.TemporaryDirectory() as name:

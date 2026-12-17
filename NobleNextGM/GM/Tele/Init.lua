@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- GM/Tele/Init.lua — избранные именованные телепорты (.tele)
+-- GM/Tele/Init.lua - избранные именованные телепорты (.tele)
 
 local _, ns = ...
 local NNL = LibStub("NobleNextLib-1.0")

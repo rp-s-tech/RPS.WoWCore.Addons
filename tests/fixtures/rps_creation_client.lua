@@ -278,7 +278,7 @@ function cases.confirm_flow()
     assert(not Has(summary,"Снаряжение"))
     assert(call[3].rpName==nil, "rpName is never sent")
     assert(call[4]==5 and type(call[5])=="string" and call[5]~="")
-    assert(not f.confirm.enabled and f.confirm.text=="Сохранение…" and not f.back.enabled)
+    assert(not f.confirm.enabled and f.confirm.text=="Сохранение..." and not f.back.enabled)
     local sent=#calls; f.confirm.scripts.OnClick(f.confirm); assert(#calls==sent, "no double submit")
     -- revision_conflict keeps the draft and reloads the options.
     H.CharacterError(nil,{code="revision_conflict",message_ru="Профиль изменился.",requestId=call[5]})

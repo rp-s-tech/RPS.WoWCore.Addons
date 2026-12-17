@@ -318,6 +318,23 @@ elseif SCENARIO == "shell" then
     SendChatMessage = function(text, channel, language, target)
         whispers[#whispers+1] = {text=text, channel=channel, target=target}
     end
+    local oldChat, oldEnum = C_ChatInfo, Enum
+    local requests = {}
+    Enum = { SendAddonMessageResult = { Success = 0 } }
+    C_ChatInfo = { SendAddonMessage = function(prefix, payload, kind, recipient)
+        assert(prefix == "TrinityCore" and kind == "WHISPER" and recipient == "Tester")
+        requests[#requests+1] = payload
+        return 0
+    end }
+    assert(ns.SendGmWhisper(".poi sync"))
+    assert(ns.SendGmWhisper(".gobject group capabilities"))
+    assert(requests[1] == "iNPOIpoi sync" and requests[2] == "iNGCPgobject group capabilities")
+    C_ChatInfo.SendAddonMessage = function() return 1 end
+    assert(not ns.SendGmWhisper(".poi sync"))
+    C_ChatInfo = nil
+    assert(not ns.SendGmWhisper(".gobject group capabilities"))
+    assert(#whispers == 0, "internal requests must never fall back to player chat")
+    C_ChatInfo, Enum = oldChat, oldEnum
     assert(ns.SendGmWhisper("gps"))
     assert(#whispers == 1 and whispers[1].text == ".gps" and whispers[1].channel == "WHISPER"
         and whispers[1].target == "Tester")

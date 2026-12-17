@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- GM/POI/Init.lua — bootstrap POI (C++ sync через RPC_POI_INFO)
+-- GM/POI/Init.lua - bootstrap POI (C++ sync через RPC_POI_INFO)
 
 local _, ns = ...
 
@@ -7,7 +7,7 @@ ns.PoiEditor = ns.PoiEditor or {}
 
 local ADDON_PREFIX = "RPC_POI_INFO"
 local syncRequested = false
-local function allowed() return ns.Access and ns.Access.Allows(2) == true end
+local function allowed() return ns.Access and ns.Access.Allows(0) == true end
 
 local function handleAddonPoiPacket(message)
     if not allowed() then return end
@@ -61,7 +61,7 @@ function ns.PoiRequestSyncFromAddon()
 end
 
 local function onPoiModuleReady()
-    -- Init.lua — последний файл POI в .toc; откладываем фоновый .poi sync,
+    -- Init.lua - последний файл POI в .toc; откладываем фоновый .poi sync,
     -- чтобы не забивать канал и UI-поток в момент открытия меню и загрузки вкладок.
     if isPlayerInWorld() then
         C_Timer.After(1.5, function()

@@ -165,6 +165,27 @@ elseif SCENARIO=="context_bounds" then
     local hiddenIDResult=message(whole,777)
     assert(actions(hiddenIDResult) and #updates==1)
     assert(message(whole,777)==hiddenIDResult and #updates==1,"opaque lineID falls back to a bounded message cache")
+elseif SCENARIO=="npc_info" then
+    local near=message("11801075 (Entry: 9360394) - |Hcreature:11801075|h[Guard]|h",1)
+    click(assert(near:match("|H(addon:NobleNext:npc:info:[^|]+)|h")))
+    assert(commands[1]==".npc info 11801075")
+    local info=message("NN_NPC_INFO:9360394:12345:11801075",2)
+    assert(info:find("[Спавн]",1,true) and info:find("[Морф]",1,true))
+    local spawn=assert(info:match("|H(addon:NobleNext:npc:spawn:[^|]+)|h"))
+    local morph=assert(info:match("|H(addon:NobleNext:npc:morph:[^|]+)|h"))
+    local temporary=message("NN_NPC_INFO:1:2:0",3)
+    assert(temporary:find("[Морф]",1,true))
+    click(morph)
+    assert(commands[2]==".morph 12345")
+    click(spawn)
+    assert(#commands==2)
+    local accept=StaticPopupDialogs.NOBLENEXT_NPCCHAT_SPAWN.OnAccept
+    accept()
+    assert(commands[3]==".npc add 9360394")
+    assert(message("NN_NPC_INFO:1:0:2",4)=="NN_NPC_INFO:1:0:2")
+    access(1)
+    accept();click(morph)
+    assert(#commands==3)
 elseif SCENARIO=="unrelated_go_rows" then
     local rows={
         "11801075 (Entry: 9360394) - |Hgameobject:11801075|h[Near object]|h",

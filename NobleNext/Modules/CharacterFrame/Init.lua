@@ -25,7 +25,7 @@ end
 
 local function Damage(low, high)
     if not Readable(low) or not Readable(high) or high <= 0 then return nil end
-    return string.format("%d – %d", math.floor(low), math.ceil(high))
+    return string.format("%d - %d", math.floor(low), math.ceil(high))
 end
 
 local function Offhand()
@@ -74,7 +74,7 @@ Sheet.categories = {
 }
 
 local function Unavailable(row, reason)
-    row.Value:SetText("—")
+    row.Value:SetText("-")
     row.tooltip = row.definition[2] or "Характеристика"
     row.tooltip2 = reason or "Нет применимого значения или данные временно недоступны."
     row.onEnterFunc = nil
@@ -90,7 +90,7 @@ function Sheet:Refresh()
         local definition = row.definition
         row.tooltip, row.tooltip2, row.tooltip3, row.tooltip4 = nil, nil, nil, nil
         row.onEnterFunc, row.UpdateTooltip = nil, nil
-        row.Value:SetText("—")
+        row.Value:SetText("-")
         local ok = true
         if definition.unavailable then
             Unavailable(row, definition.unavailable)

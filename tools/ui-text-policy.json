@@ -1,10 +1,14 @@
 {
-  "packages": ["NobleNext", "NobleNextLib", "NobleNextDM", "NobleNextGM", "NobleNextDB", "NobleNextCompat"],
+  "packages": ["NobleNext", "NobleNextLib", "NobleNextDM", "NobleNextGM", "NobleNextDB", "NobleNextCompat", "NobleNextMogIt"],
   "extensions": [".lua", ".xml", ".toc"],
   "excluded_directories": ["LibStub"],
   "allowed_ranges": [[32, 126], [1040, 1103]],
-  "allowed_codepoints": [9, 10, 13, 1025, 1105, 171, 187, 176, 8211, 8212, 8230],
+  "allowed_codepoints": [9, 10, 13, 1025, 1105, 171, 187, 176],
   "replacements": {
+    "U+2013": "-",
+    "U+2014": "-",
+    "U+2026": "...",
+    "U+00B7": "/",
     "U+2212": "-",
     "U+2190": "<-",
     "U+2192": "->",

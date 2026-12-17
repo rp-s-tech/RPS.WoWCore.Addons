@@ -265,8 +265,8 @@ local function ResolveModuleId(nameOrId)
     return ns.modulesByTitle[nameOrId]
 end
 
---- RegisterModule(title, init, tooltip) — legacy
---- RegisterModule({ id, title, init, ... }) — new
+--- RegisterModule(title, init, tooltip) - legacy
+--- RegisterModule({ id, title, init, ... }) - new
 function ns.RegisterModule(nameOrSpec, initFunc, tooltip, requiredLevel, owner)
     local spec
     if type(nameOrSpec) == "table" then
@@ -987,6 +987,17 @@ end
 function ns.SendGmWhisper(cmd)
     local text = normalizeGmCommand(cmd)
     if not text then return false end
+    -- Only these read-only requests have structured replies. An RBAC denial
+    -- must never turn a background query into a normal chat whisper.
+    if text == ".poi sync" or text == ".gobject group capabilities" then
+        local name = UnitName and UnitName("player")
+        if (issecretvalue and issecretvalue(name)) or type(name) ~= "string" or name == ""
+            or not C_ChatInfo or not C_ChatInfo.SendAddonMessage then return false end
+        local echo = text == ".poi sync" and "NPOI" or "NGCP"
+        local ok, result = pcall(C_ChatInfo.SendAddonMessage, "TrinityCore", "i" .. echo .. text:sub(2), "WHISPER", name)
+        local codes = Enum and Enum.SendAddonMessageResult
+        return ok and result ~= false and (not codes or type(result) ~= "number" or result == codes.Success)
+    end
     if not SendChatMessage or not UnitName then
         ns.PrintError("SendChatMessage недоступен.")
         return false
@@ -1086,7 +1097,7 @@ local function NobleNextSlashHandler(msg)
         ns.ResetLayout()
     elseif cmd == "help" then
         ns.Print("Команды: /nn, /nn status, /nn settings, /nn resetlayout, /nn transmog.")
-        ns.Print("Иконка: /nn minimap reset | lock | edit. ЛКМ — быстрые действия. ПКМ — главное окно. Shift+ПКМ — все действия и настройки.")
+        ns.Print("Иконка: /nn minimap reset | lock | edit. ЛКМ - быстрые действия. ПКМ - главное окно. Shift+ПКМ - все действия и настройки.")
         ns.Print("ДМ: /nnmaster, /nnarmy, /nnpet, /nnphases, /nn commands")
         ns.Print("ГМ: /nngobmover, /nngobgroup, /nnnpc, /nnpoi, /nntele, /nnwaypoints")
         ns.Print("Служебные разделы скрыты по умолчанию: Настройки -> Модификация -> NobleNext.")

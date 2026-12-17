@@ -1,4 +1,4 @@
--- Core/Scheduler.lua — отложенная обработка очередей
+-- Core/Scheduler.lua - отложенная обработка очередей
 local ns = LibStub("NobleNextLib-1.0").Runtime
 
 ns.Scheduler = ns.Scheduler or {}

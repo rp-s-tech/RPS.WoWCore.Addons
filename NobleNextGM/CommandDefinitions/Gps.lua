@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- CommandDefinitions/Gps.lua — каталог `.gps` (cs_misc.cpp HandleGPSCommand)
+-- CommandDefinitions/Gps.lua - каталог `.gps` (cs_misc.cpp HandleGPSCommand)
 -- Legacy read-only inspector: координаты/зона/grid/vmap выбран system chat (report).
 
 local _, ns = ...

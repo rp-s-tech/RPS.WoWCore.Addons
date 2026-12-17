@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- CommandDefinitions/CustomNpc.lua — каталог `.customnpc` / `.cnpc` (cs_customnpc.cpp)
+-- CommandDefinitions/CustomNpc.lua - каталог `.customnpc` / `.cnpc` (cs_customnpc.cpp)
 -- Основные листья: help/add/apply/list/spawn/delete/set*/clone*.
 -- Не покрывает equip/unequip/model/face/race-list и прочие расширенные ветки.
 

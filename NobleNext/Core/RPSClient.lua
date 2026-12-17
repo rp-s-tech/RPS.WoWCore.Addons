@@ -39,8 +39,8 @@ local ERROR_LABELS_RU = {
     round_limit                = "Превышен лимит траты ОЭ за раунд.",
     target_outside_system      = "С этой целью нельзя взаимодействовать.",
     out_of_system              = "С этой целью нельзя взаимодействовать.",
-    incapacitated              = "Вы тяжело ранены (0 ОЗ) — действия недоступны.",
-    wounded_zero_hp            = "Вы тяжело ранены (0 ОЗ) — действия недоступны.",
+    incapacitated              = "Вы тяжело ранены (0 ОЗ) - действия недоступны.",
+    wounded_zero_hp            = "Вы тяжело ранены (0 ОЗ) - действия недоступны.",
     permission_denied          = "Недостаточно прав доступа.",
     access_denied              = "Недостаточно прав доступа.",
     target_changed             = "Цель изменилась перед сохранением.",
@@ -113,7 +113,7 @@ R.NormalizeGuid = NormalizeWireGuid
 -- Negative answers expire so a unit that gets a profile or comes back into context is re-read.
 R.NEGATIVE_TTL = { none = 60, unknown = 15 }
 R.DISPLAY_STATE_TEXT = {
-    loading = "…",
+    loading = "...",
     error   = "ошибка",
     none    = "Нет профиля",
     unknown = "Данные недоступны",
@@ -121,9 +121,9 @@ R.DISPLAY_STATE_TEXT = {
 }
 -- Resource caption per non-ready state; native numbers are never shown for them.
 R.RESOURCE_STATE_TEXT = {
-    loading = "…",
-    unknown = "…",
-    none    = "—",
+    loading = "...",
+    unknown = "...",
+    none    = "-",
     error   = "ошибка",
 }
 R.selfState = "loading"

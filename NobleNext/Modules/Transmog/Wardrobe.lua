@@ -296,7 +296,7 @@ function ns.CreateDisplayWardrobe(frame)
     worn:SetWordWrap(true)
     local itemDetails = label(inspector, "", 12, -96, "GameFontDisableSmall")
     itemDetails:SetWordWrap(false)
-    local entryHint = label(inspector, "ID предмета или ID:вариант.\nAlt + ЛКМ в MogIt — примерить.", 12, -116)
+    local entryHint = label(inspector, "ID предмета или ID:вариант.\nAlt + ЛКМ в MogIt - примерить.", 12, -116)
     entryHint:SetHeight(28)
     local field = widgets.CreateEditBox(inspector, {width=220})
     field:SetPoint("TOPLEFT", 12, -150)
@@ -332,7 +332,7 @@ function ns.CreateDisplayWardrobe(frame)
             if color then iconBorder:SetBackdropBorderColor(color.r, color.g, color.b, 1) end
             if color and color.hex and name then name = color.hex .. name .. "|r" end
             local completed = pendingItemNames[id] == "failed" or pendingItemNames[id] == "loaded"
-            worn:SetText(name or (completed and "Название предмета недоступно" or "Загрузка названия предмета…"))
+            worn:SetText(name or (completed and "Название предмета недоступно" or "Загрузка названия предмета..."))
             itemDetails:SetText("ID: " .. id .. " (Вариант: " .. (variant or 0) .. ")")
             if not name and not pendingItemNames[id] and frame:IsVisible() and C_Item.RequestLoadItemDataByID then
                 pendingItemNames[id] = true
@@ -486,7 +486,7 @@ function ns.CreateDisplayWardrobe(frame)
         if draftRetryTimer then draftRetryTimer:Cancel(); draftRetryTimer = nil end
         if current and model:IsVisible() then
             local complete = dressPreview(model, draft)
-            previewHint:SetText(complete == nil and "Загрузка обликов…" or complete and "" or "Часть обликов недоступна для этой примерки.")
+            previewHint:SetText(complete == nil and "Загрузка обликов..." or complete and "" or "Часть обликов недоступна для этой примерки.")
             if complete == nil then
                 -- When switching from wornModel to model, RefreshUnit() makes IsGeoReady()
                 -- temporarily false and dressPreview leaves _nnDressSignature == nil.
@@ -715,7 +715,7 @@ function ns.CreateDisplayWardrobe(frame)
         end, {label=active[2], apply=function() if apply then apply() end end,
             isDraft=function(item, variant) return draft[active[1]] == item .. ":" .. variant end,
             owner=resolveHostWindow(frame)})
-        SetNote(opened and "Alt + ЛКМ по предмету в MogIt — примерить вариант." or "Для этой ячейки каталог недоступен.")
+        SetNote(opened and "Alt + ЛКМ по предмету в MogIt - примерить вариант." or "Для этой ячейки каталог недоступен.")
     end, "primary")
     catalog:SetHeight(28)
     local quickLook = CreateFrame("Frame", nil, scene)
@@ -747,7 +747,7 @@ function ns.CreateDisplayWardrobe(frame)
         busy = true
         pendingItemNames = {}
         if updateDraftPresentation then updateDraftPresentation() end
-        SetNote("Чтение экипировки…")
+        SetNote("Чтение экипировки...")
         readGear(function(gear, err)
             local previous = current
             busy, current = false, gear
@@ -810,7 +810,7 @@ function ns.CreateDisplayWardrobe(frame)
             SetNote("Применение образа: осталось " .. (#changes - i + 1) .. " ячеек. " .. change[3])
             request("display " .. change[1] .. " " .. change[2], function(lines, err)
                 if err or lines[1] then
-                    refresh(change[3] .. " — " .. (err or lines[1]), nil, true); return
+                    refresh(change[3] .. " - " .. (err or lines[1]), nil, true); return
                 end
                 nextSlot(i+1)
             end)

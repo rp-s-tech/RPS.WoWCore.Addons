@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- GM/GobGroup/Panel.lua — UI панели GobGroup
+-- GM/GobGroup/Panel.lua - UI панели GobGroup
 
 local _, ns = ...
 local NNL = LibStub("NobleNextLib-1.0")
@@ -200,7 +200,7 @@ local function SendBlueprintCmd(verb, argValues, tag)
     if ns.PrintDebug then
         ns.PrintDebug("GobBlueprint -> " .. cmd)
     end
-    SetStatus("Отправка…", "info")
+    SetStatus("Отправка...", "info")
     if ns.EnqueueCommand then
         ns.EnqueueCommand(cmd, { tag = tag or ("gobblueprint:" .. verb) })
     elseif ns.RunGmCommand then
@@ -1044,7 +1044,7 @@ function Panel.Init(parent)
     end)
     removeBtn:SetPoint("LEFT", addBtn, "RIGHT", 6, 0)
 
-    local saveAsTplBtn = MakeBtn(editSec, "Сохранить как шаблон…", 160, nil, function()
+    local saveAsTplBtn = MakeBtn(editSec, "Сохранить как шаблон...", 160, nil, function()
         Panel.ShowTab("blueprint")
         if Ui.blueprintNameBox then
             Ui.blueprintNameBox:SetFocus()
@@ -1303,7 +1303,7 @@ function Panel.Init(parent)
     end)
     reloadBtn:SetPoint("LEFT", listBtn, "RIGHT", 6, 0)
 
-    local toTplBtn = MakeBtn(listSec, "В шаблон…", 100, nil, function()
+    local toTplBtn = MakeBtn(listSec, "В шаблон...", 100, nil, function()
         if not RequireActiveGroup("сохранить как шаблон") then
             return
         end
@@ -1315,7 +1315,7 @@ function Panel.Init(parent)
         if Ui.refreshBlueprintSource then
             Ui.refreshBlueprintSource()
         end
-        SetStatus("Активная группа — источник. Введите имя и сохраните / перезапишите шаблон.", "info")
+        SetStatus("Активная группа - источник. Введите имя и сохраните / перезапишите шаблон.", "info")
     end)
     toTplBtn:SetPoint("LEFT", reloadBtn, "RIGHT", 6, 0)
     Ui.buttons.service_to_blueprint = toTplBtn
@@ -1325,7 +1325,7 @@ function Panel.Init(parent)
     Ui.groupListHint:SetPoint("TOPRIGHT", listSec, "TOPRIGHT", -12, -55)
     Ui.groupListHint:SetJustifyH("LEFT")
     Ui.groupListHint:SetTextColor(0.7, 0.72, 0.75, 1)
-    Ui.groupListHint:SetText("Клик по группе = активный источник. «В шаблон…» — снимок на вкладке Шаблоны.")
+    Ui.groupListHint:SetText("Клик по группе = активный источник. «В шаблон...» - снимок на вкладке Шаблоны.")
 
     local listScroll = NNL.Scroll.CreateFrame(listSec)
     listScroll:SetPoint("TOPLEFT", listSec, "TOPLEFT", 8, -76)
@@ -1438,7 +1438,7 @@ function Panel.Init(parent)
     dangerHint:SetText("\"Распустить\" сохраняет GO. \"Удалить всю группу\" необратимо удаляет root и все объекты.")
 
     -----------------------------------------------------------------------
-    -- Tab: Шаблоны (Blueprint library — snapshot of active GobGroup)
+    -- Tab: Шаблоны (Blueprint library - snapshot of active GobGroup)
     -----------------------------------------------------------------------
     local blueprint = CreateTabFrame("blueprint")
 
@@ -1457,12 +1457,12 @@ function Panel.Init(parent)
     Ui.blueprintHint:SetPoint("TOPRIGHT", srcSec, "TOPRIGHT", -12, -48)
     Ui.blueprintHint:SetJustifyH("LEFT")
     Ui.blueprintHint:SetTextColor(0.7, 0.72, 0.75, 1)
-    Ui.blueprintHint:SetText("Шаблон = снимок активной группы. Другую группу: «Выбрать группу…» -> клик в списке -> вернуться и сохранить.")
+    Ui.blueprintHint:SetText("Шаблон = снимок активной группы. Другую группу: «Выбрать группу...» -> клик в списке -> вернуться и сохранить.")
 
-    local pickGroupBtn = MakeBtn(srcSec, "Выбрать группу…", 140, "list", function()
+    local pickGroupBtn = MakeBtn(srcSec, "Выбрать группу...", 140, "list", function()
         Ui.pendingBlueprintPick = true
         Panel.ShowTab("service")
-        SetStatus("Выберите группу в списке (Найти рядом / Все) — вернёмся на «Шаблоны» автоматически.", "info")
+        SetStatus("Выберите группу в списке (Найти рядом / Все) - вернёмся на «Шаблоны» автоматически.", "info")
     end)
     pickGroupBtn:SetPoint("TOPLEFT", srcSec, "TOPLEFT", 12, -66)
     Ui.buttons.blueprint_pick_group = pickGroupBtn
@@ -1475,7 +1475,7 @@ function Panel.Init(parent)
             radius = 50
         end
         SendGroupCmd("near", { radius = radius, [1] = radius }, "gobblueprint:pick-near")
-        SetStatus(string.format("Ищем группы в радиусе %d… Клик по строке -> источник снимка.", radius), "info")
+        SetStatus(string.format("Ищем группы в радиусе %d... Клик по строке -> источник снимка.", radius), "info")
     end)
     pickNearBtn:SetPoint("LEFT", pickGroupBtn, "RIGHT", 8, 0)
     Ui.buttons.blueprint_pick_near = pickNearBtn
@@ -1495,11 +1495,11 @@ function Panel.Init(parent)
         if ActiveGroup and ActiveGroup.root then
             local n = ActiveGroupGoCount()
             Ui.blueprintSourceText:SetText(string.format(
-                "|cff7fe39aИсточник:|r root %s «%s» — |cffffd76a%d GO|r",
+                "|cff7fe39aИсточник:|r root %s «%s» - |cffffd76a%d GO|r",
                 ActiveGroup.root, GroupDisplayName(ActiveGroup), n
             ))
         else
-            Ui.blueprintSourceText:SetText("|cffff6b6bИсточник: нет активной группы|r — захват недоступен")
+            Ui.blueprintSourceText:SetText("|cffff6b6bИсточник: нет активной группы|r - захват недоступен")
         end
         if Ui.refreshBlueprintActions then
             Ui.refreshBlueprintActions()
@@ -1829,7 +1829,7 @@ function Panel.Init(parent)
         hint:SetPoint("TOPRIGHT", -14, -370)
         hint:SetJustifyH("LEFT")
         hint:SetTextColor(0.7, 0.72, 0.75, 1)
-        hint:SetText("Добавить GO: текущий объект + активная группа как anchor. Убрать группу — по part id выбранной строки.")
+        hint:SetText("Добавить GO: текущий объект + активная группа как anchor. Убрать группу - по part id выбранной строки.")
 
         f.actionButtons = {
             applyPublic, addGoBtn, addGrpBtn, rmObjBtn, rmGrpBtn,
@@ -1962,7 +1962,7 @@ function Panel.Init(parent)
     bpSpawnBtn:SetPoint("TOPLEFT", libSec, "TOPLEFT", 12, -56)
     Ui.buttons.blueprint_spawn = bpSpawnBtn
 
-    local bpMembersBtn = MakeBtn(libSec, "Состав…", 90, nil, OpenBlueprintManager)
+    local bpMembersBtn = MakeBtn(libSec, "Состав...", 90, nil, OpenBlueprintManager)
     bpMembersBtn:SetPoint("LEFT", bpSpawnBtn, "RIGHT", 6, 0)
     Ui.buttons.blueprint_members = bpMembersBtn
 
@@ -2132,11 +2132,11 @@ function Panel.Init(parent)
             local vis = row.isPublic and "public" or "private"
             if n == 0 then
                 SetStatus(string.format(
-                    "Шаблон %s «%s» пустой (0 GO) — удалите или перезапишите.",
+                    "Шаблон %s «%s» пустой (0 GO) - удалите или перезапишите.",
                     row.key or "?", row.name or "?"
                 ), "warning")
             else
-                SetStatus(string.format("Выбран %s «%s» — %d GO [%s].",
+                SetStatus(string.format("Выбран %s «%s» - %d GO [%s].",
                     row.key or "?", row.name or "?", n, vis), "info")
             end
             if Ui.refreshBlueprintActions then
@@ -2158,9 +2158,9 @@ function Panel.Init(parent)
             local label = (row.name and row.name ~= "") and row.name or "без имени"
             local vis = row.isPublic and "public" or "private"
             if n == 0 then
-                fs:SetText(string.format("|cffff6b6b[!] %s %s — 0 GO [%s]|r", key, label, vis))
+                fs:SetText(string.format("|cffff6b6b[!] %s %s - 0 GO [%s]|r", key, label, vis))
             else
-                fs:SetText(string.format("%s %s — %d GO [%s]", key, label, n, vis))
+                fs:SetText(string.format("%s %s - %d GO [%s]", key, label, n, vis))
             end
         end,
     })
@@ -2211,7 +2211,7 @@ function Panel.Init(parent)
                         info.key or "?", info.name or "?", vis))
                 else
                     Ui.blueprintInfoText:SetText(string.format(
-                        "%s «%s» — %d GO [%s]",
+                        "%s «%s» - %d GO [%s]",
                         info.key or "?", info.name or "?", n, vis))
                 end
             end
@@ -2222,7 +2222,7 @@ function Panel.Init(parent)
             SetStatus("Состав шаблона обновлён.", "info")
         end)
         Packets.On("blueprint_status", function(status)
-            -- BuildStatus already returns RU lines — show as-is.
+            -- BuildStatus already returns RU lines - show as-is.
             SetStatus((status and status.line) or "Нет задачи", "info")
         end)
         Packets.On("blueprint_result", function(result)
@@ -2241,7 +2241,7 @@ function Panel.Init(parent)
                 SetStatus("Шаблон перезаписан: " .. detail, "info")
             elseif verb == "spawn" then
                 if result.status == "queued" then
-                    SetStatus("Ставим шаблон у ваших ног…", "warning")
+                    SetStatus("Ставим шаблон у ваших ног...", "warning")
                 else
                     local keyOrName, root = detail:match("^([^:]+):(%d+)$")
                     if root then
@@ -2262,7 +2262,7 @@ function Panel.Init(parent)
             elseif verb:find("member", 1, true) then
                 SetStatus("Состав шаблона изменён.", "info")
             else
-                SetStatus(string.format("%s: готово — %s", verb ~= "" and verb or "шаблон", detail), "info")
+                SetStatus(string.format("%s: готово - %s", verb ~= "" and verb or "шаблон", detail), "info")
             end
             if verb == "new" or verb == "update"
                 or verb == "delete" or verb == "rename" or verb == "set-public" then

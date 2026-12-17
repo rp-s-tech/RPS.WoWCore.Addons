@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextDM private extension namespace.
--- GM/Phase/Init.lua — bootstrap Codex RP World Maps и обязательный resync.
+-- GM/Phase/Init.lua - bootstrap Codex RP World Maps и обязательный resync.
 
 local _, ns = ...
 

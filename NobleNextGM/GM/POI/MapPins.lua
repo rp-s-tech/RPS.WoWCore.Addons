@@ -1,7 +1,7 @@
 -- Loaded through the NobleNextGM private extension namespace.
 -- GM/POI/MapPins.lua
 local _, ns = ...
-local function allowed() return ns.Access and ns.Access.Allows(2) == true end
+local function allowed() return ns.Access and ns.Access.Allows(0) == true end
 
 ns.PoiMapPins = ns.PoiMapPins or {}
 local views = {}
@@ -342,14 +342,14 @@ local function acquirePinButton(group)
             if count > GROUP_VISIBLE_ROWS then
                 GameTooltip:AddLine("... ещё " .. (count - GROUP_VISIBLE_ROWS), 0.7, 0.7, 0.7)
             end
-            GameTooltip:AddLine("ЛКМ — открыть список", 1, 0.82, 0)
+            GameTooltip:AddLine("ЛКМ - открыть список", 1, 0.82, 0)
         else
             GameTooltip:AddDoubleLine(data.name or "POI", "#" .. tostring(data.id or 0), 1, 0.82, 0, 0.48, 0.48, 0.52)
             GameTooltip:AddLine(ns.PoiTypeLabel(data.type) .. "  |  " .. ns.PoiOwnerDisplay(data), 0.65, 0.65, 0.65)
             if data.desc and data.desc ~= "" then
                 GameTooltip:AddLine(ns.PoiFormatDescription(data.desc), 1, 1, 1, true)
             end
-            GameTooltip:AddLine("ЛКМ — открыть карточку", 1, 0.82, 0)
+            GameTooltip:AddLine("ЛКМ - открыть карточку", 1, 0.82, 0)
         end
         GameTooltip:Show()
     end)

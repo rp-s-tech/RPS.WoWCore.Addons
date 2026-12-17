@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- GM/POI/Cache.lua — локальный кэш POI (delta от RPC_POI_INFO)
+-- GM/POI/Cache.lua - локальный кэш POI (delta от RPC_POI_INFO)
 local _, ns = ...
 
 POI_Cache = POI_Cache or {}

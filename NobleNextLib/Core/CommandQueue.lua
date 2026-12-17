@@ -1,5 +1,5 @@
--- Core/CommandQueue.lua — серийная очередь GM-команд (self-whisper)
--- Отправка через ns.SendGmWhisper / ns.RunGmCommand; ответ — expectPrefix (CHAT_MSG_ADDON) или fire-and-forget.
+-- Core/CommandQueue.lua - серийная очередь GM-команд (self-whisper)
+-- Отправка через ns.SendGmWhisper / ns.RunGmCommand; ответ - expectPrefix (CHAT_MSG_ADDON) или fire-and-forget.
 
 local ns = LibStub("NobleNextLib-1.0").Runtime
 
@@ -54,7 +54,7 @@ local function finishActive(ok, payload)
     active = nil
     callResult(entry, ok, payload)
     pumping = false
-    -- следующий тик — не блокировать handler addon message
+    -- следующий тик - не блокировать handler addon message
     C_Timer.After(0, function()
         ns.CommandQueue._Pump()
     end)
@@ -163,7 +163,7 @@ function ns.EnqueueCommand(commandText, opts)
 end
 
 ---Очистить очередь и отменить активную команду.
----@param tag? string если задан — только записи с этим tag
+---@param tag? string если задан - только записи с этим tag
 function ns.ClearCommandQueue(tag)
     local function shouldClear(entry)
         if not tag then

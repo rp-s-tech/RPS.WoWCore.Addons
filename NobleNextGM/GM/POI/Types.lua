@@ -2,7 +2,7 @@
 -- GM/POI/Types.lua
 local _, ns = ...
 
--- Категория (1–4) для C++ type; иконка задаётся отдельно через icon_key.
+-- Категория (1-4) для C++ type; иконка задаётся отдельно через icon_key.
 ns.PoiTypes = {
     { id = 1, label = "Информация",      color = "CED83E" },
     { id = 2, label = "Сюжетная точка",  color = "9389D6" },
@@ -10,7 +10,7 @@ ns.PoiTypes = {
     { id = 4, label = "Башня / опасная", color = "D35B43" },
 }
 
--- Все иконки POI (вид на карте). legacy — sfpoi-тип для .poi create.
+-- Все иконки POI (вид на карте). legacy - sfpoi-тип для .poi create.
 ns.PoiIconTypes = {
     { key = "Misc",   label = "Информация",       type = 1, legacy = 0 },
     { key = "Story",  label = "Сюжетная точка",   type = 2, legacy = 4 },

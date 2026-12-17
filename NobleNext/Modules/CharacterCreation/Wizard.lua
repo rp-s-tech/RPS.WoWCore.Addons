@@ -688,11 +688,11 @@ local function SheetItems()
         items[#items + 1] = { gap = 8 }
     end
     if not C.preview then
-        items[#items + 1] = { para = Paint(GRAY, C.draft and C.draft.race and "Расчёт…"
+        items[#items + 1] = { para = Paint(GRAY, C.draft and C.draft.race and "Расчёт..."
             or "Выберите расу, чтобы получить расчёт сервера.") }
         return items
     end
-    if not C.PreviewFresh() then items[#items + 1] = { para = Paint(GRAY, "Пересчёт…") } end
+    if not C.PreviewFresh() then items[#items + 1] = { para = Paint(GRAY, "Пересчёт...") } end
     local sheet = C.preview.sheet
     if not (C.preview.ok and type(sheet) == "table") then return items end
     for _, block in ipairs(SHEET_BLOCKS) do
@@ -815,7 +815,7 @@ function W.Render()
         desc, entries, controls = STEP_RENDER[C.STEPS[step].key](d, o)
         controls = controls or 0
     else
-        desc = C.loading and "Загрузка вариантов с сервера…" or "Варианты не получены. Закройте и откройте мастер ещё раз."
+        desc = C.loading and "Загрузка вариантов с сервера..." or "Варианты не получены. Закройте и откройте мастер ещё раз."
     end
     f.stepError:SetText(StepMessages(step, o, d))
     W.desc:SetText(desc)
@@ -843,12 +843,12 @@ function W.Render()
     if last then f.next:Hide(); f.confirm:Show() else f.next:Show(); f.confirm:Hide() end
     f.next:SetEnabled(not last and o ~= nil and forward ~= step and not C.LocalMissing(step))
     f.confirm:SetEnabled(C.CanConfirm())
-    f.confirm:SetText(C.pending and "Сохранение…" or "Подтвердить")
+    f.confirm:SetText(C.pending and "Сохранение..." or "Подтвердить")
     local status = C.status
     if not status and C.GetState() == "complete" then
         status = "Персонаж уже подтверждён. Архетип можно сменить кнопкой под листом персонажа."
     elseif not status and last and not C.CanConfirm() then
-        status = C.LocalMissing(#C.STEPS) or (not C.PreviewFresh() and "Ожидание расчёта сервера…") or "Исправьте ошибки, отмеченные красным."
+        status = C.LocalMissing(#C.STEPS) or (not C.PreviewFresh() and "Ожидание расчёта сервера...") or "Исправьте ошибки, отмеченные красным."
     end
     f.status:SetText(status or "")
 end
@@ -1036,8 +1036,8 @@ C.OnConfirmed = C.Close
 C.OnRaceReset = function() C.Open() end
 C.OnArchetypeReset = function() C.Open() end
 
-local HELP = "/rps create — мастер создания RP-персонажа; /rps race reset — сбросить устаревшие расовые данные; "
-    .. "/rps archetype reset — сменить архетип (первый раз бесплатно)."
+local HELP = "/rps create - мастер создания RP-персонажа; /rps race reset - сбросить устаревшие расовые данные; "
+    .. "/rps archetype reset - сменить архетип (первый раз бесплатно)."
 
 local function Slash(msg)
     local words = {}

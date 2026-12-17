@@ -294,7 +294,7 @@ ns.CommandDefinitions.RegisterMany({
         path = { "npc", "set", "anim" },
         serverPath = "npc set anim",
         syntax = ".npc set anim <emote>",
-        description = "Установить постоянное состояние эмоции выделенного NPC.",
+        description = "Задать анимацию НИП. Для постоянного спавна сохраняется и положение оружия. Дождитесь подтверждения.",
         args = {
             { name = "emote", type = "number", required = true },
         },
@@ -424,9 +424,11 @@ ns.CommandDefinitions.RegisterMany({
     {
         path = { "npc", "info" },
         serverPath = "npc info",
-        syntax = ".npc info",
-        description = "Информация о выделенном NPC (entry, flags, script и т.д.).",
-        args = {},
+        syntax = ".npc info [guid]",
+        description = "Информация о выделенном НИП или спавне по GUID. Спавн создаёт НИП у вас, морф меняет текущую цель или вас без цели.",
+        args = {
+            { name = "guid", type = "spawnId", required = false },
+        },
         destructive = false,
         console = false,
         responseMode = MODE,
@@ -462,7 +464,7 @@ ns.CommandDefinitions.RegisterMany({
         path = { "npc", "playemote" },
         serverPath = "npc playemote",
         syntax = ".npc playemote <emote>",
-        description = "Emote state + запись в creature_addon.",
+        description = "Как .npc set anim. Сохраняет анимацию и положение оружия постоянного НИП.",
         args = {
             { name = "emote", type = "number", required = true },
         },
@@ -635,7 +637,7 @@ ns.CommandDefinitions.RegisterMany({
         path = { "npc", "showloot" },
         serverPath = "npc showloot",
         syntax = ".npc showloot [all]",
-        description = "Показать содержимое лута мёртвого NPC; all — подробный разбор.",
+        description = "Показать содержимое лута мёртвого NPC; all - подробный разбор.",
         args = {
             { name = "all", type = "choice", required = false, choices = { "all" } },
         },

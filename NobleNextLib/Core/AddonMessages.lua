@@ -1,6 +1,6 @@
--- Core/AddonMessages.lua — реестр префиксов addon message + диспетчер CHAT_MSG_ADDON
--- Выбор: несколько handler'ов на префикс (append). Замена — opts.replace = true.
--- Keyed regs: opts.key — повторный key заменяет; один и тот же handler не дублируется.
+-- Core/AddonMessages.lua - реестр префиксов addon message + диспетчер CHAT_MSG_ADDON
+-- Выбор: несколько handler'ов на префикс (append). Замена - opts.replace = true.
+-- Keyed regs: opts.key - повторный key заменяет; один и тот же handler не дублируется.
 
 local ns = LibStub("NobleNextLib-1.0").Runtime
 

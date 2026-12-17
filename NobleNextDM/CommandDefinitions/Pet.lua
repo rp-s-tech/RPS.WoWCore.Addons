@@ -1,6 +1,6 @@
 -- Shared DM/GM pet definitions; registered once by NobleNextDM.
--- CommandDefinitions/Pet.lua — NobleNext `.pet *` (companion / спутник)
--- Источник: Custom/NobleNext/Pet/custom_pet_commands.cpp; UI — GM/Pet/Init.lua.
+-- CommandDefinitions/Pet.lua - NobleNext `.pet *` (companion / спутник)
+-- Источник: Custom/NobleNext/Pet/custom_pet_commands.cpp; UI - GM/Pet/Init.lua.
 -- Не путать с vanilla `.pet create|learn|unlearn|level` (cs_pet.cpp).
 
 local _, ns = ...

@@ -7,10 +7,10 @@ from check_ui_text import check_file, inspect_text
 
 class UiTextPolicyTests(unittest.TestCase):
     def test_russian_text_and_wow_markup(self):
-        self.assertFalse(inspect_text('Кнопка: Ёж, ёлка — «текст»… 90° |cffff0000цвет|r <tag x="1"/>'))
+        self.assertFalse(inspect_text('Кнопка: Ёж, ёлка - «текст»... 90° |cffff0000цвет|r <tag x="1"/>'))
 
     def test_missing_glyph_candidates(self):
-        for char in ('−', '→', '■', '●', '✓', '😀'):
+        for char in ('–', '—', '…', '·', '−', '→', '■', '●', '✓', '😀'):
             with self.subTest(char=char):
                 self.assertTrue(inspect_text(char))
 
@@ -20,7 +20,7 @@ class UiTextPolicyTests(unittest.TestCase):
                 self.assertTrue(inspect_text(char))
 
     def test_escaped_glyphs(self):
-        for value in (r'"\226\136\146"', r'"\xE2\x88\x92"', r'"\u{2212}"', '&#x2212;', '&#8722;'):
+        for value in (r'"\226\136\146"', r'"\xE2\x88\x92"', r'"\u{2212}"', '&#x2212;', '&#8722;', '&#8212;', '&ndash;', r'"\226\128\166"', r'"\u{2014}"'):
             with self.subTest(value=value):
                 self.assertTrue(inspect_text(value))
         self.assertFalse(inspect_text(r'"[\128-\191]"'))

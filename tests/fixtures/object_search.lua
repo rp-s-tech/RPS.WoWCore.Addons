@@ -191,14 +191,14 @@ end
 function cases.pages_scroll()
     open("house");packet("a")
     for i=120,1,-1 do rowPacket(i) end
-    packet("o");assert(hasText("Результаты: 1–50"));row(50)
+    packet("o");assert(hasText("Результаты: 1-50"));row(50)
     local scroll
     for _,f in ipairs(frames) do if f.kind=="ScrollFrame" then scroll=f end end
     local offset=scroll:GetVerticalScroll();row(50).scripts.OnClick()
     assert(scroll:GetVerticalScroll()==offset)
     click("Далее");assert(scroll:GetVerticalScroll()==0);row(100)
     edits[2]:SetText("3");edits[2].scripts.OnEnterPressed(edits[2]);row(120)
-    assert(hasText("Результаты: 101–120") and not button("Далее").enabled)
+    assert(hasText("Результаты: 101-120") and not button("Далее").enabled)
     assert(#sent==1,"paging is local and cannot rerun a lookup or spawn")
 end
 function cases.identity_and_late()

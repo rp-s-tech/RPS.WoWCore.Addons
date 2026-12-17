@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- GM/Commands/Browser.lua — браузер определений /nn commands [search]
+-- GM/Commands/Browser.lua - браузер определений /nn commands [search]
 
 local _, ns = ...
 

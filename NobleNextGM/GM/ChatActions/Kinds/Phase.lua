@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- GM/ChatActions/Kinds/Phase.lua — phase hyperlinks из Codex.
+-- GM/ChatActions/Kinds/Phase.lua - phase hyperlinks из Codex.
 -- id передаётся и хранится как decimal string, без tonumber().
 
 local _, ns = ...
@@ -71,7 +71,7 @@ registry.RegisterKind("phase", {
             return
         end
 
-        -- enter / goto: server transition only — do not open Codex panel.
+        -- enter / goto: server transition only - do not open Codex panel.
         if action == "enter" and ns.Phases and ns.Phases.Enter then
             ns.Phases.Enter(id, function(ok, response)
                 if ns.Print then

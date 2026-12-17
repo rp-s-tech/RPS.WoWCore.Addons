@@ -1,7 +1,7 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- CommandDefinitions/Tele.lua — каталог `.tele *` (cs_tele.cpp)
--- Vanilla only: 8 leaves. Именованные локации game_tele — НЕ `.gobject tele`.
--- `.tele` и `.tele name` — executable default-узлы с дочерними командами.
+-- CommandDefinitions/Tele.lua - каталог `.tele *` (cs_tele.cpp)
+-- Vanilla only: 8 leaves. Именованные локации game_tele - НЕ `.gobject tele`.
+-- `.tele` и `.tele name` - executable default-узлы с дочерними командами.
 
 local _, ns = ...
 

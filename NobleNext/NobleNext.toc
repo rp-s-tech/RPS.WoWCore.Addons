@@ -37,6 +37,8 @@ Modules/ItemTooltip/NativeItems.lua
 Modules/CharacterFrame/Textures.lua
 Modules/CharacterFrame/RPS.lua
 Modules/CharacterFrame/Init.lua
+Modules/Reputation/State.lua
+Modules/Reputation/Frame.lua
 Modules/CombatPrompt/Init.lua
 Modules/CharacterCreation/State.lua
 Modules/CharacterCreation/Wizard.lua

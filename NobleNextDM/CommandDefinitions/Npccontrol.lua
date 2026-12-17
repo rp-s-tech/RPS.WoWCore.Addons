@@ -1,5 +1,5 @@
 -- Shared DM/GM army chat definitions; registered once by NobleNextDM.
--- CommandDefinitions/Npccontrol.lua — NobleNext Army (`.npccontrol` / `.deleteselected`)
+-- CommandDefinitions/Npccontrol.lua - NobleNext Army (`.npccontrol` / `.deleteselected`)
 -- Источник: Custom/NobleNext/Army/custom_army_commands.cpp.
 -- Основной UI: /nnarmy (GM/Army).
 
@@ -16,7 +16,7 @@ ns.CommandDefinitions.RegisterMany({
         path = { "npccontrol" },
         serverPath = "npccontrol",
         syntax = ".npccontrol",
-        description = "Включить режим Army Controller (аура). Управление армией — через UI /nnarmy.",
+        description = "Включить режим Army Controller (аура). Управление армией - через UI /nnarmy.",
         args = {},
         destructive = false,
         console = false,
@@ -28,7 +28,7 @@ ns.CommandDefinitions.RegisterMany({
         path = { "deleteselected" },
         serverPath = "deleteselected",
         syntax = ".deleteselected",
-        description = "Удаление выделенных NPC армии — через UI /nnarmy (или AIO ArmyHandlers), не этим чат-вызовом.",
+        description = "Удаление выделенных NPC армии - через UI /nnarmy (или AIO ArmyHandlers), не этим чат-вызовом.",
         args = {},
         destructive = "delete",
         console = false,

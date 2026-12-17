@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- GM/Npc/Init.lua — контекст NPC: move/delete/add/go + near-cache
+-- GM/Npc/Init.lua - контекст NPC: move/delete/add/go + near-cache
 
 local _, ns = ...
 

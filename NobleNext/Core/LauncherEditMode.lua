@@ -281,7 +281,7 @@ function Edit:CreateUI()
     local hint = dialog:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     hint:SetPoint("BOTTOMLEFT", 22, 19)
     hint:SetPoint("BOTTOMRIGHT", -22, 19)
-    hint:SetText("Сохранение и отмена — в окне «Настройка интерфейса».")
+    hint:SetText("Сохранение и отмена - в окне «Настройка интерфейса».")
 end
 
 function Edit:Enter()

@@ -224,7 +224,7 @@ function ns.CreateQuickFlyoutBar(anchor)
             bar.EditSelection = selection
             selection:SetAllPoints(bar)
             selection:SetFrameLevel(1010)
-            selection:SetSystem({GetSystemName=function() return "NobleNext — быстрые действия" end})
+            selection:SetSystem({GetSystemName=function() return "NobleNext - быстрые действия" end})
             selection:SetScript("OnMouseDown", function(_, button)
                 if button == "LeftButton" and ns.MinimapLauncher:OpenSettings() then selection:ShowSelected() end
             end)
@@ -352,7 +352,7 @@ function ns.CreateQuickFlyoutBar(anchor)
             if reason == "empty" then
                 GameTooltip:SetOwner(anchor, "ANCHOR_LEFT")
                 GameTooltip:SetText("Быстрые действия не выбраны.")
-                GameTooltip:AddLine("Shift + ПКМ — меню и настройки.", 0.85, 0.85, 0.85, true)
+                GameTooltip:AddLine("Shift + ПКМ - меню и настройки.", 0.85, 0.85, 0.85, true)
                 GameTooltip:Show()
             end
             return false

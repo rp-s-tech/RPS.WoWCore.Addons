@@ -5,301 +5,301 @@
       "raceId": 1,
       "sex": 0,
       "file": "human/human_male.lua",
-      "sha256": "c88cd6ac3caffd046360295150539dc0b9375eeb2bd78cf37cf6b68c10633979"
+      "sha256": "41254bce58095147436c149ba3d54c496b2cfacb22e47d1dcebb5b5a3d0f38a2"
     },
     {
       "raceId": 1,
       "sex": 1,
       "file": "human/human_female.lua",
-      "sha256": "beba4913394586f4d5b3e7509ea2b3569b59be7e1c3cbe61d966286d66a0c6ee"
+      "sha256": "11782603c7dbe921ea9ead9d8080c6e7d59daf421a1eebe014a653184ac328e5"
     },
     {
       "raceId": 2,
       "sex": 0,
       "file": "orc/orc_male.lua",
-      "sha256": "d97289ffbfbd22bd23ade3d71ec372029e3f0e5fcb6cb44259ccd51e231bb189"
+      "sha256": "7eb7ca3b0a18d71227f08e6a8de9499d6847d1f741d0cfd8d8726e69f5a3cfd4"
     },
     {
       "raceId": 2,
       "sex": 1,
       "file": "orc/orc_female.lua",
-      "sha256": "a3651cfa0f3f05ecfe473dc624f8e3784d6e0df58db9ca08ec14c8a8241eed8f"
+      "sha256": "6336dbc76933518fe348b8155bfc9f64b15a3246a5286ef5f03e86840f634a6c"
     },
     {
       "raceId": 3,
       "sex": 0,
       "file": "dwarf/dwarf_male.lua",
-      "sha256": "2e3ff9921038f785f59f020064fb041bb7bdec13c576a72c1efa3d65149f2ad6"
+      "sha256": "f38b213d1582d615e8f0549a1d88caf958847adde3dfe892df4f6fe5d4ecd902"
     },
     {
       "raceId": 3,
       "sex": 1,
       "file": "dwarf/dwarf_female.lua",
-      "sha256": "2514bba7de45c52d4b9733c51f7e74660a2fa4f08dcc090aa765a86c909bde9d"
+      "sha256": "54f9ff941114c34465e55f9b5b89c27ae37acc83c1c4e736f4766a533f60a9db"
     },
     {
       "raceId": 4,
       "sex": 0,
       "file": "night_elf/night_elf_male.lua",
-      "sha256": "dd0b01340d8d15b8a9deea90f7528c66c7852e7673a8de48aac5c1cc968add98"
+      "sha256": "833507ecefec27cb6e9b6a2f6463e2dfd163a371cf6f0009de64d8c8d0780fdb"
     },
     {
       "raceId": 4,
       "sex": 1,
       "file": "night_elf/night_elf_female.lua",
-      "sha256": "d03fe102ee7f29f5b543c78cc724b58099037a6219c04beb68b9405eb74c957a"
+      "sha256": "2579a05f8b8be2f83c1615ba12823909cd349e6881fcf757e568d14b2fd90fea"
     },
     {
       "raceId": 5,
       "sex": 0,
       "file": "undead/undead_male.lua",
-      "sha256": "b2a41216c13a0fdd28584e70f11c3d8eaa43c5b9608d727fc8aa5f35f83dce33"
+      "sha256": "241062666a6d72b0bf360a6ac0f4ff1ff528232a37154c3c808838491e025021"
     },
     {
       "raceId": 5,
       "sex": 1,
       "file": "undead/undead_female.lua",
-      "sha256": "7c2874a2fdfc93ab36b8118852ed616f62566877f7c2d1716d85370d30f96698"
+      "sha256": "68b1fceea7f25bc80df2ed53bd141ec887caa554a9f60abfe9edb2cfee0494e4"
     },
     {
       "raceId": 6,
       "sex": 0,
       "file": "tauren/tauren_male.lua",
-      "sha256": "59ce5c0728eac9c4195c284004a0e66c7584ef63995290c31c42d1a7e6f0674c"
+      "sha256": "180765f0d01c853952704e73150be28fda19eb70ee34930b3883053ce057d8e2"
     },
     {
       "raceId": 6,
       "sex": 1,
       "file": "tauren/tauren_female.lua",
-      "sha256": "fc5b0df4198e618343f551021c8b96091429e9aa30acfb59ccda143ee1e82bbc"
+      "sha256": "2d9d7254ecfb30789c549ac0c8f2f4936a4526fa675840352e591baac1709a8e"
     },
     {
       "raceId": 7,
       "sex": 0,
       "file": "gnome/gnome_male.lua",
-      "sha256": "72f2729291d31973cf2e2e5ccb80a1e628e4e1b8790ccda4a7025127394fca63"
+      "sha256": "a606aecdcacd7d773a06e9ebec2910c2b43bf13239d66f1c3a929bbd20953ebd"
     },
     {
       "raceId": 7,
       "sex": 1,
       "file": "gnome/gnome_female.lua",
-      "sha256": "22c6a6c5f476c07065300fdca677748f20e2f6e2bf00a3ad6c17221e97dc126a"
+      "sha256": "f16eeecb46e25872d373d43dfc492652d064b13493bc5a8388ab79871993880c"
     },
     {
       "raceId": 8,
       "sex": 0,
       "file": "troll/troll_male.lua",
-      "sha256": "c220dbcbc901cfd6a886297f82bfc0ff9c5a0945752e77f4262bf688b88aa3ab"
+      "sha256": "7b017c8e809be9bdd973e4fbb94c7d994032f976e049d66e9ee24a39bb695477"
     },
     {
       "raceId": 8,
       "sex": 1,
       "file": "troll/troll_female.lua",
-      "sha256": "10a49fbc71775a7cd6efed006ce56595d2916582e275c4e6d57ce9bc5d598cc4"
+      "sha256": "d533082cf750c1c2cb283f33ff5c89f6bc7beef2783a97727dd6d19343b820ec"
     },
     {
       "raceId": 9,
       "sex": 0,
       "file": "goblin/goblin_male.lua",
-      "sha256": "b3b5df371c9972581a05871e340e694a39c39f1e4dd8bfa8c28b5140df15902e"
+      "sha256": "38aaeaf179b33b82470ca819d61d5e0dc56534c51ebe22f174b5133326eabe28"
     },
     {
       "raceId": 9,
       "sex": 1,
       "file": "goblin/goblin_female.lua",
-      "sha256": "87beaebcc4c61d046deafa8522739b2eb1cee2ec1e1c7ff5c2f057c8181e9268"
+      "sha256": "78500c96480d50b01e620fa7991eb85356de2b0da79426ffb3eace5dc3ff8955"
     },
     {
       "raceId": 10,
       "sex": 0,
       "file": "blood_elf/blood_elf_male.lua",
-      "sha256": "36d49d93a37363625ef98ea45eb2a7af2a2a8d3a68ff9bc15c6be8810599ab15"
+      "sha256": "848950e5884d1481dccc3f64251a674a05e08cea4c1401a7ce139c8118abffbe"
     },
     {
       "raceId": 10,
       "sex": 1,
       "file": "blood_elf/blood_elf_female.lua",
-      "sha256": "a13c521b44b00e6e469bbdf695b937a8d438edba76c609bbd5caadc687a36e0a"
+      "sha256": "344e298bc2f2d9c0e93cf0aa78a0921479ef234fbdd47754cec4bd1a9d82e524"
     },
     {
       "raceId": 11,
       "sex": 0,
       "file": "draenei/draenei_male.lua",
-      "sha256": "13a734bb5ae683c4933bfefb3fae93a03756d600e16b8ae17ebd3d68324a458a"
+      "sha256": "46f8109c7e70992504b0175786178a297c91eba7a13f23364bc9b3cdcfb66bcb"
     },
     {
       "raceId": 11,
       "sex": 1,
       "file": "draenei/draenei_female.lua",
-      "sha256": "278bf1e5f9b8aa07ec349a7f92450eb867d11715fc2e99848af61219a7244b91"
+      "sha256": "05f84a523cb3caa3dd0ec39d2b77fd0c7831743dc1076f7165187da7cf83fa0b"
     },
     {
       "raceId": 22,
       "sex": 0,
       "file": "worgen/worgen_male.lua",
-      "sha256": "1ea0061c07e270b5514a7a8b9412ab6fb4e90881f09281651e5059d2a33abb95"
+      "sha256": "5606c87c8f0ddb4ae80e324acb6c60bbfbc12d63b3f5a34d493c3aa9b22b2a74"
     },
     {
       "raceId": 22,
       "sex": 1,
       "file": "worgen/worgen_female.lua",
-      "sha256": "385842c9a00d98825308aa64f276427beae2662d63d5564f35edd1c7f62543be"
+      "sha256": "fdc6fb5a8eef17938d22f6883f63fff8f3a170c34eb288bb55182743ef39b9c1"
     },
     {
       "raceId": 24,
       "sex": 0,
       "file": "pandaren_neutral/pandaren_neutral_male.lua",
-      "sha256": "53739f9ddd44839ccb582a79e28ffd928f700f5f9892bfd288b00ba7d186f77d"
+      "sha256": "973a330030ed9160855a9c81acfa0ca704003da1730ff4388656e8d7cd42c7b0"
     },
     {
       "raceId": 24,
       "sex": 1,
       "file": "pandaren_neutral/pandaren_neutral_female.lua",
-      "sha256": "30e16691f8dda5a54b1dfbe5f45c39904d60ef0f419120ebdb85de93df6935d6"
+      "sha256": "9baff86e18258f04ecda955d9492393282ccae99fdef8e14caf8cf5e9a0d619d"
     },
     {
       "raceId": 25,
       "sex": 0,
       "file": "pandaren_alliance/pandaren_alliance_male.lua",
-      "sha256": "167465a62bb4b12102a16042fcb47bb92987effa6f066dea64f1be5629a1b448"
+      "sha256": "c0499a6cdef1f14b5c016c6a04a33b93a378ee967d77f48fce997157b428172d"
     },
     {
       "raceId": 25,
       "sex": 1,
       "file": "pandaren_alliance/pandaren_alliance_female.lua",
-      "sha256": "a1a39e7156b06b8d954373ef557877bc55ca910460fa2277ce18003cf1ded854"
+      "sha256": "96f4b531670ffcd90be43d00cf59cd424f1d5c51112e393e1a528f3e6542f29a"
     },
     {
       "raceId": 26,
       "sex": 0,
       "file": "pandaren_horde/pandaren_horde_male.lua",
-      "sha256": "ca025f080da123373cf88cba35b2c072693d5c83e3a9a94970fb4eabc2886c47"
+      "sha256": "da42713f36e7e232adaa4191649d97cf55c97df7f14fb1316c3a628198c4a680"
     },
     {
       "raceId": 26,
       "sex": 1,
       "file": "pandaren_horde/pandaren_horde_female.lua",
-      "sha256": "05497cb4d8fbe26a8702c31d473186ffa06816fdd027f06a88c4e86ce47e6879"
+      "sha256": "0b9784b239bfed965f236237ed4854622e6f34847e809fff0c5590062373d287"
     },
     {
       "raceId": 27,
       "sex": 0,
       "file": "nightborne/nightborne_male.lua",
-      "sha256": "33e1e6f9f9c85cdd1dd9d026e11e656e474fc2c648a4bcd5fe0c871376a683bd"
+      "sha256": "49e76663e99516ab3a79948b5a849d95a7312a2aa5698aff4f2ac5c095754b63"
     },
     {
       "raceId": 27,
       "sex": 1,
       "file": "nightborne/nightborne_female.lua",
-      "sha256": "f4bbd1f12f68750d5e97b6fe6cf603bac54e64fe65a19b123da488888fd18100"
+      "sha256": "6990bf86a7a17fc0e06eeb19411bd2e0d666a21bf8d98baab4044e9c0f504820"
     },
     {
       "raceId": 28,
       "sex": 0,
       "file": "highmountain_tauren/highmountain_tauren_male.lua",
-      "sha256": "d5637aee7d35c57aa223edbe6c787a24669ba60adef2417b21236cbeb0bc3b4c"
+      "sha256": "0c49dbd856ff9d9a4be8dcd0e1b2666460f8f0382ca138a8445d7b712c9fc15c"
     },
     {
       "raceId": 28,
       "sex": 1,
       "file": "highmountain_tauren/highmountain_tauren_female.lua",
-      "sha256": "237e43804da96a6b3c332c7c3f8e54045211a2dcf73143393ac70eb1806d009e"
+      "sha256": "cd76a243d7617ac91eb7cc2a835c62cd294c280915f8b13d0225281f9a5fb7c3"
     },
     {
       "raceId": 29,
       "sex": 0,
       "file": "void_elf/void_elf_male.lua",
-      "sha256": "4b25d2a85f2a31d9cc5e2a0e6e4c524f30970400a54e59fb4df64a88f0a4d345"
+      "sha256": "f0f246e174e5130d599d385421914edc0e3e85afe260883ad1e879118605c1d5"
     },
     {
       "raceId": 29,
       "sex": 1,
       "file": "void_elf/void_elf_female.lua",
-      "sha256": "73882e71eb95df2e8bb91b9b4631b684cb15f54bed6eb6def961e8f24df743ed"
+      "sha256": "c0e73bb75733bfe588c7dcd218b25a62ce20b017a71847c5f29f879e3ab2fb7e"
     },
     {
       "raceId": 30,
       "sex": 0,
       "file": "lightforged_draenei/lightforged_draenei_male.lua",
-      "sha256": "68accbfb050e7539d69fc50b45b8d502ce43552fe517dfbccc0275983a3bf988"
+      "sha256": "79d25758a6e5f8a428b470a7d4b9a771b3c1c30a0a8f41f61101ce33b283a3b9"
     },
     {
       "raceId": 30,
       "sex": 1,
       "file": "lightforged_draenei/lightforged_draenei_female.lua",
-      "sha256": "6eb151ad91a4db0e93866303b73c60a0e751585a1d64ac918068a2c9cda3cb11"
+      "sha256": "b57bb56963da96a00fbd2f572158920875513cedee9929cf1293cebb5f96a716"
     },
     {
       "raceId": 31,
       "sex": 0,
       "file": "zandalari_troll/zandalari_troll_male.lua",
-      "sha256": "b2a1592727187ebae9eed3e03044572eb320394a5c79baff75d7c13456bfe622"
+      "sha256": "493f7202e6f1540fb75ea8e6332052bf4a7909f81d948706d68238c3393629ff"
     },
     {
       "raceId": 31,
       "sex": 1,
       "file": "zandalari_troll/zandalari_troll_female.lua",
-      "sha256": "e622a820a875b81b18c5b86e1a96e3333d5772164201adcdc28ac962876f6761"
+      "sha256": "0af645543638edf7bf13b5bf87578f2a753455bb9f02e66ad953dc707096281f"
     },
     {
       "raceId": 32,
       "sex": 0,
       "file": "kul_tiran/kul_tiran_male.lua",
-      "sha256": "ccfa63da743ec02d864f90eb17915cd87b49272eed4ecf54dd8aae690cfb5a48"
+      "sha256": "4c66cf0c8efe6793cc7dd77f6477ee20ed10fc1954fc071cc73404475642404e"
     },
     {
       "raceId": 32,
       "sex": 1,
       "file": "kul_tiran/kul_tiran_female.lua",
-      "sha256": "a1d6d4e914642c692a08a34fb16f19b834f2c5815b06208c68b87cb945556d07"
+      "sha256": "e997401491e2f1f238de327a037dca21981716de93246b9c17e93990c12be721"
     },
     {
       "raceId": 34,
       "sex": 0,
       "file": "dark_iron_dwarf/dark_iron_dwarf_male.lua",
-      "sha256": "53c6410cb223cdf09a196b434fc105cc1cafa76c55648ec4a9c2fb554f6bb5fb"
+      "sha256": "754167c1c92cfd364c95b45212aa0c7850f9038275c627a19c859701c3931027"
     },
     {
       "raceId": 34,
       "sex": 1,
       "file": "dark_iron_dwarf/dark_iron_dwarf_female.lua",
-      "sha256": "c5aa659f47e060e9e2e4c82b199cb7ed4601c34426c7898220fe67c8d621b587"
+      "sha256": "5db1462398e1c6473b2e0e1f5b23d82709906a75f48baa44cfa83edf044e4511"
     },
     {
       "raceId": 35,
       "sex": 0,
       "file": "vulpera/vulpera_male.lua",
-      "sha256": "313e8b731860cad5a2ee9357ea240e7f094a21ea567a66c126c3f50f7b1fc791"
+      "sha256": "1b8ed5fd0e41f2162c406c7d1f2cb9c1959d9055ee20dfcf0d1eda070f697192"
     },
     {
       "raceId": 35,
       "sex": 1,
       "file": "vulpera/vulpera_female.lua",
-      "sha256": "e0366ca72329905c87b66612fa9a89aef3f764be980aeaf335c6fe8c3dd3469b"
+      "sha256": "6ad6bdd46e05032a443b36fe46828c60676050c0a1c383bbaf4552fdbc799317"
     },
     {
       "raceId": 36,
       "sex": 0,
       "file": "maghar_orc/maghar_orc_male.lua",
-      "sha256": "c5942b21ad5ec888693500224f017d517c0fb0cedaaf6b7e0c25d638268e3dd2"
+      "sha256": "63da10e80b8645c5c0960353332406591d6a004e402cc137a88bb01f6cfea181"
     },
     {
       "raceId": 36,
       "sex": 1,
       "file": "maghar_orc/maghar_orc_female.lua",
-      "sha256": "8b8f25ec88e425e2fd8448aeffa782628fcfbf2b472b0a46f0a934651aec3a22"
+      "sha256": "c55cf39106d94fb64ad420177a86f56e89a517a9ef39939663252a24f23ab0bc"
     },
     {
       "raceId": 37,
       "sex": 0,
       "file": "mechagnome/mechagnome_male.lua",
-      "sha256": "b53fd35d149f2b9290af793f7af85c1c8b81b1928a023d7ca14c9cef73e762aa"
+      "sha256": "9998515f34b4cfa2f09694b23ff793b7fe38961c300148c3206bfe775f631833"
     },
     {
       "raceId": 37,
       "sex": 1,
       "file": "mechagnome/mechagnome_female.lua",
-      "sha256": "23e4ba9c0d46e61f583c9ee645689bef148069b17bf11708822ec3b833932ee5"
+      "sha256": "4208d4f06b86a341c8dff36e31bea3eece0bd6c251cf7f7c66872457caf2c8db"
     },
     {
       "raceId": 52,
@@ -329,25 +329,25 @@
       "raceId": 84,
       "sex": 0,
       "file": "earthen_horde/earthen_horde_male.lua",
-      "sha256": "aa994998e5a2739bb33a3294b3adbab4555926869fb08492deef46f405a3521a"
+      "sha256": "ba51ccd4a19e81835e784182b9609e7ac69cf1ba3c07d4912c4c9823d07e6036"
     },
     {
       "raceId": 84,
       "sex": 1,
       "file": "earthen_horde/earthen_horde_female.lua",
-      "sha256": "adc71ac36f07885e36e62842a4c017def43c235610e220374b7a2fc7a5037170"
+      "sha256": "85d40aa5e1a2c8769d222c1e184942898c072ee0b484fd8ebf27a39fd6195018"
     },
     {
       "raceId": 85,
       "sex": 0,
       "file": "earthen_alliance/earthen_alliance_male.lua",
-      "sha256": "f52f1a7577b6f4749a5807a8c99a8d46288bd15fd8dc50f28172631c5d606a41"
+      "sha256": "962f2571c16a9b0246d21a6757747d43e67e4d4e2c40cda3dc158849a86ac1ab"
     },
     {
       "raceId": 85,
       "sex": 1,
       "file": "earthen_alliance/earthen_alliance_female.lua",
-      "sha256": "bd4b9b6bd457ffa5ad1cb0147409501ca1291febb0f65affd1d546d6fd4e0225"
+      "sha256": "ef2ae371bdb337e961e038473f7ec207a204408144b0e2fe7bb935ee570533a5"
     },
     {
       "raceId": 91,
@@ -359,7 +359,7 @@
       "raceId": 91,
       "sex": 1,
       "file": "haranir_horde/haranir_horde_female.lua",
-      "sha256": "a9aa36f60d2aadca00369d6bc45bb1a76fa63e12a2eb9a891c965d4175227cd5"
+      "sha256": "00468da5dfbc5d31a0a5084b4cae1483737f1a902c05be267732e9d5b8ae9900"
     }
   ],
   "source": {

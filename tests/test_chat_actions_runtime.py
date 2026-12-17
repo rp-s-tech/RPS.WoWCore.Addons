@@ -16,6 +16,7 @@ class ChatActionsRuntime(unittest.TestCase):
     def test_native_colored_target_updates_gui_without_matching_near_or_npc(self): self.check("native_color_target")
     def test_split_header_plain_and_hyperlink_selected_record(self): self.check("split")
     def test_split_context_is_bounded_and_does_not_match_npcs(self): self.check("context_bounds")
+    def test_npc_info_buttons_use_ids_from_the_clicked_row(self): self.check("npc_info")
     def test_unrelated_near_list_and_add_rows_cannot_consume_target_header(self): self.check("unrelated_go_rows")
     def test_access_rechecked_on_filter_click_tooltip_and_delayed_delete(self): self.check("access_and_clicks")
     def test_repeat_load_has_one_filter_dispatcher_and_tooltip_hook(self): self.check("registration")

@@ -449,7 +449,7 @@ local function Build(parent)
         if result.ok then
             xpReason:SetText("")
             status:SetText(string.format("%s: опыт выдан, уровень %s (RP %s)%s", name, tostring(result.newLevel),
-                tostring(result.rpLevel or "?"), result.code and (" — " .. tostring(result.code)) or ""))
+                tostring(result.rpLevel or "?"), result.code and (" - " .. tostring(result.code)) or ""))
         else
             local label = (ns.Progression and ns.Progression.ErrorText and ns.Progression.ErrorText(result.code))
                 or (R.FormatSystemError and R.FormatSystemError(result.code)) or tostring(result.code)

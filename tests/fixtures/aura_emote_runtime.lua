@@ -254,6 +254,19 @@ function cases.server_emotes()
     assert(#other.emoteCalls == 0 and #other.messages == 0)
     assertContains(lastMessage(player), "Применена эмоция #21: " .. entry.name .. ".")
 
+    player.GetSelection = function() return other end
+    other.ToCreature = function() return nil end
+    env:run(".rps temote 21")
+    assert(#other.emoteCalls == 0, "a player is not an NPC")
+    other.ToCreature = function() return other end
+    env:run(".rps temote 21")
+    env:run(".rps temote clear")
+    env:run(".rps temote 999999")
+    assert(#other.emoteCalls == 2 and other.emoteCalls[1] == 21 and other.emoteCalls[2] == 0)
+    player.GetSelection = function() return nil end
+    env:run(".rps temote 21")
+    assert(#player.emoteCalls == 1, "missing NPC must never redirect to self")
+
     assert(env:run(".rps pemote 0") == false)
     assert(#player.emoteCalls == 2 and player.emoteCalls[2] == 0)
     assertContains(lastMessage(player), "Эмоция сброшена.")
@@ -761,6 +774,11 @@ function cases.client_apply()
     assert(env.sends[2].chatType == "WHISPER")
     assert(env.sends[2].language == nil)
     assert(env.sends[2].target == "Тестер")
+    env:click(env:findButton("На НИП"))
+    env:click(env:findChildButton(emoteButton, "Применить"))
+    assert(env.sends[3].message == ".rps temote 21")
+    env:click(env:findButton("Сбросить у НИП"))
+    assert(env.sends[4].message == ".rps temote 0")
 
     env:click(env:findButton("Ауры"))
     env.playerName = "Секретное Имя"
@@ -811,6 +829,10 @@ function cases.client_macro()
     local emoteMacro = env.createCalls[#env.createCalls]
     assert(emoteMacro.name == "NN_E_21")
     assert(emoteMacro.body == "/w Тестер .rps pemote 21")
+    env:click(env:findButton("На НИП"))
+    env:click(env:findChildButton(emoteButton, "Макрос"))
+    local npcMacro = env.createCalls[#env.createCalls]
+    assert(npcMacro.name == "NN_TE_21" and npcMacro.body == "/w Тестер .rps temote 21")
 end
 
 function cases.client_sort_by_id()
@@ -962,7 +984,7 @@ function cases.client_truncate_utf8()
     local title = stripColors(button.nnLabel:GetText() or "")
     assertValidUtf8(title, "truncated Cyrillic row title")
     assert(utf8Length(title) < 120, "the long name is truncated")
-    assert(title:find("…", 1, true), "the truncated title ends with an ellipsis")
+    assert(title:find("...", 1, true), "the truncated title ends with an ellipsis")
     assert(utf8Length(title) <= 64, "the truncation limit counts characters, not bytes")
 
     local subtitle = stripColors(button.nnSub:GetText() or "")
@@ -990,7 +1012,7 @@ function cases.client_truncate_utf8()
     local fourButton = four:render(four.rows[1])
     local fourTitle = stripColors(fourButton.nnLabel:GetText() or "")
     assertValidUtf8(fourTitle, "truncated four-byte row title")
-    assert(fourTitle:find("…", 1, true))
+    assert(fourTitle:find("...", 1, true))
 end
 
 function cases.client_detail_box()

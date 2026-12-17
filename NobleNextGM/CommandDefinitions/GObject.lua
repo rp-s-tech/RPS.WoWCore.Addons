@@ -6,7 +6,7 @@
 -- Листья: vanilla + pick/rotate/replace + tele + group + blueprint.
 -- Все Console::No.
 --
--- В конце файла — RolePlay-команды коллекции объектов и режима настройки мира
+-- В конце файла - RolePlay-команды коллекции объектов и режима настройки мира
 -- (custom_collection_commands.cpp, custom_worldsettings_commands.cpp): это
 -- отдельные семейства, не входящие в `.gobject`.
 
@@ -35,7 +35,7 @@ end
 
 ns.CommandDefinitions.RegisterMany({
     ---------------------------------------------------------------------------
-    -- Vanilla (17) — cs_gobject.cpp
+    -- Vanilla (17) - cs_gobject.cpp
     ---------------------------------------------------------------------------
     {
         path = { "gobject", "activate" },
@@ -55,7 +55,7 @@ ns.CommandDefinitions.RegisterMany({
         path = { "gobject", "delete" },
         aliases = withGobAlias({ "gobject", "delete" }),
         syntax = ".gobject delete <guid>",
-        description = "Удалить GO из runtime и БД по spawn GUID. Member GobGroup снимает metadata; root — dissolve metadata, если группа не занята transform.",
+        description = "Удалить GO из runtime и БД по spawn GUID. Member GobGroup снимает metadata; root - dissolve metadata, если группа не занята transform.",
         args = {
             { name = "guid", type = "spawnId", required = true },
         },
@@ -69,7 +69,7 @@ ns.CommandDefinitions.RegisterMany({
         path = { "gobject", "info" },
         aliases = withGobAlias({ "gobject", "info" }),
         syntax = ".gobject info [guid] <entry|guid|hyperlink>",
-        description = "Показать template/spawn info GO. С маркером guid — по spawn GUID, иначе по entry.",
+        description = "Показать template/spawn info GO. С маркером guid - по spawn GUID, иначе по entry.",
         args = {
             { name = "guidFlag", type = "literal", required = false, choices = { "guid" } },
             { name = "data", type = "spawnId", required = true },
@@ -116,7 +116,7 @@ ns.CommandDefinitions.RegisterMany({
         path = { "gobject", "list" },
         aliases = withGobAlias({ "gobject", "list" }),
         syntax = ".gobject list <my|playerName> [phaseId|all]",
-        description = "Список постоянных GO по Battle.net-аккаунту (gameobject_extra). my = текущий bnet; имя персонажа -> его bnet. Без phase — текущий RP context; all — все фазы. Чужие аккаунты требуют RBAC 3045.",
+        description = "Список постоянных GO по Battle.net-аккаунту (gameobject_extra). my = текущий bnet; имя персонажа -> его bnet. Без phase - текущий RP context; all - все фазы. Чужие аккаунты требуют RBAC 3045.",
         args = {
             { name = "who", type = "string", required = true },
             { name = "phase", type = "string", required = false },
@@ -162,7 +162,7 @@ ns.CommandDefinitions.RegisterMany({
         path = { "gobject", "target" },
         aliases = withGobAlias({ "gobject", "target" }),
         syntax = ".gobject target [entry|name]",
-        description = "Выбрать ближайший same-phase spawn (без event-exclude и LIMIT 10). Для списка с тегами — .gobject pick.",
+        description = "Выбрать ближайший same-phase spawn (без event-exclude и LIMIT 10). Для списка с тегами - .gobject pick.",
         args = {
             { name = "filter", type = "string", required = false },
         },
@@ -351,7 +351,7 @@ ns.CommandDefinitions.RegisterMany({
     },
 
     ---------------------------------------------------------------------------
-    -- GobTele — custom_gobtele_commands.cpp
+    -- GobTele - custom_gobtele_commands.cpp
     ---------------------------------------------------------------------------
     {
         path = { "gobject", "tele" },
@@ -383,8 +383,8 @@ ns.CommandDefinitions.RegisterMany({
     },
 
     ---------------------------------------------------------------------------
-    -- GobGroup (23) — custom_gobgroup_commands.cpp
-    -- Контракт: явный <group-guid> = root|member -> canonical root (кроме info/list/…).
+    -- GobGroup (23) - custom_gobgroup_commands.cpp
+    -- Контракт: явный <group-guid> = root|member -> canonical root (кроме info/list/...).
     ---------------------------------------------------------------------------
     {
         path = { "gobject", "group", "help" },
@@ -620,7 +620,7 @@ ns.CommandDefinitions.RegisterMany({
         path = { "gobject", "group", "capture" },
         aliases = withGobAlias({ "gobject", "group", "capture" }),
         syntax = ".gobject group capture <guid> [silent]",
-        description = "Пересчитать/записать relative transform для GO в группе. silent — без ошибок в чат.",
+        description = "Пересчитать/записать relative transform для GO в группе. silent - без ошибок в чат.",
         args = {
             { name = "guid", type = "spawnId", required = true },
             { name = "silent", type = "literal", required = false, choices = { "silent" } },
@@ -666,7 +666,7 @@ ns.CommandDefinitions.RegisterMany({
         path = { "gobject", "group", "move" },
         aliases = withGobAlias({ "gobject", "group", "move" }),
         syntax = ".gobject group move <group-guid> [x y z]",
-        description = "Переместить всю группу; без xyz — позиция игрока. Async job.",
+        description = "Переместить всю группу; без xyz - позиция игрока. Async job.",
         args = {
             { name = "groupGuid", type = "spawnId", required = true },
             { name = "x", type = "number", required = false },
@@ -684,7 +684,7 @@ ns.CommandDefinitions.RegisterMany({
         path = { "gobject", "group", "turn" },
         aliases = withGobAlias({ "gobject", "group", "turn" }),
         syntax = ".gobject group turn <group-guid> [o]",
-        description = "Повернуть группу; без o — ориентация игрока. Async job.",
+        description = "Повернуть группу; без o - ориентация игрока. Async job.",
         args = {
             { name = "groupGuid", type = "spawnId", required = true },
             { name = "orientation", type = "number", required = false },
@@ -799,7 +799,7 @@ ns.CommandDefinitions.RegisterMany({
     },
 
     ---------------------------------------------------------------------------
-    -- GobBlueprint — AccountID keys, public/private, member edit, virtual center
+    -- GobBlueprint - AccountID keys, public/private, member edit, virtual center
     ---------------------------------------------------------------------------
     {
         path = { "gobject", "blueprint", "help" },
@@ -999,7 +999,7 @@ ns.CommandDefinitions.RegisterMany({
         path = { "gobject", "blueprint", "member", "setcenter" },
         aliases = withGobAlias({ "gobject", "blueprint", "member", "setcenter" }),
         syntax = ".gobject blueprint member setcenter <key> [player]",
-        description = "Поставить виртуальный центр (по умолчанию — поза игрока).",
+        description = "Поставить виртуальный центр (по умолчанию - поза игрока).",
         args = {
             { name = "name", type = "string", required = true },
             { name = "mode", type = "string", required = false },
@@ -1026,7 +1026,7 @@ ns.CommandDefinitions.RegisterMany({
     },
 
     ---------------------------------------------------------------------------
-    -- Collection — custom_collection_commands.cpp
+    -- Collection - custom_collection_commands.cpp
     -- В каталог входит только GM-лист `.collection add`; `.collection` открывает
     -- окно игрока, а `.collection list|remove` в этот браузер не выносятся.
     ---------------------------------------------------------------------------
@@ -1048,7 +1048,7 @@ ns.CommandDefinitions.RegisterMany({
     },
 
     ---------------------------------------------------------------------------
-    -- WorldSettings — custom_worldsettings_commands.cpp
+    -- WorldSettings - custom_worldsettings_commands.cpp
     ---------------------------------------------------------------------------
     {
         path = { "worldsettings" },

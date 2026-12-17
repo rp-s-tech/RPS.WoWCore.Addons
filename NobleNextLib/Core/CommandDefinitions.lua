@@ -1,4 +1,4 @@
--- Core/CommandDefinitions.lua — one role-aware catalog engine, no privileged definitions.
+-- Core/CommandDefinitions.lua - one role-aware catalog engine, no privileged definitions.
 --
 --[[ Schema (каждое определение)
 {

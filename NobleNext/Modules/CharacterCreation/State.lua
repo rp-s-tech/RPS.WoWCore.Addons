@@ -503,7 +503,7 @@ function C.Confirm()
     if not R.Send("ConfirmCharacter", C.WireDraft(), C.ExpectedRevision(), requestId) then return nil end
     C.pending = { requestId = requestId, fingerprint = fingerprint }
     C.retry = nil
-    C.status = "Сохранение…"
+    C.status = "Сохранение..."
     C_Timer.After(C.CONFIRM_TIMEOUT, function()
         if C.pending and C.pending.requestId == requestId then
             C.retry = C.pending

@@ -58,6 +58,11 @@
 !/tests/fixtures/player_ux.lua
 !/tests/fixtures/quick_actions.lua
 !/tests/fixtures/retail_compat.lua
+!/tests/test_reputation_runtime.py
+!/tests/test_reputation_gm_runtime.py
+!/tests/test_reputation_server_runtime.py
+!/tests/fixtures/reputation.lua
+!/tests/fixtures/reputation_gm.lua
 !/tests/fixtures/rps_native_item_tooltip.lua
 !/tests/fixtures/shared_ux.lua
 !/tests/fixtures/staff_presentation.lua

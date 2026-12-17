@@ -92,7 +92,7 @@ end
 
 -- Локаль-независимое приведение к нижнему регистру: string.lower в клиенте
 -- сворачивает байты 0xD0/0xD1 кириллицы, поэтому повторяем приём из
--- NobleNextLib/Widgets/Button.lua — ASCII вручную, кириллица по UTF-8 байтам.
+-- NobleNextLib/Widgets/Button.lua - ASCII вручную, кириллица по UTF-8 байтам.
 local function Fold(text)
     text = Text(text)
     if text == "" then return "" end
@@ -107,8 +107,8 @@ end
 -- ---------------------------------------------------------------------------
 -- UTF-8 helpers
 -- ---------------------------------------------------------------------------
--- Байт < 0x80 открывает 1-байтный символ, 0xC0..0xDF — 2-байтный,
--- 0xE0..0xEF — 3-байтный, 0xF0..0xF7 — 4-байтный. Байты продолжения
+-- Байт < 0x80 открывает 1-байтный символ, 0xC0..0xDF - 2-байтный,
+-- 0xE0..0xEF - 3-байтный, 0xF0..0xF7 - 4-байтный. Байты продолжения
 -- (0x80..0xBF) не начинают символ и считаются одиночными.
 local function Utf8Step(byte)
     if not byte or byte < 0x80 then return 1 end
@@ -134,7 +134,7 @@ local function TruncateUtf8(text, maxChars)
         chars = chars + 1
     end
     if index > length then return text end
-    return text:sub(1, index - 1) .. "…"
+    return text:sub(1, index - 1) .. "..."
 end
 
 local function Utf8Length(text)
@@ -282,7 +282,7 @@ local function NormalizeTags(rawTags, about)
     return tags, tagSet
 end
 
--- Счётчики тегов текущего каталога: по убыванию популярности, при равенстве —
+-- Счётчики тегов текущего каталога: по убыванию популярности, при равенстве -
 -- по алфавиту, чтобы список не прыгал между запусками.
 local function BuildTagStats(rows)
     local byTag, stats = {}, {}
@@ -494,7 +494,7 @@ end
 -- ---------------------------------------------------------------------------
 local function CommandFor(kind, id)
     if kind == EMOTES then
-        return ".rps pemote " .. string.format("%d", id)
+        return (state.emoteTarget and ".rps temote " or ".rps pemote ") .. string.format("%d", id)
     end
     return (state.targetMode and ".rps taura " or ".rps paura ") .. string.format("%d", id)
 end
@@ -507,7 +507,8 @@ end
 
 local function ResetActive()
     if state.tab == EMOTES then
-        if SendSelf(".rps pemote 0") then Print("Команда: .rps pemote 0.") end
+        local cmd = CommandFor(EMOTES, 0)
+        if SendSelf(cmd) then Print("Команда: " .. cmd .. ".") end
     else
         local cmd = state.targetMode and ".rps taura clear" or ".rps paura clear"
         if SendSelf(cmd) then Print("Команда: " .. cmd .. ".") end
@@ -518,7 +519,8 @@ end
 -- Macros (CreateMacro / EditMacro)
 -- ---------------------------------------------------------------------------
 local function MacroName(kind, id)
-    local prefix = kind == EMOTES and "NN_E_" or (state.targetMode and "NN_T_" or "NN_A_")
+    local prefix = kind == EMOTES and (state.emoteTarget and "NN_TE_" or "NN_E_")
+        or (state.targetMode and "NN_T_" or "NN_A_")
     local digits = string.format("%d", id)
     local room = MACRO_NAME_LIMIT - #prefix
     if room < 1 then return prefix:sub(1, MACRO_NAME_LIMIT) end
@@ -591,7 +593,7 @@ local function CreateCatalogMacro(row)
     local characterMax = tonumber(MAX_CHARACTER_MACROS) or DEFAULT_CHARACTER_MACROS
     local accountMax = tonumber(MAX_ACCOUNT_MACROS) or DEFAULT_ACCOUNT_MACROS
     local index
-    -- Сначала персональные макросы персонажа; при заполненности — общие.
+    -- Сначала персональные макросы персонажа; при заполненности - общие.
     if UsedSlots(1, characterMax) < characterMax then
         local ok, result = pcall(CreateMacro, name, MACRO_ICON, body, true)
         if ok then index = tonumber(result) end
@@ -1030,15 +1032,24 @@ BuildUi = function(parent)
     end, "Снять все ауры или сбросить эмоцию персонажа")
     if Ui.Reset then Ui.Reset:SetPoint("TOPRIGHT", tabRow, "TOPRIGHT", 0, 0) end
 
-    Ui.TargetMode = CreateControl(tabRow, "На цель", 84, 26, function()
-        state.targetMode = not state.targetMode
+    local function UpdateTargetControls()
+        local emotes = state.tab == EMOTES
+        local active = state[emotes and "emoteTarget" or "targetMode"]
+        if Ui.TargetMode then Ui.TargetMode:SetText(emotes and "На НИП" or "На цель") end
         if Ui.TargetMode and Ui.TargetMode.SetActiveState then
-            Ui.TargetMode:SetActiveState(state.targetMode)
+            Ui.TargetMode:SetActiveState(not not active)
         end
-        if Ui.Reset and state.tab == AURAS then
-            Ui.Reset:SetText(state.targetMode and "Снять с цели" or "Снять все ауры")
+        if Ui.Reset then
+            Ui.Reset:SetText(emotes and (active and "Сбросить у НИП" or "Сбросить эмоцию")
+                or (active and "Снять с цели" or "Снять все ауры"))
         end
-    end, "Переключить применение аур: на себя (.rps paura) или на выбранную цель (.rps taura)")
+    end
+    Ui.UpdateTargetControls = UpdateTargetControls
+    Ui.TargetMode = CreateControl(tabRow, "На цель", 84, 26, function()
+        local key = state.tab == EMOTES and "emoteTarget" or "targetMode"
+        state[key] = not state[key]
+        UpdateTargetControls()
+    end, "Для ГМ. Ауры - на выбранного игрока или НИП. Эмоции - только на НИП, временно. Повторный клик вернет режим на себя.")
     if Ui.TargetMode and Ui.Reset then
         Ui.TargetMode:SetPoint("RIGHT", Ui.Reset, "LEFT", -6, 0)
     end
@@ -1155,16 +1166,7 @@ SelectTab = function(id, preserveSearch)
     if Ui.Section and Ui.Section.Title then
         Ui.Section.Title:SetText(id == AURAS and "Ауры" or "Эмоции")
     end
-    if Ui.TargetMode and Ui.TargetMode.SetShown then
-        Ui.TargetMode:SetShown(id == AURAS)
-    end
-    if Ui.Reset then
-        if id == AURAS then
-            Ui.Reset:SetText(state.targetMode and "Снять с цели" or "Снять все ауры")
-        else
-            Ui.Reset:SetText("Сбросить эмоцию")
-        end
-    end
+    if Ui.UpdateTargetControls then Ui.UpdateTargetControls() end
     LoadData(false)
     Refresh()
 end

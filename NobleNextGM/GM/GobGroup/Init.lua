@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- GM/GobGroup/Init.lua — bootstrap панели soft spatial GO groups
+-- GM/GobGroup/Init.lua - bootstrap панели soft spatial GO groups
 
 local _, ns = ...
 

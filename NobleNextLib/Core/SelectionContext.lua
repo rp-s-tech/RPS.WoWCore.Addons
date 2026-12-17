@@ -1,4 +1,4 @@
--- Core/SelectionContext.lua — текущий GO/NPC + кольцевая история для chat/UI
+-- Core/SelectionContext.lua - текущий GO/NPC + кольцевая история для chat/UI
 
 local ns = LibStub("NobleNextLib-1.0").Runtime
 
@@ -132,7 +132,7 @@ end
 function Ctx.SetNpc(guid, entry, name)
     guid = PositiveId(guid)
     if not guid then
-        -- entry-only select (lookup) — keep soft entry context without guid
+        -- entry-only select (lookup) - keep soft entry context without guid
         entry = PositiveId(entry)
         if not entry then
             state.npc = nil

@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- GM/ChatActions/Init.lua — единый CHAT_MSG_SYSTEM filter + SetItemRef dispatcher
+-- GM/ChatActions/Init.lua - единый CHAT_MSG_SYSTEM filter + SetItemRef dispatcher
 
 local _, ns = ...
 

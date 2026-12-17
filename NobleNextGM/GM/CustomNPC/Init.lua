@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- GM/CustomNPC/Init.lua — picker-first интерфейс для .customnpc/.cnpc
+-- GM/CustomNPC/Init.lua - picker-first интерфейс для .customnpc/.cnpc
 
 local _, ns = ...
 local NNL = LibStub("NobleNextLib-1.0")
@@ -204,7 +204,7 @@ local function InitCustomNpcModule(parent)
     local RefreshFaceHeader, LoadFaceCatalog, RequestFaceOptions, UpdateGearGate
 
     local function ModelLabel(model)
-        return string.format("Образ %d — %s", tonumber(model.variation) or 1,
+        return string.format("Образ %d - %s", tonumber(model.variation) or 1,
             model.isOutfit and "настраиваемая внешность" or "готовая модель")
     end
 
@@ -236,7 +236,7 @@ local function InitCustomNpcModule(parent)
         local models = tonumber(State.modelCount) or 1
         if State.key then
             f.ContextText:SetText(string.format("%s | образ %d из %d | ID %s%s",
-                name, State.variation or 1, models, entry, State.detailReady and "" or " | загрузка…"))
+                name, State.variation or 1, models, entry, State.detailReady and "" or " | загрузка..."))
         else
             f.ContextText:SetText("Выберите НИПа в каталоге или создайте нового.")
         end
@@ -306,7 +306,7 @@ local function InitCustomNpcModule(parent)
         if name and name ~= "" and not name:match("^Choice%s+%d+$") then return name end
         if not choice then return "Настройка" end
         local ordinal = localRow and tonumber(localRow.order_index)
-        return (State.faceOptionName or "Вариант") .. " — вариант "
+        return (State.faceOptionName or "Вариант") .. " - вариант "
             .. tostring(ordinal and ordinal + 1 or row.index or row.choiceId or "")
     end
 
@@ -488,7 +488,7 @@ local function InitCustomNpcModule(parent)
         if not hasKey then
             gateText = "Выберите NPC в «Каталог»."
         elseif not State.detailReady then
-            gateText = "Дождитесь загрузки вида с сервера…"
+            gateText = "Дождитесь загрузки вида с сервера..."
         elseif not State.isOutfit then
             gateText = "У готовой модели нельзя изменить лицо. Добавьте образ персонажа или цели во вкладке «Образы»."
         end
@@ -541,7 +541,7 @@ local function InitCustomNpcModule(parent)
         State.detailRequest = (State.detailRequest or 0) + 1
         SetLookApplyEnabled(false, "Дождитесь загрузки вида с сервера.")
         for _, btn in ipairs(ModelButtons) do btn:SetEnabled(false) end
-        ClearFaceBrowser("Загрузка вида…")
+        ClearFaceBrowser("Загрузка вида...")
         UpdateContext()
         UpdateFaceGate()
         -- UpdateFaceGate clears selection while detailReady=false; restore after soft SetFace refresh.
@@ -587,7 +587,7 @@ local function InitCustomNpcModule(parent)
         end
         if f.ModelEmpty then
             f.ModelEmpty:SetShown(#State.models == 0)
-            f.ModelEmpty:SetText(State.key and "Загрузка образов…" or "Сначала выберите НИПа.")
+            f.ModelEmpty:SetText(State.key and "Загрузка образов..." or "Сначала выберите НИПа.")
         end
         for _, btn in ipairs(ModelButtons) do
             btn:SetEnabled(State.key ~= nil and State.detailReady and State.canEdit and not State.modelPending and not State.facePending and not State.editorPending)
@@ -625,7 +625,7 @@ local function InitCustomNpcModule(parent)
         State.faceSerial = State.faceSerial + 1
         State.faceOptionsRequest = State.faceSerial
         if f.FaceHeader then
-            f.FaceHeader:SetText(string.format("Вид %d — загрузка опций…", State.variation or 1))
+            f.FaceHeader:SetText(string.format("Вид %d - загрузка опций...", State.variation or 1))
         end
         ArmFaceReadTimeout("faceOptionsRequest", State.faceOptionsRequest)
         return AioCall("GetFaceOptions", key, State.variation or 1, State.faceOptionsRequest)
@@ -794,7 +794,7 @@ local function InitCustomNpcModule(parent)
             State.refreshModelDetail = false
             SetLookApplyEnabled(false, "Дождитесь загрузки образа с сервера.")
             State.modelCount = tonumber(row.models) or 1
-            ClearFaceBrowser("Загрузка…")
+            ClearFaceBrowser("Загрузка...")
             State.models = {}
             if f.ModelList then f.ModelList:SetRows({}) end
         end
@@ -803,7 +803,7 @@ local function InitCustomNpcModule(parent)
         if f.NpcList then
             f.NpcList:Refresh()
         end
-        SetStatus(true, "Загрузка вида " .. tostring(row.key) .. "…")
+        SetStatus(true, "Загрузка вида " .. tostring(row.key) .. "...")
         if not detailIncoming then RequestNpcDetail(State.key, State.variation) end
     end
 
@@ -831,7 +831,7 @@ local function InitCustomNpcModule(parent)
         State.modelRequest = State.modelRequest + 1
         local request, key = State.modelRequest, State.key
         UpdateModelsVisibility()
-        SetStatus(nil, method == "RemoveModel" and "Удаление образа…" or "Создание нового образа…")
+        SetStatus(nil, method == "RemoveModel" and "Удаление образа..." or "Создание нового образа...")
         local sent
         if method == "CopyModel" or method == "RemoveModel" then
             sent = AioCall(method, State.key, State.variation, request)
@@ -879,7 +879,7 @@ local function InitCustomNpcModule(parent)
         State.editorPending = request
         State.detailRequest = (State.detailRequest or 0) + 1
         UpdateModelsVisibility()
-        SetStatus(nil, "Выполнение действия на сервере…")
+        SetStatus(nil, "Выполнение действия на сервере...")
         if not AioCall(method, key, request.variation, request.requestId, operation, ...) then
             State.editorPending = nil
             UpdateModelsVisibility()
@@ -897,7 +897,7 @@ local function InitCustomNpcModule(parent)
     local function RefreshList()
         State.listLoading = true
         if f.CatalogEmpty then
-            f.CatalogEmpty:SetText("Загрузка каталога…")
+            f.CatalogEmpty:SetText("Загрузка каталога...")
             f.CatalogEmpty:SetShown(#State.rows == 0)
         end
         if f.PreviousPage then f.PreviousPage:SetEnabled(false) end
@@ -1126,13 +1126,13 @@ local function InitCustomNpcModule(parent)
         end
         if f.FaceModeHint then
             f.FaceModeHint:SetText(State.faceCatalogError or (State.facePreview and "Предпросмотр условий. Для изменения вариантов примените расу и пол."
-                or (State.facePending and "Применение варианта…"
-                or (State.faceLoading and "Загрузка вариантов…"
+                or (State.facePending and "Применение варианта..."
+                or (State.faceLoading and "Загрузка вариантов..."
                 or (State.faceUsesIds and "Сначала выберите цвет кожи. Показаны доступные варианты с исходными ID DB2."
                 or "Совместимый режим: номера сервера, а не ID DB2. Обновите сервер для выбора по ID.")))))
         end
         if f.FacePageText then
-            f.FacePageText:SetText(string.format("Варианты: %d–%d из %d", State.faceChoiceTotal > 0 and State.faceChoiceOffset + 1 or 0,
+            f.FacePageText:SetText(string.format("Варианты: %d-%d из %d", State.faceChoiceTotal > 0 and State.faceChoiceOffset + 1 or 0,
                     State.faceChoiceOffset + #State.faceChoices, State.faceChoiceTotal))
         end
         local pageEnabled = State.faceUsesIds and not State.faceLoading and not State.facePending
@@ -1274,7 +1274,7 @@ local function InitCustomNpcModule(parent)
     _G.NobleNextCustomNpc.OnModelChanged = function(payload)
         if State.closed or not State.modelPending or type(payload) ~= "table"
             or payload.requestId ~= State.modelRequest or tostring(payload.key) ~= tostring(State.key) then return end
-        ClearFaceBrowser("Загрузка образа…")
+        ClearFaceBrowser("Загрузка образа...")
         State.modelPending = false
         State.refreshModelDetail = false
         State.models = payload.models or {}
@@ -1460,7 +1460,7 @@ local function InitCustomNpcModule(parent)
         State.listOffset = 0
         State.showAll = false
         CreateBtn:SetEnabled(false)
-        SetStatus(nil, "Создание НИПа…")
+        SetStatus(nil, "Создание НИПа...")
         local sent
         if State.createMode == "blank" then
             sent = AioCall("CreateBlank", displayName, subName)
@@ -1954,7 +1954,7 @@ local function InitCustomNpcModule(parent)
             local current = State.faceUsesIds and State.faceCurrentChoiceId or State.faceCurrentChoiceIndex
             if current == choice then SetStatus(nil, "Этот вариант уже выбран.");return end
             State.faceLoading = true
-            SetStatus(nil, "Применение варианта…")
+            SetStatus(nil, "Применение варианта...")
             if State.faceUsesIds then
                 State.faceSerial = State.faceSerial + 1
                 local request = State.faceSerial
@@ -2115,7 +2115,7 @@ local function InitCustomNpcModule(parent)
     LookApplyButtons[#LookApplyButtons + 1] = DisplayBtn
     LookApplyButtons[#LookApplyButtons + 1] = ScaleBtn
     OutfitApplyButtons = {RaceApply, GenderApply, FaceBtn, GuildBtn}
-    SetLookApplyEnabled(false, "Сначала выберите NPC — вид загрузится с сервера.")
+    SetLookApplyEnabled(false, "Сначала выберите NPC - вид загрузится с сервера.")
 
     ------------------------------------------------------------------
     -- Tab: Gear
@@ -2170,7 +2170,7 @@ local function InitCustomNpcModule(parent)
     f.ItemSourceHint:SetPoint("TOPLEFT", Gear, "TOPLEFT", 12, -64)
     f.ItemSourceHint:SetPoint("TOPRIGHT", Gear, "TOPRIGHT", -12, -64)
     f.ItemSourceHint:SetJustifyH("LEFT")
-    f.ItemSourceHint:SetText("Источник — видимые предметы вашего персонажа в соответствующих слотах.")
+    f.ItemSourceHint:SetText("Источник - видимые предметы вашего персонажа в соответствующих слотах.")
     f.ItemBox:SetScript("OnReceiveDrag", function(self)
         local cursorType, itemId = GetCursorInfo()
         if cursorType == "item" and itemId then

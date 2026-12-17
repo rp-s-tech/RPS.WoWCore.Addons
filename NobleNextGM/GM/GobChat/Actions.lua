@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- GM/GobChat/Actions.lua — thin re-export (логика в GM/ChatActions/Kinds/*)
+-- GM/GobChat/Actions.lua - thin re-export (логика в GM/ChatActions/Kinds/*)
 
 local _, ns = ...
 

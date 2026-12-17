@@ -36,6 +36,7 @@ GM/POI/MapPins.lua
 GM/POI/Editor.lua
 GM/POI/Init.lua
 GM/Waypoints/Init.lua
+GM/Reputation/Init.lua
 GM/Tele/Init.lua
 GM/GobMover/ObjectSearch.lua
 GM/GobMover/Init.lua

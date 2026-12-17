@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- GM/GobGroup/Packets.lua — разбор chunked NN_GOBGROUP (без CHAT_MSG_SYSTEM)
+-- GM/GobGroup/Packets.lua - разбор chunked NN_GOBGROUP (без CHAT_MSG_SYSTEM)
 
 local _, ns = ...
 

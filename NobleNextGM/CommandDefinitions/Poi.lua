@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- CommandDefinitions/Poi.lua — каталог `.poi` (custom_poi_commands.cpp)
+-- CommandDefinitions/Poi.lua - каталог `.poi` (custom_poi_commands.cpp)
 -- + алиас `.poilist` -> `.poi list` (custom_nn_commands.cpp).
 
 local _, ns = ...
@@ -159,7 +159,7 @@ ns.CommandDefinitions.RegisterMany({
         path = { "poi", "set", "type" },
         serverPath = "poi set type",
         syntax = ".poi set type <id> <type>",
-        description = "Установить тип POI (1–4).",
+        description = "Установить тип POI (1-4).",
         args = {
             { name = "id", type = "number", required = true },
             { name = "type", type = "number", required = true },
@@ -189,7 +189,7 @@ ns.CommandDefinitions.RegisterMany({
         path = { "poi", "set", "color" },
         serverPath = "poi set color",
         syntax = ".poi set color <id> <color>",
-        description = "Установить цвет POI (0–6: ничей/Альянс/Орда/нейтрал/общественное/другое/сюжет).",
+        description = "Установить цвет POI (0-6: ничей/Альянс/Орда/нейтрал/общественное/другое/сюжет).",
         args = {
             { name = "id", type = "number", required = true },
             { name = "color", type = "number", required = true },
@@ -228,7 +228,7 @@ ns.CommandDefinitions.RegisterMany({
         path = { "poi", "set", "owner", "player" },
         serverPath = "poi set owner player",
         syntax = ".poi set owner player <id> [playerName]",
-        description = "Назначить владельцем игрока (без имени — текущий / self).",
+        description = "Назначить владельцем игрока (без имени - текущий / self).",
         args = {
             { name = "id", type = "number", required = true },
             { name = "playerName", type = "string", required = false },

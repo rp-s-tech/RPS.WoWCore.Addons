@@ -78,10 +78,16 @@ def lua(value):
     return str(value)
 
 
+DISPLAY_FIELDS = ("name", "option_name", "section_name", "category_name", "race_name", "race_name_female")
+DISPLAY_PUNCTUATION = str.maketrans({"–": "-", "—": "-", "…": "...", "·": "/"})
+
+
 def lua_row(row):
     fields = []
     for key, value in row.items():
         if value != "":
+            if key in DISPLAY_FIELDS:
+                value = value.translate(DISPLAY_PUNCTUATION)
             value = value if key in TEXT_FIELDS else int(value)
             fields.append(f"{key} = {lua(value)}")
     return "{ " + ", ".join(fields) + " }"

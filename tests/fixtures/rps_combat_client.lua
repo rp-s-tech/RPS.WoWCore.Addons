@@ -286,7 +286,7 @@ function cases.resources()
     local fHp=assert(R.GetBarOverlay(FocusFrame.healthbar))
     assert(pHp.value==7 and pMp.maximum==10)
     -- Pending target data is "loading", never a fake "0 / 0" resource.
-    assert(tHp.TextString.text=="ОЗ: …" and tMp.TextString.text=="ОЭ: …" and tHp.value==0)
+    assert(tHp.TextString.text=="ОЗ: ..." and tMp.TextString.text=="ОЭ: ..." and tHp.value==0)
     assert(TargetFrameHealthBar.TextString.alpha==0 and TargetFrameHealthBar.LeftText.alpha==0
         and TargetFrameHealthBar.RightText.alpha==0) -- loading never shows native numbers (D24)
     assert(PlayerFrameHealthBar.lockValues==nil and TargetFrameHealthBar.lockValues==nil)
@@ -325,7 +325,7 @@ function cases.resources()
     assert(tHp.value==R.profile.curHealth and fHp.value==R.profile.curHealth)
     UnitGUID=selfGuid
     guid="Creature-0-1-0-1-100-000000002B"
-    R.UpdateResourceBars(); assert(tHp.value==0 and tHp.TextString.text=="ОЗ: …")
+    R.UpdateResourceBars(); assert(tHp.value==0 and tHp.TextString.text=="ОЗ: ...")
     assert(fHp.value==4) -- keep the confirmed snapshot of the focused GUID
     focusGuid="Creature-0-1-0-1-100-000000002C"
     R.UpdateResourceBars(); assert(fHp.value==0)
@@ -386,15 +386,15 @@ function cases.resources()
     -- D24: a target without an RP profile shows a full grey overlay without native numbers.
     H.SyncTarget(nil,{guid=guid,inSystem=false,isPlayer=false,name="Воин из племени Ледяной Секиры"})
     assert(R.GetUnitDisplayState("target")=="none")
-    assert(tHp.shown and tHp.value==1 and tHp.maximum==1 and tHp.TextString.text=="ОЗ: — (нет профиля)")
-    assert(tMp.shown and tMp.TextString.text=="ОЭ: —")
+    assert(tHp.shown and tHp.value==1 and tHp.maximum==1 and tHp.TextString.text=="ОЗ: - (нет профиля)")
+    assert(tMp.shown and tMp.TextString.text=="ОЭ: -")
     assert(TargetFrameHealthBar.TextString.alpha==0 and TargetFrameHealthBar.LeftText.alpha==0
         and TargetFrameHealthBar.RightText.alpha==0 and TargetFrameManaBar.TextString.alpha==0)
     TargetFrame:Update(); TargetFrameHealthBar:UpdateTextString()
     assert(TargetFrameHealthBar.TextString.alpha==0 and TargetFrameHealthBar.value==nil)
     H.SyncTarget(nil,{inSystem=true,isPlayer=false,guidLow="42",curHealth=4,maxHealth=8,curEnergy=0,maxEnergy=0})
     assert(tHp.TextString.text=="ОЗ: 4 / 8")
-    -- Raid member without a profile: grey overlay, "ОЗ: —" in statusText.
+    -- Raid member without a profile: grey overlay, "ОЗ: -" in statusText.
     H.SyncUnitBatch(nil,{["Player-1-00000009"]={guid="Player-1-00000009",state="none",inSystem=false,isPlayer=true}})
     UnitGUID=function(unit)
         if unit=="raid1" then return "Player-1-00000009" end
@@ -403,7 +403,7 @@ function cases.resources()
     end
     R.UpdateCompactRaidFrame(raidFrame)
     local raidHp=R.GetBarOverlay(raidFrame.healthBar)
-    assert(raidHp.shown and raidHp.value==1 and raidFrame.statusText.text=="ОЗ: —")
+    assert(raidHp.shown and raidHp.value==1 and raidFrame.statusText.text=="ОЗ: -")
     assert(raidFrame.healthBar.TextString.alpha==0 and raidFrame.powerBar.TextString.alpha==0)
     assert(raidFrame.healthBar.value==nil)
     -- Tooltip health bar follows the cached snapshot and refreshes when a newer one arrives.
@@ -421,7 +421,7 @@ function cases.resources()
     assert(tipOv.value==9 and tipOv.bonus.value==0 and tipOv.TextString.text=="9 / 15")
     GameTooltip.scripts.OnTooltipCleared(GameTooltip)
     assert(not tipOv.shown)
-    -- D24: negative answers keep the overlay ("ОЗ: …" for unknown, grey "ОЗ: —" for none).
+    -- D24: negative answers keep the overlay ("ОЗ: ..." for unknown, grey "ОЗ: -" for none).
     local plateGuid="Creature-0-1-0-1-200-0000000077"
     local mouseoverGuid=plateGuid
     UnitGUID=function(unit)
@@ -433,18 +433,18 @@ function cases.resources()
     function GameTooltip:AddLine(text) lines[#lines+1]=text end
     H.SyncUnitBatch(nil,{[plateGuid]={guid=plateGuid,state="unknown",inSystem=false}})
     assert(R.GetUnitDisplayState("nameplate1")=="unknown")
-    assert(plateOv.shown and plateOv.value==0 and plateOv.TextString.text=="ОЗ: …")
+    assert(plateOv.shown and plateOv.value==0 and plateOv.TextString.text=="ОЗ: ...")
     assert(plateBar.TextString.alpha==0 and plateBar.value==nil)
     tooltipPostCall(GameTooltip)
-    assert(tipOv.shown and tipOv.TextString.text=="ОЗ: …" and tipBar.TextString.alpha==0)
+    assert(tipOv.shown and tipOv.TextString.text=="ОЗ: ..." and tipBar.TextString.alpha==0)
     assert(lines[#lines]=="Данные недоступны")
     H.SyncUnit(nil,{guid=plateGuid,inSystem=false,name="Крестьянин"})
     assert(R.GetUnitDisplayState("nameplate1")=="none")
-    assert(plateOv.shown and plateOv.value==1 and plateOv.TextString.text=="ОЗ: —" and plateBar.TextString.alpha==0)
+    assert(plateOv.shown and plateOv.value==1 and plateOv.TextString.text=="ОЗ: -" and plateBar.TextString.alpha==0)
     plateBar:UpdateTextString(); assert(plateBar.TextString.alpha==0)
     tooltipPostCall(GameTooltip)
     assert(lines[#lines]=="Нет профиля")
-    assert(tipOv.shown and tipOv.value==1 and tipOv.TextString.text=="ОЗ: —" and tipBar.TextString.alpha==0)
+    assert(tipOv.shown and tipOv.value==1 and tipOv.TextString.text=="ОЗ: -" and tipBar.TextString.alpha==0)
     assert(tipBar.value==nil)
     H.SyncUnit(nil,{guid=plateGuid,inSystem=true,curHealth=5,maxHealth=15,curEnergy=0,maxEnergy=0})
     assert(plateOv.shown and plateOv.value==5 and plateBar.TextString.alpha==0)
@@ -458,10 +458,10 @@ function cases.resources()
     unitEvents.scripts.OnEvent(unitEvents,"NAME_PLATE_UNIT_REMOVED","nameplate1")
     assert(R.LookupUnitByGuid(plateGuid)==nil and not plateOv.shown and plateBar.TextString.alpha==1)
     assert(R.GetUnitDisplayState("nameplate1")=="loading")
-    -- A plate that appears without an answer shows "ОЗ: …", requests its GUID and updates on reply.
+    -- A plate that appears without an answer shows "ОЗ: ...", requests its GUID and updates on reply.
     local sentBefore=#calls
     R.UpdateNamePlate("nameplate1")
-    assert(plateOv.shown and plateOv.TextString.text=="ОЗ: …" and plateBar.TextString.alpha==0 and plateBar.value==nil)
+    assert(plateOv.shown and plateOv.TextString.text=="ОЗ: ..." and plateBar.TextString.alpha==0 and plateBar.value==nil)
     local i=1
     while delayed[i] and i<50 do delayed[i](); i=i+1 end
     local requested=false
@@ -472,7 +472,7 @@ function cases.resources()
     end
     assert(requested)
     H.SyncUnitBatch(nil,{[plateGuid]={guid=plateGuid,state="none",inSystem=false}})
-    assert(plateOv.shown and plateOv.TextString.text=="ОЗ: —")
+    assert(plateOv.shown and plateOv.TextString.text=="ОЗ: -")
     GameTooltip.scripts.OnTooltipCleared(GameTooltip)
     GameTooltip=plainTooltip
     UnitGUID=originalGuid; UnitExists=nil; C_NamePlate=nil
@@ -615,7 +615,7 @@ function cases.sheet_states()
     assert(R.sheet.rows[3].Value.text:find("7 / 15",1,true))
     R.profile,R.selfState=nil,"loading"
     assert(not R.RenderSheet(parent) and not R.sheet.shown)
-    assert(R.SelfStateText()=="Ожидание данных сервера…")
+    assert(R.SelfStateText()=="Ожидание данных сервера...")
     H.Error(nil,{code="profile_unavailable"})
     assert(R.SelfStateText()=="Нет профиля.")
 end

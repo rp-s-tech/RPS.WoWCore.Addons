@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- CommandDefinitions/WeatherTime.lua — NobleNext `.weather` / `.daytime` / `.setgrouptime`
+-- CommandDefinitions/WeatherTime.lua - NobleNext `.weather` / `.daytime` / `.setgrouptime`
 -- Источник: Custom/NobleNext/Weather + Time (custom_weather_commands / custom_daytime_commands).
 
 local _, ns = ...
@@ -15,7 +15,7 @@ ns.CommandDefinitions.RegisterMany({
         path = { "weather" },
         serverPath = "weather",
         syntax = ".weather <id|cancel> [strength 0-10] [player]",
-        description = "Локальная погода: 1 солнце, 2 дождь, 3 снег, 4 буря; cancel — сброс. Без цели и в группе — всей группе.",
+        description = "Локальная погода: 1 солнце, 2 дождь, 3 снег, 4 буря; cancel - сброс. Без цели и в группе - всей группе.",
         args = {
             { name = "idOrCancel", type = "string", required = false },
             { name = "strength", type = "number", required = false },
@@ -31,7 +31,7 @@ ns.CommandDefinitions.RegisterMany({
         path = { "daytime" },
         serverPath = "daytime",
         syntax = ".daytime [id|server]",
-        description = "Клиентское время суток для себя: 1–6 пресеты (раннее утро…ночь), server — серверное время. Без аргумента — справка.",
+        description = "Клиентское время суток для себя: 1-6 пресеты (раннее утро...ночь), server - серверное время. Без аргумента - справка.",
         args = {
             { name = "preset", type = "string", required = false },
         },
@@ -45,7 +45,7 @@ ns.CommandDefinitions.RegisterMany({
         path = { "setgrouptime" },
         serverPath = "setgrouptime",
         syntax = ".setgrouptime [id|server]",
-        description = "Клиентское время суток для группы (и себя): 1–6 пресеты, server — сброс. Без аргумента — справка.",
+        description = "Клиентское время суток для группы (и себя): 1-6 пресеты, server - сброс. Без аргумента - справка.",
         args = {
             { name = "preset", type = "string", required = false },
         },

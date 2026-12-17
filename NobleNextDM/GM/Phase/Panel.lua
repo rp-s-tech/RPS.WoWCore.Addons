@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextDM private extension namespace.
--- GM/Phase/Panel.lua — Codex logical RP World Maps без C_Epsilon.
+-- GM/Phase/Panel.lua - Codex logical RP World Maps без C_Epsilon.
 
 local _, ns = ...
 
@@ -605,7 +605,7 @@ function Panel.PrintSelectedLink()
     local info = string.format(".rps phase info %s", selectedId)
     chatAddMessage("|cffaaaaaaПоделиться:|r " .. share .. "  |  " .. info)
     if ns.Util.InsertTextIntoChat(share) then
-        setStatus("Команда подготовлена в строке чата; отправка — вручную.")
+        setStatus("Команда подготовлена в строке чата; отправка - вручную.")
     else
         setStatus("Ссылка добавлена в журнал. Строка ввода чата сейчас недоступна.", true)
     end
@@ -1004,7 +1004,7 @@ local function ensureMembersDialog()
     MembersDlg.hint:SetPoint("RIGHT", f, "RIGHT", -4, 0)
     MembersDlg.hint:SetJustifyH("LEFT")
     MembersDlg.hint:SetWordWrap(true)
-    MembersDlg.hint:SetText("Выберите участника в списке или введите имя персонажа. Управляющий назначает гостей и редакторов; владелец — также управляющих.")
+    MembersDlg.hint:SetText("Выберите участника в списке или введите имя персонажа. Управляющий назначает гостей и редакторов; владелец - также управляющих.")
     local membersLabel = ns.CreateNGLabel(f, "Участники:")
     membersLabel:SetPoint("TOPLEFT", MembersDlg.hint, "BOTTOMLEFT", 0, -8)
     local listHost = CreateFrame("Frame", nil, f)

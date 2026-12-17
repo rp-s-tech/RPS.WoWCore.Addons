@@ -58,7 +58,7 @@ local function Build(parent)
     saveBox:SetPoint("TOPLEFT", valuesBox, "BOTTOMLEFT", 0, -8)
     saveBox:SetPoint("TOPRIGHT", valuesBox, "BOTTOMRIGHT", 0, -8)
     saveBox:SetHeight(96)
-    local status = ns.CreateNGLabel(itemBox, "Выберите игрока целью; без цели — ваши предметы.")
+    local status = ns.CreateNGLabel(itemBox, "Выберите игрока целью; без цели - ваши предметы.")
     status:SetPoint("TOPLEFT", itemBox, "TOPLEFT", 14, -34)
     local modifierHint = "Укажите бонус, например +2 или -1. Значение 0 убирает бонус с предмета."
     local hint = ns.CreateNGLabel(valuesBox, modifierHint)
@@ -347,12 +347,12 @@ local function Build(parent)
         waiting = true
         for _, field in ipairs(fields) do field.box:ClearFocus() end
         UpdateControls(item)
-        status:SetText("Сохранение… Повторное нажатие проверит тот же запрос.")
+        status:SetText("Сохранение... Повторное нажатие проверит тот же запрос.")
         R.Send("DmItemProperties", unpack(pending.args))
     end)
     refresh:SetScript("OnClick", function()
         if waiting then status:SetText("Дождитесь сохранения или повторите его тем же запросом."); return end
-        pending, dirty = nil, false; status:SetText("Обновление предметов…"); Request()
+        pending, dirty = nil, false; status:SetText("Обновление предметов..."); Request()
     end)
     ns.Subscribe("RPS_TARGET_CHANGED", "rps_dm_items", function()
         if (Target() or PlayerGuid()) == expectedTarget then return end

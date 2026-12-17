@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- GM/ChatActions/Kinds/Item.lua — кнопки additem в system chat
+-- GM/ChatActions/Kinds/Item.lua - кнопки additem в system chat
 
 local _, ns = ...
 

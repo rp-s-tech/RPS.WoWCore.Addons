@@ -1,6 +1,6 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- CommandDefinitions/Waypoints.lua — vanilla `.wp *` (cs_wp.cpp) + NobleNext runtime waypoints
--- NobleNext: Custom/NobleNext/Waypoints/custom_waypoints_commands.cpp (wpmove/wpwalk/…).
+-- CommandDefinitions/Waypoints.lua - vanilla `.wp *` (cs_wp.cpp) + NobleNext runtime waypoints
+-- NobleNext: Custom/NobleNext/Waypoints/custom_waypoints_commands.cpp (wpmove/wpwalk/...).
 
 local _, ns = ...
 
@@ -67,7 +67,7 @@ ns.CommandDefinitions.RegisterMany({
         path = { "wp", "modify" },
         serverPath = "wp modify",
         syntax = ".wp modify <del|move>",
-        description = "Изменить выделенный visual waypoint: del — удалить ноду, move — перенести к игроку.",
+        description = "Изменить выделенный visual waypoint: del - удалить ноду, move - перенести к игроку.",
         args = {
             { name = "action", type = "choice", required = true, choices = { "del", "move" } },
         },
@@ -252,7 +252,7 @@ ns.CommandDefinitions.RegisterMany({
         path = { "npcsetstate" },
         serverPath = "npcsetstate",
         syntax = ".npcsetstate <standState>",
-        description = "NobleNext: установить стойку (stand state) выделенного NPC.",
+        description = "Задать положение тела НИП (0-9). Для сохранения используйте .rps npcsave.",
         args = {
             { name = "standState", type = "number", required = true },
         },

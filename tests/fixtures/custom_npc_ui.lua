@@ -452,7 +452,7 @@ function cases.face_swatches()
         {index=2,choiceId=2,name="Choice 2",available=true,swatch0=0xFF000000,swatch1=0xFFFFFFFF},
         {index=3,choiceId=3,name="Choice 3",available=true,swatch0=0}})
     local first,black,empty=table.unpack(f.FaceChoiceList.rendered)
-    assert(first.fs.text:find("Цвет кожи — вариант 1",1,true) and not first.fs.text:find("Choice",1,true))
+    assert(first.fs.text:find("Цвет кожи - вариант 1",1,true) and not first.fs.text:find("Choice",1,true))
     assert(first.sub.text:find("#E6C09E",1,true) and first.swatches[1].color[1]==230/255)
     assert(black.swatches[1].color[1]==0 and black.swatches[1].shown and black.swatches[2].shown,"opaque black and second color must survive")
     assert(not empty.swatchBorder.shown and not empty.swatches[1].shown,"no swatch must not invent a color")

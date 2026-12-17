@@ -1,5 +1,5 @@
 -- Loaded through the NobleNextGM private extension namespace.
--- CommandDefinitions/List.lua — каталог `.list *` (cs_list.cpp)
+-- CommandDefinitions/List.lua - каталог `.list *` (cs_list.cpp)
 -- Wave: creature / object / item (+ auras). Кормят те же chat-кнопки, что near/lookup.
 
 local _, ns = ...

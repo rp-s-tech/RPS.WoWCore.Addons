@@ -226,11 +226,11 @@ create = function()
         GameTooltip:AddLine("NobleNext", 1, 0.82, 0)
         if Launcher:IsEditMode() then
             GameTooltip:AddLine("Перетащите значок; нажмите для настройки", 1, 1, 1)
-            GameTooltip:AddLine("Сохранение и отмена — в режиме редактирования WoW.", 0.8, 0.8, 0.8)
+            GameTooltip:AddLine("Сохранение и отмена - в режиме редактирования WoW.", 0.8, 0.8, 0.8)
         else
-            GameTooltip:AddLine("ЛКМ — выбранные быстрые действия", 1, 1, 1)
-            GameTooltip:AddLine("ПКМ — открыть NobleNext", 0.8, 0.8, 0.8)
-            GameTooltip:AddLine("Shift + ПКМ — все действия и настройки", 0.8, 0.8, 0.8)
+            GameTooltip:AddLine("ЛКМ - выбранные быстрые действия", 1, 1, 1)
+            GameTooltip:AddLine("ПКМ - открыть NobleNext", 0.8, 0.8, 0.8)
+            GameTooltip:AddLine("Shift + ПКМ - все действия и настройки", 0.8, 0.8, 0.8)
         end
         GameTooltip:Show()
     end)

@@ -58,7 +58,7 @@ local function setStatus(value)
 end
 
 local function resultStatus()
-    statusText = #rows > 0 and string.format("Найдено: %d. Страница %d/%d. Результаты: %d–%d.", #rows, page,
+    statusText = #rows > 0 and string.format("Найдено: %d. Страница %d/%d. Результаты: %d-%d.", #rows, page,
         math.max(1, math.ceil(#rows / PAGE_SIZE)), #rows > 0 and (page - 1) * PAGE_SIZE + 1 or 0,
         math.min(page * PAGE_SIZE, #rows)) or "Объекты не найдены. Уточните слова запроса."
     if notice ~= "" then statusText = statusText .. "\n" .. notice end

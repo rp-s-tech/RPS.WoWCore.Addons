@@ -1,5 +1,5 @@
 -- DM phase catalog; server owner/capability/RBAC checks remain authoritative.
--- CommandDefinitions/RpPhase.lua — `.rps phase` (alias `.rps phase`); BIGINT IDs как строки.
+-- CommandDefinitions/RpPhase.lua - `.rps phase` (alias `.rps phase`); BIGINT IDs как строки.
 
 local _, ns = ...
 
@@ -28,7 +28,7 @@ ns.CommandDefinitions.RegisterMany({
     {
         path = { "rps", "phase", "list" },
         syntax = ".rps phase list [my|--all-phases]",
-        description = "Список доступных RP phases; my = свои (owner/member, включая archive); RBAC 3045 — все.",
+        description = "Список доступных RP phases; my = свои (owner/member, включая archive); RBAC 3045 - все.",
         args = {
             { name = "scope", type = "literal", required = false, choices = { "my", "--all-phases" } },
         },
@@ -155,7 +155,7 @@ ns.CommandDefinitions.RegisterMany({
     {
         path = { "rps", "phase", "set", "role" },
         syntax = ".rps phase set role <phase-id> <character> viewer|editor|manager",
-        description = "Membership role: Manager выдаёт viewer/editor; manager — только Owner/staff.",
+        description = "Membership role: Manager выдаёт viewer/editor; manager - только Owner/staff.",
         args = {
             phaseId,
             { name = "character", type = "string", required = true },
