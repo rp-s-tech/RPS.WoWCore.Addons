@@ -7,6 +7,7 @@
 !/tests/test_addon_access_runtime.py
 !/tests/test_addon_libraries_runtime.py
 !/tests/test_api_compat_12_1_5.py
+!/tests/test_appearance_ui_runtime.py
 !/tests/test_aura_emote_runtime.py
 !/tests/test_chat_typing_runtime.py
 !/tests/test_camera_actioncam_runtime.py
@@ -16,6 +17,7 @@
 !/tests/test_custom_npc_runtime.py
 !/tests/test_dm_ux_runtime.py
 !/tests/test_extension_packaging.py
+!/tests/test_flyout_active_runtime.py
 !/tests/test_gm_ux_runtime.py
 !/tests/test_launcher_edit_mode_runtime.py
 !/tests/test_master_ux_runtime.py
@@ -34,6 +36,7 @@
 !/tests/test_runtime_registrations.py
 !/tests/test_shared_ux_runtime.py
 !/tests/test_staff_presentation_runtime.py
+!/tests/test_talent_alerts_runtime.py
 !/tests/test_ucm_integration_runtime.py
 !/tests/test_ui_controls_runtime.py
 !/tests/fixtures/

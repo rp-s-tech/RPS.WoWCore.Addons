@@ -92,7 +92,7 @@ local state = {
     effects = {},
 }
 
-local Ui = {}
+local Ui = { morphDrafts = { self = {}, target = {} } }
 
 -- F собирает функции модуля: так они не занимают top-level `local`, но при
 -- этом остаются публичными через ns.Appearance.
@@ -485,11 +485,24 @@ end
 -- ---------------------------------------------------------------------------
 -- Field values / captions
 -- ---------------------------------------------------------------------------
+-- SyncState содержит настройки владельца, даже в режиме правки цели.
+function H.SavedSlot(slot)
+    if state.mode == CFG.modeSelf then return state.slots[slot] end
+end
+
+function H.EditorMorph(slot)
+    local draft = Ui.morphDrafts[state.mode][slot or "main"]
+    if draft ~= nil then return draft end
+    if state.mode == CFG.modeTarget then return 0 end
+    return slot and state.slots[slot].morph or state.permMorph
+end
+
 function H.ScaleBoxValue()
     local limits = H.ScaleLimits(state.mode)
     local typed = H.NormalizeScale(H.ParseScaleText(Ui.ScaleBox and Ui.ScaleBox.GetText
         and Ui.ScaleBox:GetText()), limits, true)
     if typed then return typed end
+    if state.mode == CFG.modeTarget then return 1 end
     return H.NormalizeScale(state.permScale, limits, true) or limits.min
 end
 
@@ -501,10 +514,10 @@ function H.SlotBoxValue()
         local typed = H.NormalizeScale(raw, limits, true)
         if typed then return typed end
     end
-    local data = state.slots and state.slots[state.selectedSlot or 1]
+    local data = H.SavedSlot(state.selectedSlot)
     local size = data and tonumber(data.size) or 0
     if size and size > 0 then return size end
-    return H.NormalizeScale(state.permScale, limits, true) or limits.min
+    return H.ScaleBoxValue()
 end
 
 function H.UpdateScaleRange()
@@ -523,6 +536,9 @@ end
 -- Status / hint sentences
 -- ---------------------------------------------------------------------------
 function H.StatusText()
+    if state.mode == CFG.modeTarget then
+        return "Показаны введённые значения. Сохранённые настройки цели не загружаются."
+    end
     if not state.synced then
         return "Состояние не получено. Нажмите «Обновить»."
     end
@@ -542,6 +558,9 @@ function H.StatusText()
 end
 
 function H.SlotHintText()
+    if not state.synced then
+        return "Настройки слотов не получены. Для превью введите DisplayID."
+    end
     if not state.slotsSupported then
         return "Слотовые облики недоступны на сервере."
     end
@@ -802,7 +821,17 @@ function F.SyncState(payload)
     state.effects = H.NormalizeEffects(payload.effects)
     state.synced = true
 
-    F.ApplyState()
+    -- Поздний ответ не меняет чужую цель и не стирает новый ввод в превью.
+    for key, id in pairs(Ui.morphDrafts.self) do
+        local saved = key == "main" and state.permMorph or state.slots[key].morph
+        if saved == id then Ui.morphDrafts.self[key] = nil end
+    end
+    if state.mode == CFG.modeTarget then
+        F.UpdateSlotTabs()
+        F.UpdateEffectDropdown()
+    else
+        F.ApplyState()
+    end
     return true
 end
 
@@ -842,7 +871,7 @@ end
 function H.MainMorphValue()
     local id = H.ParseDisplayId(Ui.MorphBox and Ui.MorphBox.GetText and Ui.MorphBox:GetText())
     if id ~= nil then return id end
-    return H.ParseDisplayId(state.permMorph) or 0
+    return H.EditorMorph()
 end
 
 function H.SlotMorphValue(slot)
@@ -851,8 +880,17 @@ function H.SlotMorphValue(slot)
             and Ui.SlotMorphBox:GetText())
         if id ~= nil then return id end
     end
-    local data = state.slots and state.slots[slot]
-    return data and (H.ParseDisplayId(data.morph) or 0) or 0
+    return H.EditorMorph(slot)
+end
+
+-- Ввод для превью хранится отдельно от сохранённых настроек, в том числе без AIO.
+function H.PreviewMorph(slot, id, submitted)
+    if state.mode == CFG.modeSelf and state.synced then
+        local saved = slot and state.slots[slot].morph or state.permMorph
+        if submitted or id == saved then id = nil end
+    end
+    Ui.morphDrafts[state.mode][slot or "main"] = id
+    return F.SetPreviewSource(slot and "slot" .. slot or "main")
 end
 
 -- Размер слота: 0 в поле - наследовать основной рост, как это делает сервер.
@@ -861,36 +899,38 @@ function H.SlotPreviewScale(slot)
         local box = Ui.SlotSizeBox
         if box and type(box.GetText) == "function" then
             local raw = H.ParseScaleText(box:GetText())
-            if raw == 0 then return state.permScale or 1 end
+            if raw == 0 then return H.ScaleBoxValue() end
             if raw then
                 local typed = H.NormalizeScale(raw, H.SlotLimits(state.mode), true)
                 if typed then return typed end
             end
         end
     end
-    local data = state.slots and state.slots[slot]
+    local data = H.SavedSlot(slot)
     local size = data and tonumber(data.size) or 0
     if size and size > 0 then return size end
-    return state.permScale or 1
+    return H.ScaleBoxValue()
 end
 
 function H.PreviewValues()
     local source = H.NormalizePreviewSource(state.previewSource) or "main"
     local slot = H.PreviewSourceSlot(source)
     if slot then
-        return H.SlotMorphValue(slot), H.SlotPreviewScale(slot)
+        local id = H.SlotMorphValue(slot)
+        if id == 0 then id = H.MainMorphValue() end
+        return id, H.SlotPreviewScale(slot)
     end
     return H.MainMorphValue(), H.ScaleBoxValue()
 end
 
-function H.UpdatePreviewCaption(morph, scale, unavailable)
+function H.UpdatePreviewCaption(morph, scale, problem)
     local source = H.NormalizePreviewSource(state.previewSource) or "main"
     if Ui.PreviewCaption and Ui.PreviewCaption.SetText then
         Ui.PreviewCaption:SetText("Превью: " .. H.PreviewSourceLabel(source))
     end
     if Ui.PreviewDetail and Ui.PreviewDetail.SetText then
-        Ui.PreviewDetail:SetText(unavailable and ("DisplayID " .. morph .. " недоступен")
-            or ("DisplayID %s - рост %s"):format(tostring(morph or 0), H.FormatScale(scale or 1)))
+        local label = morph == 0 and "Родной облик" or "DisplayID " .. morph
+        Ui.PreviewDetail:SetText(problem or (label .. " - рост " .. H.FormatScale(scale)))
     end
     if Ui.PreviewSourceSelect then
         local itemLabel = H.PreviewSourceItemLabel(source)
@@ -917,21 +957,39 @@ function H.ApplyModelScale(model, scale)
     end
 end
 
+function H.PreviewUnit()
+    if state.mode == CFG.modeSelf then return "player" end
+    local name = H.TargetNameFromUi()
+    if not name or not UnitIsPlayer then return nil end
+    local player = UnitIsPlayer("target")
+    if (issecretvalue and issecretvalue(player)) or not player then return nil end
+    if name ~= "" then
+        local target = H.Text(UnitName("target"))
+        local lower = strlower or string.lower
+        if lower(name) ~= lower(target) then return nil end
+    end
+    return "target"
+end
+
 function H.RenderPreview(model, displayId, scale)
     if not model then return false end
     local id = H.ParseDisplayId(displayId) or 0
-    if id > 0 and type(model.SetDisplayInfo) == "function" then
-        local ok = pcall(model.SetDisplayInfo, model, id)
-        if ok then
-            H.ApplyModelScale(model, scale)
-            return true, id
-        end
+    if Ui.PreviewDisplayId ~= id and model.ClearModel then model:ClearModel() end
+    model:Show()
+    local ok, result
+    if id > 0 then
+        ok, result = pcall(model.SetDisplayInfo, model, id)
+    else
+        local resolved, unit = pcall(H.PreviewUnit)
+        -- useNativeForm: без слотового морфа, полиморфа или формы друида.
+        if resolved and unit then ok, result = pcall(model.SetUnit, model, unit, false, true) end
     end
-    if type(model.SetUnit) == "function" then
-        pcall(model.SetUnit, model, "player")
+    if not ok or (issecretvalue and issecretvalue(result)) or result == false then
+        model:Hide()
+        return false
     end
     H.ApplyModelScale(model, scale)
-    return true, 0
+    return true, id
 end
 
 function H.BuildPreviewSourceMenu(_, root)
@@ -1002,7 +1060,6 @@ function H.CreatePreviewPane(parent)
         model:SetPoint("BOTTOMRIGHT", pane, "BOTTOMRIGHT", -8, 100)
         if model.EnableMouse then model:EnableMouse(true) end
         H.InstallModelRotation(model)
-        if model.SetUnit then pcall(model.SetUnit, model, "player") end
         Ui.Model = model
     end
 
@@ -1125,13 +1182,13 @@ function F.ApplyState()
     end
 
     local limits = H.ScaleLimits(state.mode)
-    local displayScale = H.NormalizeScale(state.permScale, limits, true) or limits.min
+    local displayScale = state.mode == CFG.modeTarget and 1 or H.NormalizeScale(state.permScale, limits, true)
     if Ui.ScaleBox and Ui.ScaleBox.SetText and not Ui.ScaleEditing then
         Ui.ScaleBox:SetText(H.FormatScale(displayScale))
     end
-    H.SyncScaleSliders(Ui.ScaleSliders, state.permScale)
+    H.SyncScaleSliders(Ui.ScaleSliders, displayScale)
     if Ui.MorphBox and Ui.MorphBox.SetText then
-        Ui.MorphBox:SetText(tostring(state.permMorph or 0))
+        Ui.MorphBox:SetText(tostring(H.EditorMorph()))
     end
 
     F.UpdateSlotTabs()
@@ -1143,7 +1200,9 @@ function F.ApplyState()
     F.RefreshPreview()
 
     if Ui.MainHint and Ui.MainHint.SetText then
-        if state.enabled then
+        if not state.synced then
+            Ui.MainHint:SetText("Настройки не получены. DisplayID 0 показывает родной облик персонажа.")
+        elseif state.enabled then
             Ui.MainHint:SetText("При входе рост вне 0.80-1.05 сбрасывается до 1.00, даже после изменения ГМ.")
         else
             Ui.MainHint:SetText("Сервер отключил постоянную внешность: команды могут быть отклонены.")
@@ -1270,6 +1329,11 @@ function F.BuildUi(parent)
             Ui.NameBox:SetPoint("LEFT", nameRow, "LEFT", 0, 0)
         end
         if Ui.NameBox.SetMaxLetters then Ui.NameBox:SetMaxLetters(64) end
+        if Ui.NameBox.HookScript then
+            Ui.NameBox:HookScript("OnTextChanged", function()
+                if state.mode == CFG.modeTarget then F.RefreshPreview() end
+            end)
+        end
         if type(H.Widgets().SetTooltip) == "function" then
             pcall(H.Widgets().SetTooltip, Ui.NameBox, "Имя персонажа для правки офлайн",
                 "Пустое поле - правка текущей цели.")
@@ -1359,7 +1423,7 @@ function F.BuildUi(parent)
                 if Ui.syncing or user == false then return end
                 local id = H.ParseDisplayId(self:GetText())
                 -- Ввод DisplayID в основном блоке показывает основной облик.
-                if id ~= nil then F.SetPreviewSource("main") end
+                if id ~= nil then H.PreviewMorph(nil, id) end
             end)
         end
     end
@@ -1445,7 +1509,7 @@ function F.BuildUi(parent)
                 if Ui.syncing or user == false then return end
                 local id = H.ParseDisplayId(self:GetText())
                 -- Ввод DisplayID слота показывает в превью этот слот.
-                if id ~= nil then F.SetPreviewSource("slot" .. (state.selectedSlot or 1)) end
+                if id ~= nil then H.PreviewMorph(state.selectedSlot, id) end
             end)
         end
     end
@@ -1463,7 +1527,7 @@ function F.BuildUi(parent)
     Ui.SlotMorphPreview = H.CreateButton(slots, "Превью", 96, 24, function()
         local id = H.ParseDisplayId(Ui.SlotMorphBox and Ui.SlotMorphBox.GetText
             and Ui.SlotMorphBox:GetText())
-        if id ~= nil then F.SetPreviewSource("slot" .. (state.selectedSlot or 1)) end
+        if id ~= nil then H.PreviewMorph(state.selectedSlot, id) end
     end, "Показать модель слота в 3D-превью")
     if Ui.SlotMorphPreview then Ui.SlotMorphPreview:SetPoint("TOPLEFT", slots, "TOPLEFT", 354, -109) end
 
@@ -1630,7 +1694,7 @@ function F.BuildUi(parent)
             return false
         end
         local command = SubmitFromUi({ kind = "morph", value = id })
-        if command then F.SetPreviewSource("main") end
+        if command then H.PreviewMorph(nil, id, true) end
         return command
     end
 
@@ -1638,7 +1702,7 @@ function F.BuildUi(parent)
         local command = SubmitFromUi({ kind = "morph", value = 0 })
         if command then
             if Ui.MorphBox and Ui.MorphBox.SetText then Ui.MorphBox:SetText("0") end
-            F.SetPreviewSource("main")
+            H.PreviewMorph(nil, 0, true)
         end
         return command
     end
@@ -1650,7 +1714,7 @@ function F.BuildUi(parent)
             H.PrintError("DisplayID: целое число от 0 до 4294967295.")
             return false
         end
-        return F.SetPreviewSource("main")
+        return H.PreviewMorph(nil, id)
     end
 
     Ui._SlotMorphSave = function()
@@ -1662,7 +1726,7 @@ function F.BuildUi(parent)
         end
         local command = SubmitFromUi({ kind = "slot", slot = state.selectedSlot,
             property = "morph", value = id })
-        if command then F.SetPreviewSource("slot" .. (state.selectedSlot or 1)) end
+        if command then H.PreviewMorph(state.selectedSlot, id, true) end
         return command
     end
 
@@ -1671,7 +1735,7 @@ function F.BuildUi(parent)
             property = "morph", value = 0 })
         if command then
             if Ui.SlotMorphBox and Ui.SlotMorphBox.SetText then Ui.SlotMorphBox:SetText("0") end
-            F.SetPreviewSource("slot" .. (state.selectedSlot or 1))
+            H.PreviewMorph(state.selectedSlot, 0, true)
         end
         return command
     end
@@ -1745,8 +1809,13 @@ function F.BuildUi(parent)
 
     if frame.RegisterEvent then
         frame:RegisterEvent("PLAYER_REGEN_ENABLED")
-        if frame.RegisterUnitEvent then frame:RegisterUnitEvent("UNIT_AURA", "player")
-        else frame:RegisterEvent("UNIT_AURA") end
+        frame:RegisterEvent("PLAYER_TARGET_CHANGED")
+        if frame.RegisterUnitEvent then
+            frame:RegisterUnitEvent("UNIT_MODEL_CHANGED", "player", "target")
+            frame:RegisterUnitEvent("UNIT_AURA", "player")
+        else
+            frame:RegisterEvent("UNIT_AURA")
+        end
     end
     if frame.SetScript then
         frame:SetScript("OnEvent", function(self, event, unit)
@@ -1757,6 +1826,12 @@ function F.BuildUi(parent)
                     F.UpdateSlotTabs()
                 end
                 F.UpdateSlotSpell()
+            elseif event == "PLAYER_TARGET_CHANGED" or event == "UNIT_MODEL_CHANGED" then
+                if event == "PLAYER_TARGET_CHANGED" then unit = "target" end
+                if (issecretvalue and issecretvalue(unit)) or (Ui.PreviewDisplayId or 0) > 0 then return end
+                local expected = state.mode == CFG.modeTarget and "target" or "player"
+                if unit == expected and (not self.IsVisible or self:IsVisible()) then F.RefreshPreview() end
+                return
             elseif event ~= "UNIT_AURA" or (issecretvalue and issecretvalue(unit)) or unit ~= "player" then
                 return
             end
@@ -1776,7 +1851,9 @@ end
 -- Mode / slot selection / preview source (public for tests and quick wiring)
 -- ---------------------------------------------------------------------------
 function F.SetMode(mode)
+    local previous = state.mode
     state.mode = mode == CFG.modeTarget and CFG.modeTarget or CFG.modeSelf
+    if previous ~= state.mode then F.ApplyState() end
     F.ApplyMode(state.mode)
     return state.mode
 end
@@ -1801,7 +1878,9 @@ function F.SelectSlot(slot)
 end
 
 function F.Refresh()
+    if state.mode == CFG.modeTarget then return F.RefreshPreview() end
     if H.RequestState() then
+        Ui.morphDrafts.self = {}
         if Ui.Status and Ui.Status.SetText then
             Ui.Status:SetText("Запрос состояния отправлен...")
         end
@@ -1818,11 +1897,15 @@ function F.RefreshPreview()
     local morph, scale = H.PreviewValues()
     local unavailable = state.unavailableMorphs[morph] == true
     local ok, shown = H.RenderPreview(Ui.Model, unavailable and 0 or morph, scale)
-    if ok then
-        Ui.PreviewDisplayId = shown
-        Ui.PreviewScale = scale
+    Ui.PreviewDisplayId = shown
+    Ui.PreviewScale = ok and scale or nil
+    local problem
+    if unavailable or (not ok and morph > 0) then
+        problem = "DisplayID " .. morph .. " недоступен"
+    elseif not ok then
+        problem = state.mode == CFG.modeTarget and "Выберите персонажа в цель" or "Модель недоступна"
     end
-    H.UpdatePreviewCaption(morph, scale, unavailable)
+    H.UpdatePreviewCaption(morph, scale, problem)
     return ok
 end
 
@@ -1942,7 +2025,7 @@ function F.ApplyMode(mode)
     if Ui.SlotSizeBox and type(Ui.SlotSizeBox.GetText) == "function" then
         local rawSize = H.ParseScaleText(Ui.SlotSizeBox:GetText())
         if rawSize and rawSize > 0 then
-            local size = H.NormalizeScale(rawSize, limits, true)
+            local size = H.NormalizeScale(rawSize, H.SlotLimits(mode), true)
             if size then
                 if Ui.SlotSizeBox.SetText then Ui.SlotSizeBox:SetText(H.FormatScale(size)) end
                 H.SyncScaleSliders(Ui.SlotSizeSliders, size)
@@ -1996,12 +2079,12 @@ end
 
 function F.FillSlotFields()
     local slot = state.selectedSlot or 1
-    local data = state.slots and state.slots[slot] or { morph = 0, size = 0, effect = 0 }
+    local data = H.SavedSlot(slot) or {}
     local sizeValue = data.size or 0
-    local sliderScale = sizeValue > 0 and sizeValue or (state.permScale or 1)
+    local sliderScale = sizeValue > 0 and sizeValue or H.ScaleBoxValue()
     Ui.syncing = true
     if Ui.SlotMorphBox and Ui.SlotMorphBox.SetText then
-        Ui.SlotMorphBox:SetText(tostring(data.morph or 0))
+        Ui.SlotMorphBox:SetText(tostring(H.EditorMorph(slot)))
     end
     if Ui.EffectBox and Ui.EffectBox.SetText then
         Ui.EffectBox:SetText(tostring(data.effect or 0))

@@ -283,7 +283,7 @@ class ApiCompatibility12_1_5(unittest.TestCase):
                     interface = line.split(":", 1)[1]
                     break
             declared = {value.strip() for value in interface.split(",") if value.strip()}
-            self.assertIn("120107", declared, path)
+            self.assertNotIn("120107", declared, path)
             self.assertIn(
                 "120105", declared,
                 f"{path.relative_to(ADDONS).as_posix()}: ## Interface must declare "

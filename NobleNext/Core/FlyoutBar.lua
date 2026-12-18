@@ -1,6 +1,7 @@
 local Lib = LibStub("NobleNextLib-1.0")
 local ns = Lib.Runtime
 local LAUNCHER_SIZE = 36
+local TRACKING_BORDER = 136430 -- Interface/Minimap/MiniMap-TrackingBorder
 local BASE_SIZE, PAD, EDGE = 44, 8, 8
 local COLUMN_GAP, ANCHOR_GAP, LABEL_MAX = 24, 14, 204
 local MIN_ROW_WIDTH, MAX_COLUMNS = 204, 3
@@ -35,10 +36,10 @@ function ns.CreateLauncherIcon(parent, texture, isLogo, size)
     mask:SetAllPoints(icon)
     icon:AddMaskTexture(mask)
     local border = parent:CreateTexture(nil, "OVERLAY")
-    border:SetTexture(136430)
+    border:SetTexture(TRACKING_BORDER)
     border:SetSize(50 * size / 31, 50 * size / 31)
     border:SetPoint("TOPLEFT")
-    return icon
+    return icon, border
 end
 
 local function isInside(focus, frame)
@@ -69,30 +70,20 @@ local function actionActive(action)
     return ok and result == true
 end
 
--- A gold border ring marks the active state without changing the icon artwork
--- or the row's existing hover/highlight textures. BackdropTemplate and the
--- tooltip border ship with the client, so the marker cannot silently vanish.
-local function ensureActiveRing(row)
-    if row.ActiveRing then return row.ActiveRing end
-    local ring = CreateFrame("Frame", nil, row, "BackdropTemplate")
-    ring:SetPoint("TOPLEFT", row.Circle, "TOPLEFT", -3, 3)
-    ring:SetPoint("BOTTOMRIGHT", row.Circle, "BOTTOMRIGHT", 3, -3)
-    ring:SetBackdrop({
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-        edgeSize = 10,
-        insets = { left = 1, right = 1, top = 1, bottom = 1 },
-    })
-    ring:SetBackdropBorderColor(1, 0.82, 0.28, 0.95)
-    ring:Hide()
-    row.ActiveRing = ring
-    return ring
-end
-
 local function paintActive(row, active)
     if not row then return end
     row.active = active and true or false
-    local ring = ensureActiveRing(row)
-    if row.active then ring:Show() else ring:Hide() end
+    if row.active and not row.ActiveRing then
+        -- The minimap ring is offset inside its texture. Match its exact bounds
+        -- and inherit the circle's hover scale instead of outlining the frame.
+        local ring = row.Circle:CreateTexture(nil, "OVERLAY", nil, 1)
+        ring:SetTexture(TRACKING_BORDER)
+        ring:SetAllPoints(row.Border)
+        ring:SetBlendMode("ADD")
+        ring:SetVertexColor(1, 0.82, 0.28, 0.95)
+        row.ActiveRing = ring
+    end
+    if row.ActiveRing then row.ActiveRing:SetShown(row.active) end
     if row.Label then
         if row.active then
             row.Label:SetTextColor(1, 0.86, 0.45)
@@ -168,7 +159,7 @@ function ns.CreateQuickFlyoutBar(anchor)
         row:SetScript("OnMouseWheel", onMouseWheel)
         row.Circle = CreateFrame("Frame", nil, row)
         row.Circle:SetSize(BASE_SIZE, BASE_SIZE)
-        row.Icon = ns.CreateLauncherIcon(row.Circle, "Interface\\Icons\\INV_Misc_QuestionMark", false, BASE_SIZE)
+        row.Icon, row.Border = ns.CreateLauncherIcon(row.Circle, "Interface\\Icons\\INV_Misc_QuestionMark", false, BASE_SIZE)
         row.Label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
         row.Label:SetWordWrap(false)
         row.Label:SetShadowColor(0, 0, 0, 1)

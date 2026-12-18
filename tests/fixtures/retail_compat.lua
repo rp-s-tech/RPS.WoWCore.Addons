@@ -9,7 +9,7 @@ local function loadAio()
     local frames,registered={},{}
     SlashCmdList={}; StaticPopupDialogs={}; YES="yes"; NO="no"
     GetTime=function() return 0 end
-    GetBuildInfo=function() return "12.1.5","70448","",120105 end
+    GetBuildInfo=function() return "12.1.5","70575","",120105 end
     UnitName=function() return "Tester" end
     strsplit=function(_,s) return s:match("^[^-]+") end
     LibStub=function() return {} end

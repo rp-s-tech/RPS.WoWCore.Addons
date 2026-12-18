@@ -4,7 +4,7 @@ import lua_runtime as runtime
 
 
 class PermanentAppearanceRuntime(runtime.LuaRuntimeCase):
-    def run_case(self, script, slots=False, aio=False):
+    def run_case(self, script, slots=False, aio=False, before_load=''):
         module = runtime.ROOT / "NobleNextLua/Modules/PermanentAppearance/NNPermanentAppearanceInit.lua"
         aio_api = r'''
 local handlers, states = {}, {}
@@ -76,7 +76,7 @@ function ApplyRpsPermanentAppearance(guid, scale, morph)
     if online then changes[#changes + 1] = { guid, scale, morph } end
 end
 
-''' + slot_api + aio_api + r'''
+''' + slot_api + aio_api + before_load + r'''
 local module = assert(loadfile([[''' + module.as_posix() + r''']]))()
 local function command(input) module.OnCoreCommand(player, input, character, "Аллен") end
 local function row(scale, morph)
@@ -104,6 +104,18 @@ assert(changes[1][2] == 0.8 and changes[2][2] == 1.05 and changes[4][2] == 10)
 assert(changes[5][2] == nil and changes[5][3] == 123)
 assert(changes[6][2] == nil and changes[6][3] == 0)
 ''')
+
+    def test_partial_slot_api_keeps_base_appearance_available(self):
+        for missing in ('GetRpsActiveAppearanceSlot', 'IsRpsAppearanceVisualKit', 'WorldDBQueryAsync'):
+            with self.subTest(missing=missing):
+                self.run_case(r'''
+assert(catalog == nil)
+command("slots")
+assert(#reads == 0 and #writes == 0 and #messages == 1)
+events[3](3, player)
+reads[1][2](row(1, 123))
+assert(changes[1][3] == 123)
+''', slots=True, before_load=missing + ' = nil')
 
     def test_login_scale_boundaries_and_reset_preserve_morph(self):
         self.run_case(r'''

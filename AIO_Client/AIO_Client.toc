@@ -1,4 +1,4 @@
-## Interface: 102060, 110200, 120000, 120007, 120105, 120107
+## Interface: 102060, 110200, 120000, 120007, 120105
 ## Title: AIO
 ## Version: 1.75-rps.1
 ## Notes: Allows sending addons from server to client and allows client-server communication.
