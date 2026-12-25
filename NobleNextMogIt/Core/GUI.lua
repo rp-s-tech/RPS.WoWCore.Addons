@@ -186,9 +186,12 @@ function ModelFramePrototype:OnHide()
 end
 
 function ModelFramePrototype:OnUpdate()
-	--56, 108, 237, 238, 239, 243, 249, 250, 251, 252, 253, 254, 255
-	if mog.db.profile.noAnim then
-		self.model:SetSequence(254);
+	-- Do not keep restarting a sequence each frame. In particular, turning
+	-- the option off must also resume models already on screen.
+	local paused = mog.db.profile.noAnim == true
+	if self.model._nnPaused ~= paused then
+		self.model._nnPaused = paused
+		self.model:SetPaused(paused)
 	end
 end
 
@@ -260,7 +263,8 @@ function ModelFramePrototype:ResetModel()
 	local model = self.model;
 	model:SetPosition(0, 0, 0);
 	model:Dress();
-	model:SetAnimation(0, 0)
+	model:SetAnimation(0)
+	model._nnPaused = nil
 	self:PositionModel();
 end
 
@@ -453,7 +457,9 @@ function mog.scroll:update(value, offset, onscroll)
 			if mog.modelUpdater.model == frame then
 				mog:StopModelUpdater();
 			end
-			frame:SetAlpha(0);
+			-- A DressUpModel can keep rendering through a transparent parent.
+			-- OnShow repopulates it when this grid cell has a source again.
+			frame:Hide();
 			frame:Disable();
 		end
 	end
@@ -583,7 +589,9 @@ function MenuBarMixin:CreateMenu(label, func)
 	f:SetText(label);
 	f:SetNormalFontObject(GameFontNormal);
 	f:SetHighlightFontObject(GameFontBlack);
-	f:SetSize(f:GetFontString():GetStringWidth()+10, f:GetFontString():GetStringHeight()+10);
+	f:GetFontString():SetWordWrap(false);
+	f:SetSize(f:GetFontString():GetStringWidth()+16, f:GetFontString():GetStringHeight()+10);
+	f:GetFontString():SetWidth(f:GetWidth());
 	f.menuBar = self;
 	f.menuBar.xOffset = 0;
 	f.menuBar.yOffset = 0;
@@ -618,6 +626,8 @@ mog.menu = mog.CreateMenuBar(mog.frame);
 mog.menu.modules = mog.menu:CreateMenu(L["Modules"], function(self, tier)
 	if tier == 1 then
 		local info;
+		local bridge = mog:GetModule("NobleNext")
+		if bridge and bridge.SlotDropdown then bridge:SlotDropdown(tier) end
 		info = UIDropDownMenu_CreateInfo();
 		info.text = L["Base Modules"];
 		info.isTitle = true;
@@ -697,6 +707,21 @@ mog.sorting = {};
 
 mog.menu.catalogue = mog.menu:CreateMenu(L["Catalogue"], function(self, tier)
 	if tier == 1 then
+		local category = mog.active and mog.active.base and mog.active.active
+		if category and category.loaded then
+			local refresh = UIDropDownMenu_CreateInfo()
+			refresh.text = "Обновить категорию"
+			refresh.notCheckable = true
+			refresh.disabled = mog.queueModule or mog.refreshingCategory
+			refresh.func = function()
+				if mog.queueModule or mog.refreshingCategory or mog.active ~= category.parentModule
+					or mog.active.active ~= category then return end
+				mog.refreshingCategory = true
+				mog:ClearSourceLinks()
+				mog:LoadTransmogCategory(category, true)
+			end
+			UIDropDownMenu_AddButton(refresh, tier)
+		end
 		local info = UIDropDownMenu_CreateInfo();
 		info.text = mog.filt:IsShown() and L["Hide Filters"] or L["Show Filters"];
 		info.notCheckable = true;

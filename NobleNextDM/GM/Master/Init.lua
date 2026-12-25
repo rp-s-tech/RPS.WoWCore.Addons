@@ -303,14 +303,13 @@ local function InitMasterModule(parent)
     radiusHint:SetJustifyH("LEFT")
 
     local SendBtn = ns.CreateNGButton(ChatTab, "Отправить", 140, 26, { variant = "primary" })
-    SendBtn:SetPoint("TOPLEFT", OptSection, "BOTTOMLEFT", 10, -12)
     local ChatHint = ns.CreateNGLabel(ChatTab, "")
-    ChatHint:SetPoint("TOPLEFT", SendBtn, "BOTTOMLEFT", 0, -10)
+    ChatHint:SetPoint("LEFT", SendBtn, "RIGHT", 12, 0)
     ChatHint:SetPoint("RIGHT", ChatTab, "RIGHT", -10, 0)
     ChatHint:SetJustifyH("LEFT")
     ChatHint:SetWordWrap(true)
     local HistorySection = CreateSection(ChatTab, "Последние реплики", 620, 62)
-    HistorySection:SetPoint("TOPLEFT", ChatHint, "BOTTOMLEFT", -10, -16)
+    HistorySection:SetPoint("TOPLEFT", SendBtn, "BOTTOMLEFT", -10, -14)
     local historyEmpty = ns.CreateNGLabel(HistorySection, "Здесь появятся отправленные за сеанс реплики.")
     historyEmpty:SetPoint("TOPLEFT", HistorySection, "TOPLEFT", 12, -32)
     NobleNextCharDB = NobleNextCharDB or {}
@@ -397,19 +396,21 @@ local function InitMasterModule(parent)
     if preview.RegisterEvent then preview:RegisterEvent("PLAYER_TARGET_CHANGED") end
     preview:SetScript("OnEvent", UpdatePreview)
     local function LayoutChat(width)
-        local height = width < 450 and 60 or 90
-        local sizeChanged = ChatSection:GetHeight() ~= height + 178
+        local columns = width >= 740 and 6 or 3
+        local height = columns == 6 and 90 or 60
+        local sectionHeight = height + 150 + (columns == 6 and 0 or 28)
+        local sizeChanged = ChatSection:GetHeight() ~= sectionHeight
         ChatHost:SetHeight(height)
-        ChatSection:SetHeight(height + 178)
-        local cell = math.max(1, math.floor((math.min(width, ChatSection:GetWidth()) - 32) / 3))
+        ChatSection:SetHeight(sectionHeight)
+        local cell = math.max(1, math.floor((width - 20 - (columns - 1) * 6) / columns))
         for i, pill in ipairs(pills) do
             pill:SetWidth(cell)
             pill:ClearAllPoints()
-            pill:SetPoint("TOPLEFT", ChatHost, "BOTTOMLEFT", (i - 1) % 3 * (cell + 6), -34 - math.floor((i - 1) / 3) * 28)
+            pill:SetPoint("TOPLEFT", ChatHost, "BOTTOMLEFT", (i - 1) % columns * (cell + 6), -34 - math.floor((i - 1) / columns) * 28)
         end
         if sizeChanged and UpdateChatOptions then UpdateChatOptions() end
     end
-    LayoutChat(parent:GetWidth())
+    LayoutChat(math.min(parent:GetWidth(), ChatTab:GetWidth()))
     ChatTab:HookScript("OnSizeChanged", function(_, width)
         LayoutChat(width)
     end)
@@ -437,27 +438,27 @@ local function InitMasterModule(parent)
         RadiusBox:SetShown(hasAudience)
         ColorLabel:SetShown(hasColor)
         ColorBox:SetShown(hasColor)
-        OptSection:SetHeight(hasColor and 132 or 112)
+        OptSection:SetHeight(hasColor and 120 or 92)
         radiusHint:ClearAllPoints()
         radiusHint:SetPoint("TOPLEFT", OptSection, "TOPLEFT", 10, hasColor and -92 or -64)
         radiusHint:SetPoint("RIGHT", OptSection, "RIGHT", -10, 0)
-        radiusHint:SetText("0 - участники вашей группы. 1-90 ярдов - игроки рядом.")
+        radiusHint:SetText("0 - ваша группа. От 1 до 90 ярдов - игроки рядом.")
         SendBtn:ClearAllPoints()
-        SendBtn:SetPoint("TOPLEFT", hasAudience and OptSection or ChatSection, "BOTTOMLEFT", 10, -12)
+        SendBtn:SetPoint("TOPLEFT", hasAudience and OptSection or ChatSection, "BOTTOMLEFT", 10, -14)
         if currentState == 5 then
-            ChatHint:SetText("Цвет применяется только к объявлению. NPC в цели не требуется.")
+            ChatHint:SetText("Для объявления не нужно выбирать NPC.")
         elseif currentState == 6 then
-            ChatHint:SetText("Выберите NPC. У получателей откроется диалог с его сообщением, текст также появится в чате.")
+            ChatHint:SetText("Выберите NPC. Сообщение появится в диалоге и чате.")
         elseif currentState == 3 then
-            ChatHint:SetText("Выберите NPC и опишите его действие словами. Это текстовая эмоция, а не числовой ID анимации.")
+            ChatHint:SetText("Выберите NPC и опишите его действие словами.")
         elseif currentState == 2 then
-            ChatHint:SetText("Выберите NPC. Жест речи определяется последним знаком реплики: вопросом, восклицанием или обычной фразой.")
+            ChatHint:SetText("Выберите NPC. Знак в конце реплики определяет жест.")
         else
-            ChatHint:SetText("Выберите NPC. Дальность реплики или крика определяет сервер; отдельный радиус здесь не используется.")
+            ChatHint:SetText("Выберите NPC. Дальность речи определяет сервер.")
         end
         RefreshChatCounter()
         ChatTab:SetHeight(ChatSection:GetHeight() + (hasAudience and OptSection:GetHeight() + 10 or 0)
-            + 12 + 26 + 64 + HistorySection:GetHeight())
+            + 14 + 26 + 14 + HistorySection:GetHeight() + 4)
     end
 
     -- Modes 1-4 send one text command that ns.SendGmWhisper splits when it is
@@ -665,6 +666,12 @@ local function InitMasterModule(parent)
     end)
 
     local PhaseLabel = ns.CreateNGLabel(ScaleSection, "Фаза:")
+    local layersNpc = ns.CreateNGButton(ScaleSection, "Слои НИП", 115, 24)
+    layersNpc:SetPoint("TOPLEFT", ScaleSection, "TOPLEFT", 278, -32)
+    layersNpc:SetScript("OnClick", function()
+        if not IsNpcTarget() then ns.PrintError("Выберите постоянного НИП."); return end
+        ns.PhaseLayers.Open("creature", "target")
+    end)
     PhaseLabel:SetPoint("TOPLEFT", ScaleSection, "TOPLEFT", 10, -64)
     local PhaseBox = ns.CreateNGEditBox(ScaleSection, "PhaseBox", 60, 22)
     PhaseBox:SetNumeric(true)
@@ -752,6 +759,16 @@ local function InitMasterModule(parent)
     SummonBox:SetPoint("TOPLEFT", SummonSection, "TOPLEFT", 110, -34)
 
     local SummonBtn = ns.CreateNGButton(SummonSection, "Призвать", 95, 24)
+    local layersPlayer = ns.CreateNGButton(SummonSection, "Слои игрока", 122, 24)
+    layersPlayer:SetPoint("LEFT", SummonBox, "RIGHT", 12, 0)
+    layersPlayer:SetScript("OnClick", function()
+        local name = ns.Util.Trim(SummonBox:GetText())
+        if name == "" then
+            if not UnitExists("target") or not UnitIsPlayer("target") then ns.PrintError("Введите имя или выберите игрока."); return end
+            return ns.PhaseLayers.OpenTarget()
+        end
+        ns.PhaseLayers.Open("player", name)
+    end)
     SummonBtn:SetPoint("TOPLEFT", SummonSection, "TOPLEFT", 10, -66)
     SummonBtn:SetScript("OnClick", function()
         local name = SummonBox:GetText()
@@ -985,7 +1002,8 @@ local function InitMasterModule(parent)
     -- -----------------------------------------------------------------------
     local TimeWeatherTab = CreateTabFrame("timeweather")
 
-    local TimeSection = CreateSection(TimeWeatherTab, "Время суток для себя и группы", 620, 108)
+    local cardHeight = 170
+    local TimeSection = ns.CreateNGSection(TimeWeatherTab, "Время суток для себя и группы", nil, cardHeight)
     TimeSection:SetPoint("TOPLEFT", TimeWeatherTab, "TOPLEFT", 0, 0)
 
     -- The commands accept preset indexes, not minutes or WeatherType values.
@@ -999,17 +1017,21 @@ local function InitMasterModule(parent)
             end
         end,
     })
-    TimeDropdown:SetPoint("TOPLEFT", TimeSection, "TOPLEFT", 10, -34)
-    local ApplyTimeBtn = ns.CreateNGButton(TimeSection, "Применить время", 156, 24)
-    ApplyTimeBtn:SetPoint("LEFT", TimeDropdown, "RIGHT", 12, 0)
+    TimeDropdown:SetPoint("TOPLEFT", TimeSection, "TOPLEFT", 12, -32)
+    local timeHint = ns.CreateNGLabel(TimeSection, "Возврат к серверному времени действует и на группу.")
+    timeHint:SetPoint("TOPLEFT", TimeSection, "TOPLEFT", 12, -64)
+    timeHint:SetPoint("TOPRIGHT", TimeSection, "TOPRIGHT", -12, -64)
+    timeHint:SetJustifyH("LEFT")
+    timeHint:SetWordWrap(true)
+    local ApplyTimeBtn = ns.CreateNGButton(TimeSection, "Применить время", 200, 26, { variant = "primary" })
+    ApplyTimeBtn:SetPoint("TOPLEFT", TimeSection, "TOPLEFT", 12, -98)
     ApplyTimeBtn:SetScript("OnClick", function() SendGmCommand(".setgrouptime " .. selectedTime) end)
 
-    local ServerTimeBtn = ns.CreateNGButton(TimeSection, "Серверное время", 150, 22)
-    ServerTimeBtn:SetPoint("TOPLEFT", TimeSection, "TOPLEFT", 10, -70)
+    local ServerTimeBtn = ns.CreateNGButton(TimeSection, "Серверное время", 200, 24)
+    ServerTimeBtn:SetPoint("TOPLEFT", ApplyTimeBtn, "BOTTOMLEFT", 0, -8)
     ServerTimeBtn:SetScript("OnClick", function() SendGmCommand(".setgrouptime server") end)
 
-    local WeatherSection = CreateSection(TimeWeatherTab, "Погода для себя и группы", 620, 140)
-    WeatherSection:SetPoint("TOPLEFT", TimeSection, "BOTTOMLEFT", 0, -10)
+    local WeatherSection = ns.CreateNGSection(TimeWeatherTab, "Погода для себя и группы", nil, cardHeight)
 
     local selectedWeather = 1
     local WeatherDropdown = ns.NNL.Widgets.CreateDropdown(WeatherSection, {
@@ -1021,34 +1043,54 @@ local function InitMasterModule(parent)
             end
         end,
     })
-    WeatherDropdown:SetPoint("TOPLEFT", WeatherSection, "TOPLEFT", 10, -34)
+    WeatherDropdown:SetPoint("TOPLEFT", WeatherSection, "TOPLEFT", 12, -32)
 
-    local WeatherLabel = ns.CreateNGLabel(WeatherSection, "Интенсивность (0-10):")
-    WeatherLabel:SetPoint("TOPLEFT", WeatherSection, "TOPLEFT", 10, -76)
+    local WeatherLabel = ns.CreateNGLabel(WeatherSection, "Интенсивность (0-10)")
     local WeatherStrengthBox = ns.CreateNGEditBox(WeatherSection, "WeatherStrengthBox", 60, 22)
     WeatherStrengthBox:SetNumeric(true)
     WeatherStrengthBox:SetText("5")
-    WeatherStrengthBox:SetPoint("TOPLEFT", WeatherSection, "TOPLEFT", 170, -70)
+    WeatherStrengthBox:SetPoint("TOPRIGHT", WeatherSection, "TOPRIGHT", -12, -66)
+    WeatherLabel:SetPoint("LEFT", WeatherSection, "TOPLEFT", 12, -77)
 
-    local ApplyWeatherBtn = ns.CreateNGButton(WeatherSection, "Применить погоду", 156, 24)
-    ApplyWeatherBtn:SetPoint("LEFT", WeatherDropdown, "RIGHT", 12, 0)
+    local ApplyWeatherBtn = ns.CreateNGButton(WeatherSection, "Применить погоду", 200, 26, { variant = "primary" })
+    ApplyWeatherBtn:SetPoint("TOPLEFT", WeatherSection, "TOPLEFT", 12, -98)
     ApplyWeatherBtn:SetScript("OnClick", function()
         local strength = NumberInput(WeatherStrengthBox, "Интенсивность", 0, 10, true)
         if strength then SendGmCommand(".weather " .. selectedWeather .. " " .. strength) end
     end)
 
     local WeatherCancelBtn = ns.CreateNGButton(WeatherSection, "Сбросить погоду у себя", 200, 24)
-    WeatherCancelBtn:SetPoint("TOPLEFT", WeatherSection, "TOPLEFT", 10, -102)
+    WeatherCancelBtn:SetPoint("TOPLEFT", ApplyWeatherBtn, "BOTTOMLEFT", 0, -8)
     WeatherCancelBtn:SetScript("OnClick", function()
         SendGmCommand(".weather cancel")
     end)
+
+    local function LayoutTimeWeather(page, width)
+        if width < 60 then return end
+        local sideBySide = width >= 530
+        local cardWidth = sideBySide and math.floor((width - 10) / 2) or width
+        TimeSection:SetWidth(cardWidth)
+        WeatherSection:SetWidth(cardWidth)
+        WeatherSection:ClearAllPoints()
+        if sideBySide then
+            WeatherSection:SetPoint("TOPLEFT", TimeSection, "TOPRIGHT", 10, 0)
+        else
+            WeatherSection:SetPoint("TOPLEFT", TimeSection, "BOTTOMLEFT", 0, -10)
+        end
+        for _, control in ipairs({TimeDropdown, WeatherDropdown, ApplyTimeBtn, ApplyWeatherBtn, ServerTimeBtn, WeatherCancelBtn}) do
+            control:SetWidth(math.max(1, cardWidth - 24))
+        end
+        local height = sideBySide and cardHeight or cardHeight * 2 + 10
+        if page:GetHeight() ~= height then page:SetHeight(height) end
+    end
+    TimeWeatherTab:HookScript("OnSizeChanged", LayoutTimeWeather)
+    LayoutTimeWeather(TimeWeatherTab, TimeWeatherTab:GetWidth())
 
     -- Init
     UpdateChatOptions()
     GoTab:SetHeight(310)
     NpcTab:SetHeight(502)
     ToolsTab:SetHeight(570)
-    TimeWeatherTab:SetHeight(268)
     ShowTab("chat")
 
     return f

@@ -241,7 +241,14 @@ local function ParseAboutTags(raw)
             local tag = TrimTag(part)
             if tag ~= "" then tags[#tags + 1] = tag end
         end
-        if #tags > 0 then return tags end
+        if #tags > 0 then
+            local description = about:sub(1, start - 1):gsub("%s+$", "")
+            if other then
+                local alias = about:sub(start + #TAG_PREFIX + other - 1)
+                description = description == "" and alias or (description .. " " .. alias)
+            end
+            return tags, description
+        end
     end
     -- В каталоге эмоций блока «Теги:» нет, поэтому резервно берём категории,
     -- которые прямо названы в описании.
@@ -274,12 +281,16 @@ local function NormalizeTags(rawTags, about)
     elseif type(rawTags) == "string" then
         for part in rawTags:gmatch("[^,]+") do Add(part) end
     end
+    local embedded, description = ParseAboutTags(about)
     if #tags == 0 then
-        for _, tag in ipairs(ParseAboutTags(about)) do Add(tag) end
+        for _, tag in ipairs(embedded) do Add(tag) end
+    elseif description then
+        -- Убираем из описания только уже показанные в отдельной строке теги.
+        for _, tag in ipairs(embedded) do
+            if not seen[tag] then return tags, seen, about end
+        end
     end
-    local tagSet = {}
-    for _, tag in ipairs(tags) do tagSet[tag] = true end
-    return tags, tagSet
+    return tags, seen, description or about
 end
 
 -- Счётчики тегов текущего каталога: по убыванию популярности, при равенстве -
@@ -350,12 +361,12 @@ local function NormalizeCatalog(raw)
             name = record
         end
         if not id or id < 0 or id ~= math.floor(id) then return end
-        local tags, tagSet = NormalizeTags(rawTags, about)
+        local tags, tagSet, description = NormalizeTags(rawTags, about)
         index = index + 1
         rows[#rows + 1] = {
             id = id,
             name = name,
-            about = about,
+            about = description,
             tags = tags,
             tagSet = tagSet,
             _index = index,

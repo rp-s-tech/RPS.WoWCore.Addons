@@ -668,6 +668,10 @@ function cases.client_catalog()
 
     env:openAuras()
     assert(#env.rows == 1602, "the module publishes the full aura catalog")
+    assert(env.rows[4].about == "" and #env.rows[4].tags == 2, "tag-only auras show the tags once")
+    assert(env.rows[10].about == "Другое название: Сидеть.", "keep alternative names after tags")
+    assert(env.rows[37].about == "Предмет. Персонаж держит в руке корзину. Другое название: Нести в руках корзину с фруктами, Корзина с яблоками.")
+    assertContains(api.GetAura(4).about, "Теги:", "the original catalog stays intact")
     env:click(env:findButton("Эмоции"))
     assert(#env.rows == 182, "the module publishes the full emote catalog")
 end
@@ -1021,6 +1025,7 @@ function cases.client_detail_box()
     local env = clientEnvironment({ auras = {
         { id = 42, name = longName, about = about, tags = { "Свет", "Магия" } },
         { id = 43, name = "Короткая", about = "" },
+        { id = 44, name = "Чары", about = "Описание. Теги: Доп. предмет, Бой. Другое название: Магия." },
     } })
     env:openAuras()
     local row = env.rows[1]
@@ -1042,6 +1047,16 @@ function cases.client_detail_box()
     env:hover(plain)
     assert(env:findLabel("Теги не указаны."), "a row without tags explains the empty tag list")
     assert(env:findLabel("Описание отсутствует."), "a row without about explains the empty description")
+
+    local lines = {}
+    GameTooltip = {
+        SetOwner = function() end, SetText = function() end, Show = function() end,
+        AddLine = function(_, text) lines[#lines + 1] = text end,
+    }
+    env:hover(env:render(env.rows[3]))
+    local tags, description = "Теги: Доп. предмет, Бой", "Описание. Другое название: Магия."
+    assert(env:findLabel(tags) and env:findLabel(description), "split fallback tags from the description")
+    assert(#lines == 2 and lines[1] == tags and lines[2] == description, "tooltip uses the same split")
 end
 
 return cases

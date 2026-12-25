@@ -7,11 +7,12 @@ local function widget(parent, name)
     if name then fields[name] = f end
     for _, k in ipairs({ "SetAllPoints", "ClearAllPoints", "SetPoint", "SetWidth", "SetHeight", "SetSize",
         "SetJustifyH", "SetJustifyV", "SetWordWrap", "SetTextColor", "SetMaxLetters",
-        "ClearFocus", "RegisterEvent", "SetScrollChild", "SetVerticalScroll", "SetAutoFocus",
+        "ClearFocus", "RegisterEvent", "SetScrollChild", "SetVerticalScroll", "SetAutoFocus", "SetTexture", "SetAlpha",
         "SetCursorPosition", "SetMaxLines", "SetTextInsets", "SetMultiLine" }) do f[k] = noop end
     function f:GetWidth() return 580 end
     function f:GetStringHeight() return 80 end
     function f:CreateFontString() return widget(self) end
+    function f:CreateTexture() return widget(self) end
     function f:SetText(s) self.text = s end
     function f:SetDefaultText(s) self.text = s end
     function f:GetText() return self.text end
@@ -66,11 +67,13 @@ local ns = {
     CreateNGSection=function(p) return widget(p) end,
     Confirm={Show=function(opts) confirmation=opts end},
     NNL={
+        StateView={}, Theme={ FONT={}, COLORS={ goldRaw={r=1,g=.82,b=0} } },
         Widgets={CreateDropdown=function(p,opts) return widget(p,opts.name) end, SetTooltip=noop},
         Scroll={CreateFrame=function(p) return widget(p) end},
     },
 }
 function LibStub() return ns.NNL end
+assert(loadfile(ROOT.."/Addons/NobleNextLib/Widgets/StateView.lua"))()
 NobleNextAPI = ns
 local function visible(text)
     for _,f in ipairs(frames) do
@@ -128,11 +131,16 @@ assert(spec.id=="reputation")
 local panel=spec.init(widget())
 panel:Show()
 assert(#messages==0)
+assert(visible("Репутация персонажа") and visible("Введите имя") and not visible("Узнавание"))
 click("Из цели")
-assert(#messages==0)
+assert(#messages==0 and visible("Цель не выбрана"))
+click("Открыть")
+assert(#messages==0 and visible("Введите имя персонажа."))
 put("ReputationName","Аллен")
 target=guid;click("Из цели")
+assert(visible("Загрузка") and not visible("Цель не выбрана"))
 reply(last("case"),case(6,true))
+assert(not visible("Репутация персонажа") and visible("Узнавание"))
 assert(fields.ReputationName.text=="Аделина")
 click("Открыть")
 assert(last("case").name=="Аделина")
@@ -141,6 +149,7 @@ target="17";click("Из цели")
 local stale=last("case")
 assert(stale.targetGuid=="17")
 target=nil;panel.scripts.OnEvent(panel,"PLAYER_TARGET_CHANGED")
+assert(visible("Цель изменилась.") and not visible("Узнавание"))
 strlower = string.lower
 GetRealmName = function() return "NG-Dev" end
 GetNormalizedRealmName = function() return "NGDev" end

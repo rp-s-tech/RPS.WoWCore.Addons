@@ -2,6 +2,7 @@
 -- GM/Commands/Browser.lua - браузер определений /nn commands [search]
 
 local _, ns = ...
+local Theme = LibStub("NobleNextLib-1.0").Theme
 
 local MODULE_NAME = "Команды"
 local selectedDef = nil
@@ -204,8 +205,11 @@ local function refreshDetail(def)
     if not Ui.Detail then
         return
     end
+    local canRun = isSafeExecute(def)
+    Ui.ExecBtn:SetEnabled(canRun)
+    Ui.ExecBtn:SetShown(canRun)
     if not def then
-        Ui.Detail:SetText("Выберите команду из списка.\n\nКаталоги CommandDefinitions ещё не загружены или пусты.")
+        Ui.Detail:SetText("Нет доступных команд. Попробуйте изменить запрос.")
         return
     end
     local lines = {
@@ -219,7 +223,9 @@ local function refreshDetail(def)
         lines[#lines + 1] = ns.Color("white", "Пример: ") .. tostring(def.examples[1])
     end
     lines[#lines + 1] = ""
-    lines[#lines + 1] = ns.Color("gray", "Клик - детали. Shift+клик или кнопка - вставить шаблон.")
+    lines[#lines + 1] = ns.Color("gray", canRun
+        and "Shift+клик вставляет шаблон в чат без отправки."
+        or "Доступен только шаблон. Проверьте параметры в чате перед отправкой.")
     Ui.Detail:SetText(table.concat(lines, "\n"))
 end
 
@@ -238,10 +244,6 @@ local function refreshList(filterText)
             def = def,
             destructive = def.destructive,
         }
-    end
-
-    if Ui.List then
-        Ui.List:SetRows(rows)
     end
 
     if selectedDef then
@@ -263,6 +265,7 @@ local function refreshList(filterText)
         selectedDef = nil
     end
     refreshDetail(selectedDef)
+    if Ui.List then Ui.List:SetRows(rows) end
 end
 
 local function InitCommandsModule(parent)
@@ -275,8 +278,8 @@ local function InitCommandsModule(parent)
     Title:SetTextColor(ns.COLORS.goldRaw.r, ns.COLORS.goldRaw.g, ns.COLORS.goldRaw.b)
     Title:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -10)
 
-    local Help = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    Help:SetText("Все доступные определения DM и GM. Вставка шаблона в чат без выполнения; права проверяет сервер.")
+    local Help = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    Help:SetText("Прямой запуск доступен для безопасных команд без обязательных параметров.")
     Help:SetPoint("TOPLEFT", Title, "BOTTOMLEFT", 0, -4)
     Help:SetPoint("RIGHT", f, "RIGHT", -12, 0)
     Help:SetJustifyH("LEFT")
@@ -326,13 +329,15 @@ local function InitCommandsModule(parent)
         visibleCount = 12,
         scrollFrame = scroll,
         onClick = function(row)
-            selectedDef = row.def
-            refreshDetail(selectedDef)
+            refreshDetail(row.def)
+            Ui.List:Refresh()
             if IsShiftKeyDown and IsShiftKeyDown() then
                 insertIntoChat(buildTemplate(selectedDef))
             end
         end,
         renderRow = function(btn, row)
+            local selected = selectedDef and row.name == defPathString(selectedDef)
+            Theme.Apply(btn, selected and "rowSelected" or "row")
             local fs = btn.fs or btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
             btn.fs = fs
             fs:ClearAllPoints()
@@ -413,6 +418,7 @@ local function InitCommandsModule(parent)
     end)
 
     local ExecBtn = ns.CreateNGButton(DetailSection, "Выполнить", 100, 24)
+    Ui.ExecBtn = ExecBtn
     ExecBtn:SetPoint("BOTTOMRIGHT", DetailSection, "BOTTOMRIGHT", -16, 12)
     ExecBtn:SetScript("OnClick", function()
         if not selectedDef then
@@ -423,7 +429,7 @@ local function InitCommandsModule(parent)
     end)
     ExecBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:AddLine("Только безопасные команды без обязательных args", 1, 1, 1)
+        GameTooltip:AddLine("Только безопасные команды без обязательных параметров", 1, 1, 1)
         GameTooltip:AddLine("Shift+клик по списку только вставляет шаблон в чат", 0.7, 0.7, 0.7, true)
         GameTooltip:Show()
     end)

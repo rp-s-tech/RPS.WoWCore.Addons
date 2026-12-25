@@ -8,6 +8,16 @@ local spawnId = { name = "spawnId", type = "string", required = true }
 
 ns.CommandDefinitions.RegisterMany({
     {
+        path = { "rps", "phase", "layer" },
+        syntax = ".rps phase layer <add / set / del / info / reset> [1 2 ...]",
+        description = "Без цели меняет ваши слои, с целью - слои игрока или НИП. set 2 оставляет второй, add 1 добавляет первый, del 2 снимает второй. Окно - /nnlayers.",
+        args = {
+            { name = "action", type = "choice", required = true, choices = { "add", "set", "del", "info", "reset" } },
+            { name = "layers", type = "string", required = false },
+        },
+        destructive = "db", console = false, responseMode = "system",
+    },
+    {
         path = { "rps", "phase", "help" },
         syntax = ".rps phase help",
         description = "Справка по logical RP World Maps phases.",

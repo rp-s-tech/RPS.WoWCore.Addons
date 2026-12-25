@@ -28,6 +28,7 @@
 !/tests/test_noblenext_deployment.py
 !/tests/test_object_search.py
 !/tests/test_permanent_appearance_runtime.py
+!/tests/test_phase_ux_runtime.py
 !/tests/test_projection_stability.py
 !/tests/test_quick_actions_runtime.py
 !/tests/test_retail_compat_runtime.py
@@ -57,6 +58,8 @@
 !/tests/fixtures/noblenext_data.lua
 !/tests/fixtures/object_lookup.cpp
 !/tests/fixtures/object_search.lua
+!/tests/fixtures/phase_layers.lua
+!/tests/fixtures/phase_layers.cpp
 !/tests/fixtures/phase_ux.lua
 !/tests/fixtures/player_ux.lua
 !/tests/fixtures/quick_actions.lua

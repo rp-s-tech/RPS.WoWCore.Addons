@@ -69,6 +69,7 @@ local function module(title)
     return assert(ns.modules[id],"module storage must be keyed by id: "..title)
 end
 ns.NNL={Widgets={},Scroll={CreateFrame=function(parent) return object('ScrollFrame',nil,parent) end}}
+ns.NNL.Widgets.SetTooltip=function(button,title,body) button.tooltip={title,body} end
 ns.NNL.Widgets.CreateButton=function(parent,options)
     local f=object('Button',nil,parent);f.text=options.text;f.options=options;f.scripts.OnClick=options.onClick
     buttons[#buttons+1]=f;return f
@@ -207,6 +208,7 @@ ns.Phases={State={list={},details={},caps={can_create='1'},current={phase='0'}},
     Create=function(...) createArgs={...} end, Sync=function(callback) callback(true,{}) end,
     Get=function(id,callback) callback(true,{}) end}
 load('GM/Phase/Panel.lua');local phase=ns.PhasePanel.Init(UIParent)
+assert(find('Слои').tooltip[2]:find('.help rps phase layer',1,true))
 phase.scripts.OnShow()
 assert(not find('Настройки').enabled and not find('Права').enabled and not find('Войти').enabled)
 for _,name in ipairs({'PhaseCreateName','PhaseCreateMap','PhaseCreateDesc'}) do

@@ -307,7 +307,6 @@ ns.CommandDefinitionExpectedPaths = {
     "rps phase set spawn",
     "rps phase set enter-spawn",
     "rps phase goto",
-    "rps pha set owner",
 
     -- Persistence helpers (4) - .rps persist *
     "rps persist npc-bake",

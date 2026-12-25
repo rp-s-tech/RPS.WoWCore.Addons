@@ -83,8 +83,10 @@ local BUTTON_ACCENTS = {
 }
 local HOVER_TEXT = {1, 0.97, 0.88, 1}
 local ACTIVE_TEXT = {1, 0.88, 0.58, 1}
-local PRESSED_TEXT = {0.86, 0.74, 0.52, 1}
+local PRESSED_TEXT = {0.96, 0.88, 0.70, 1}
 local BASE_TEXT = {0.95, 0.90, 0.80, 1}
+local DISABLED_FILL = {0.15, 0.14, 0.13, 1}
+local DISABLED_BORDER = {0.37, 0.34, 0.29, 1}
 
 function Widgets.CreateButton(parent, options)
     options = options or {}
@@ -133,9 +135,9 @@ function Widgets.CreateButton(parent, options)
         hoverGlow:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -1, 1)
     end
     if Theme.SetSolid then
-        Theme.SetSolid(hoverGlow, 1, 0.90, 0.62, 0.16)
+        Theme.SetSolid(hoverGlow, 1, 0.90, 0.62, 0.07)
     elseif hoverGlow.SetColorTexture then
-        hoverGlow:SetColorTexture(1, 0.90, 0.62, 0.16)
+        hoverGlow:SetColorTexture(1, 0.90, 0.62, 0.07)
     end
     if hoverGlow.SetBlendMode then hoverGlow:SetBlendMode("ADD") end
     if btn.SetHighlightTexture then btn:SetHighlightTexture(hoverGlow, "ADD") end
@@ -144,15 +146,20 @@ function Widgets.CreateButton(parent, options)
 
     local function Paint(hover, pressed)
         if not Theme.BUTTON or not btn.SetBackdropColor then return end
-        local variantName = btn._nnActive and "primary" or variant
+        local enabled = not btn.IsEnabled or btn:IsEnabled()
+        local active = btn._nnActive and variant ~= "danger"
+        local variantName = active and "primary" or variant
         local palette = Theme.BUTTON[variantName] or Theme.BUTTON.secondary
         if hover == nil and btn.IsMouseMotionFocus then hover = btn:IsMouseMotionFocus() end
-        hover = hover and btn:IsEnabled()
+        hover = hover and enabled
         if pressed == nil then pressed = btn._nnPressed end
         pressed = pressed and hover
         local accent = BUTTON_ACCENTS[variantName]
             or (Theme.Palette and Theme.Palette.borderAccent) or palette.border
-        if pressed then
+        if not enabled then
+            btn:SetBackdropColor(unpack(DISABLED_FILL))
+            btn:SetBackdropBorderColor(unpack(DISABLED_BORDER))
+        elseif pressed then
             -- Recessed fill: darker than hover but still warmer than the resting fill.
             local source = palette.hover
             btn:SetBackdropColor(source[1] * 0.76, source[2] * 0.72, source[3] * 0.70,
@@ -163,7 +170,7 @@ function Widgets.CreateButton(parent, options)
             btn:SetBackdropBorderColor(accent[1], accent[2], accent[3], 1)
         else
             btn:SetBackdropColor(unpack(palette.fill))
-            if btn._nnActive then
+            if active then
                 btn:SetBackdropBorderColor(unpack(Theme.Palette and Theme.Palette.borderAccent or palette.border))
             else
                 btn:SetBackdropBorderColor(unpack(palette.border))
@@ -182,9 +189,10 @@ function Widgets.CreateButton(parent, options)
         local label = btn.GetFontString and btn:GetFontString()
         if label and label.SetTextColor then
             local color
-            if pressed then color = PRESSED_TEXT
+            if not enabled then color = (Theme.Palette and Theme.Palette.textMuted) or BASE_TEXT
+            elseif pressed then color = PRESSED_TEXT
             elseif hover then color = HOVER_TEXT
-            elseif btn._nnActive then color = (Theme.Palette and Theme.Palette.textGold) or ACTIVE_TEXT
+            elseif active then color = (Theme.Palette and Theme.Palette.textGold) or ACTIVE_TEXT
             else color = (Theme.Palette and Theme.Palette.textPrimary) or BASE_TEXT end
             label:SetTextColor(color[1], color[2], color[3], color[4] or 1)
         end
@@ -231,7 +239,7 @@ function Widgets.CreateButton(parent, options)
         end, postcall)
         btn:HookScript("OnDisable", function(self)
             self._nnHovered, self._nnPressed = false, false
-            self:SetAlpha(0.45)
+            self:SetAlpha(0.80)
             Paint(false)
         end, postcall)
         btn:HookScript("OnEnable", function(self)

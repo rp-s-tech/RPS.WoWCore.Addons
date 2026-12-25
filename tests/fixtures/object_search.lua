@@ -276,17 +276,34 @@ function cases.nearby_selection()
     assert(sent[#sent][2]:sub(6)=="gobject near 50")
     packet("a")
     for _,guid in ipairs({17,18}) do
-        packet("m",guid.." (Entry: 100) - |cffffffff|Hgameobject:"..guid.."|h[Chest X:1.0 Y:2.0 Z:3.0 MapId:0]|h|r [RP phase: 7]")
+        local suffix=guid==18 and " [RP Layers: 1+2+32]|r" or ""
+        packet("m",guid.." (Entry: 100) - |cffffffff|Hgameobject:"..guid.."|h[Chest X:1.0 Y:2.0 Z:3.0 MapId:0]|h|r [RP phase: 7]"..suffix)
     end
     packet("o")
     local count=0
     for _,b in ipairs(buttons) do
         if b.meta and b.shown and b.meta:GetText():find("GUID:") then
             count=count+1
-            if b.meta:GetText():find("GUID: 18",1,true) then b.scripts.OnClick() end
+            if b.meta:GetText():find("GUID: 18",1,true) then
+                assert(b.meta:GetText():find("Слои: 1+2+32",1,true))
+                b.scripts.OnClick()
+            else
+                assert(not b.meta:GetText():find("Слои:",1,true), "legacy replies have no known layers")
+            end
         end
     end
     assert(count==2,"same template must retain distinct nearby spawns")
+    local opened
+    ns.PhaseLayers={Open=function(kind,id) opened={kind,id} end}
+    click("Слои");assert(opened[1]=="gameobject" and opened[2]==18)
+    local update=subscribers["RP_LAYERS_READ:gm-object-search"]
+    update("gameobject","18","7","2+3")
+    update("gameobject","18","8","4")
+    for _,b in ipairs(buttons) do
+        if b.meta and b.shown and b.meta:GetText():find("GUID: 18",1,true) then
+            assert(b.meta:GetText():find("Слои: 2+3",1,true))
+        end
+    end
     local token=tonumber(commands[#commands]:match("^%.movego 18 (%d+)$"))
     assert(token and NobleNextGobMover.GetTarget()==0)
     NobleNextGobMover.SetTarget("18","Test","7",100,token)

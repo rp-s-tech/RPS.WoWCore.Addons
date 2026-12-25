@@ -2,7 +2,7 @@ local MogIt,mog = ...;
 local L = mog.L;
 
 local f = mog:CreateFilter("name");
-local searchString;
+local searchString, idFilter;
 
 f:SetHeight(35);
 
@@ -19,6 +19,8 @@ f.edit:SetPoint("RIGHT",f.label,"RIGHT",-2,0);
 f.edit:SetAutoFocus(false);
 f.edit:HookScript("OnTextChanged",function(self,user)
 	searchString = self:GetText():lower();
+	local bridge = mog:GetModule("NobleNext")
+	idFilter = bridge and bridge.IDFilter and bridge.IDFilter(searchString)
 	mog:BuildList();
 end);
 
@@ -30,6 +32,7 @@ function f.Filter(item)
 	if type(item) == "table" then
 		return item.name:lower():find(searchString, nil, true)
 	end
+	if idFilter then return idFilter(item) end
 	local link = mog:GetItemLinkFromSource(item)
 	if not link or not C_Item.DoesItemExistByID(link) then return end
 	local item = mog:GetItemInfo(link, "BuildList");

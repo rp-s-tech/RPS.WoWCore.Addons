@@ -16,6 +16,7 @@ GM/Army/Init.lua
 GM/Waypoints/Editor.lua
 GM/Master/Init.lua
 GM/Pet/Init.lua
+GM/Phase/Layers.lua
 GM/Phase/Panel.lua
 GM/Phase/Init.lua
 GM/Battle/RPS.lua

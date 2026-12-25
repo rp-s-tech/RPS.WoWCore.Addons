@@ -110,6 +110,14 @@ local function init(parent)
     local refresh = ns.CreateNGButton(panel, "Обновить", 108, 25)
     refresh:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -12, -12)
     NNL.Widgets.SetTooltip(open, "Открыть дело по имени", "Введите имя персонажа, в том числе вне игры.")
+    NNL.Widgets.SetTooltip(target, "Открыть дело выбранного игрока", "Выберите персонажа в мире и нажмите «Из цели».")
+    local lookupHelp = "Введите имя персонажа и нажмите «Открыть». Можно искать и тех, кто вне игры.\nЧтобы открыть дело выбранного игрока, нажмите «Из цели»."
+    local lookup = NNL.Widgets.CreateStateView(panel, {
+        title = "Репутация персонажа", icon = "Interface/AddOns/NobleNext/Assets/Icons/Rulebook",
+        text = lookupHelp,
+    })
+    lookup:SetPoint("TOPLEFT", panel, "TOPLEFT", 12, -48)
+    lookup:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -12, 12)
     local heading = label(panel, "", 53)
     heading:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -383, -53)
 
@@ -232,6 +240,13 @@ local function init(parent)
     note:SetHeight(44)
     note:SetJustifyH("LEFT")
     note:SetWordWrap(true)
+    local function lookupWarning(message)
+        if current then
+            note:SetText(message)
+        else
+            lookup:SetState("warning", lookupHelp, message)
+        end
+    end
     local save = ns.CreateNGButton(panel, "Сохранить", 110, 27)
     save:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -12, 16)
     local revoke = ns.CreateNGButton(panel, "Снять статус", 124, 27)
@@ -403,6 +418,9 @@ local function init(parent)
         if not browsing then directory:Hide() end
         if not keep and review then review = nil; resetLog() end
         local showingLog = active == "history" or review ~= nil
+        lookup:SetShown(current == nil)
+        refresh:SetShown(current ~= nil)
+        for _, button in pairs(buttons) do button:SetShown(current ~= nil) end
         org:SetShown(not suspended and not showingLog and row ~= nil)
         for key, page in pairs(pages) do
             page:SetShown(showingLog and key == "history" or not showingLog and key == active and row ~= nil)
@@ -470,7 +488,7 @@ local function init(parent)
         enabled()
     end
 
-    local function clear(message)
+    local function clear(message, level)
         cancelPending()
         current, row, active, trackTarget, retry, suspended = nil, nil, nil, nil, nil, nil
         resetLog()
@@ -478,14 +496,15 @@ local function init(parent)
         search:SetText("")
         filter()
         render(false)
-        note:SetText(message or "")
+        note:SetText("")
+        lookup:SetState(level or (message and "warning" or "empty"), message or lookupHelp)
     end
 
     local function fail(job, code)
         local message = R.ErrorText(job.request.name and code == "invalid_target" and "not_found" or code)
         local transient = code == "timeout" or code == "unavailable" or code == "busy" or code == "rate_limit"
         if code == "forbidden" or code == "invalid_target" or code == "not_found" then
-            clear(message)
+            clear(message, "error")
         elseif job.write and code == "conflict" then
             changed, dirty = true, true
             read({ targetGuid = current.targetGuid }, "Конфликт версий. Сверьте черновик с новым состоянием.")
@@ -501,7 +520,7 @@ local function init(parent)
             render(true)
             note:SetText("Дело недоступно. Нажмите «Обновить», чтобы вернуть черновик.")
         elseif job.request.op == "case" or job.request.op == "history" then
-            clear(message)
+            clear(message, "error")
         elseif job.invalidated then
             read({ targetGuid = current.targetGuid }, message)
         else
@@ -629,9 +648,9 @@ local function init(parent)
     local function openCase(request)
         confirmDiscard(function()
             if request.targetGuid and R.TargetGuid("target") ~= request.targetGuid then
-                return note:SetText("Цель изменилась. Выберите её ещё раз.")
+                return lookupWarning("Цель изменилась. Выберите её ещё раз.")
             end
-            clear("Загрузка...")
+            clear("Загрузка...", "loading")
             trackTarget = request.targetGuid
             read(request, "Дело открыто.")
         end)
@@ -639,12 +658,12 @@ local function init(parent)
     local function openByName()
         if review or retry or (pending and pending.write) then return end
         local query = trim(name:GetText())
-        if query == "" or query:find("[|%c]") then return note:SetText("Введите имя персонажа.") end
+        if query == "" or query:find("[|%c]") then return lookupWarning("Введите имя персонажа.") end
         local nick, realm = query:match("^([^-]+)%-(.+)$")
         if realm then
             local function key(value) return strlower((value or ""):gsub("[%s%-]", "")) end
             if key(realm) == "" or (key(realm) ~= key(GetRealmName()) and key(realm) ~= key(GetNormalizedRealmName())) then
-                return note:SetText("Укажите персонажа этого игрового мира.")
+                return lookupWarning("Укажите персонажа этого игрового мира.")
             end
             query = nick
         end
@@ -655,7 +674,7 @@ local function init(parent)
     name:SetScript("OnEnterPressed", openByName)
     target:SetScript("OnClick", function()
         local guid = R.TargetGuid("target")
-        if not guid then return note:SetText("Выберите персонажа.") end
+        if not guid then return lookupWarning("Цель не выбрана. Выберите игрока.") end
         openCase({ targetGuid = guid })
     end)
     refresh:SetScript("OnClick", function()
@@ -801,7 +820,7 @@ local function init(parent)
     panel:SetScript("OnEvent", function(_, event)
         if event == "PLAYER_LEAVING_WORLD" then
             name:SetText("")
-            return clear("Введите имя персонажа или выберите цель.")
+            return clear()
         end
         if trackTarget and trackTarget ~= R.TargetGuid("target") then clear("Цель изменилась.") end
     end)
@@ -816,7 +835,7 @@ local function init(parent)
         end)
     end
     panel:SetScript("OnShow", function()
-        clear("Введите имя персонажа или выберите цель.")
+        clear()
         refreshToken = {}
         schedule(refreshToken)
     end)

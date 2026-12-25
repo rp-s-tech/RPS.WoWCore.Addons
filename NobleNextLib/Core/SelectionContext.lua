@@ -48,9 +48,9 @@ local function Restore()
             name = db.SelectionGo.name,
         }
     end
-    if type(db.SelectionNpc) == "table" and PositiveId(db.SelectionNpc.guid) then
+    if type(db.SelectionNpc) == "table" and ns.Util.SpawnId(db.SelectionNpc.guid) then
         state.npc = {
-            guid = PositiveId(db.SelectionNpc.guid),
+            guid = ns.Util.SpawnId(db.SelectionNpc.guid),
             entry = PositiveId(db.SelectionNpc.entry),
             name = db.SelectionNpc.name,
         }
@@ -61,7 +61,7 @@ function Ctx.PushHistory(kind, record)
     if not kind or type(record) ~= "table" then
         return
     end
-    local guid = (kind == "go" and ns.Util.SpawnId or PositiveId)(record.guid)
+    local guid = ns.Util.SpawnId(record.guid)
     if not guid then
         return
     end
@@ -130,7 +130,7 @@ function Ctx.ClearGo()
 end
 
 function Ctx.SetNpc(guid, entry, name)
-    guid = PositiveId(guid)
+    guid = ns.Util.SpawnId(guid)
     if not guid then
         -- entry-only select (lookup) - keep soft entry context without guid
         entry = PositiveId(entry)
@@ -166,6 +166,8 @@ function Ctx.ClearNpc()
     Persist()
 end
 
+-- The recent NPC list is persisted. Keep the last server observation only for this session.
+local nearLayers = setmetatable({}, { __mode = "k" })
 function Ctx.RememberNearNpc(row)
     if type(row) ~= "table" then
         return
@@ -173,7 +175,7 @@ function Ctx.RememberNearNpc(row)
     local db = EnsureCharDB()
     db.NpcNearCache = db.NpcNearCache or {}
     local cache = db.NpcNearCache
-    local guid = PositiveId(row.guid)
+    local guid = ns.Util.SpawnId(row.guid)
     if not guid then
         return
     end
@@ -187,6 +189,7 @@ function Ctx.RememberNearNpc(row)
         entry = PositiveId(row.entry),
         name = row.name,
     })
+    nearLayers[cache[1]] = row.layers
     while #cache > 30 do
         table.remove(cache)
     end
@@ -195,6 +198,21 @@ end
 function Ctx.GetNearNpcs()
     return EnsureCharDB().NpcNearCache or {}
 end
+
+function Ctx.GetNearNpcLayers(row)
+    return nearLayers[row]
+end
+
+ns.Subscribe("RP_LAYERS_READ", "npc-history", function(kind, id, phase, layers)
+    if kind ~= "creature" then return end
+    for _, row in ipairs(Ctx.GetNearNpcs()) do
+        if tostring(row.guid) == id then
+            nearLayers[row] = layers
+            ns.Emit("NPC_HISTORY_CHANGED")
+            return
+        end
+    end
+end)
 
 local boot = CreateFrame("Frame")
 boot:RegisterEvent("PLAYER_LOGIN")

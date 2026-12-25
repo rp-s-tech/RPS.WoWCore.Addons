@@ -7,7 +7,7 @@ local function object(kind, name, parent, template)
     if kind=="DropdownButton" then f.height=26 end
     if name then _G[name] = f end
     frames[#frames+1] = f
-    for _, key in ipairs({"SetTextColor", "SetJustifyH", "SetVertexColor",
+    for _, key in ipairs({"SetJustifyH", "SetVertexColor",
         "SetMaxLetters", "SetAutoFocus", "SetFont", "SetFontObject", "SetMultiLine", "SetNumeric", "SetBackdrop",
         "SetBackdropColor", "SetBackdropBorderColor", "ClearFocus", "EnableMouseWheel"}) do f[key] = noop end
     function f:SetAllPoints(other) self.fill=other or self.parent end
@@ -21,6 +21,12 @@ local function object(kind, name, parent, template)
     function f:GetHeight() return geometry(self)[4] end
     function f:GetParent() return self.parent end
     function f:SetText(text) self.text=text end
+    function f:SetTextColor(...) self.textColor={...} end
+    function f:GetUnboundedStringWidth()
+        -- Exercise the long/short label choice without assuming a real font renderer.
+        local widths={["Замена"]=46,["Активир."]=54,["Удалить"]=49,["К объекту"]=58,["В группу"]=52,["Ближайший"]=70}
+        return widths[self.text] or 36
+    end
     function f:SetEnabled(enabled) self.enabled=enabled end
     function f:SetAlpha(alpha) self.alpha=alpha end
     function f:GetText() return self.text end
@@ -174,6 +180,8 @@ click("Вперёд");assert(#calls==0 and #errors==1, "missing selection must n
 click("Ближайший объект");assert(commands[#commands]:match("^%.movego 0 %d+$"))
 click("Выбрать");assert(commands[#commands]:match("^%.movego 0 %d+$"))
 NobleNextGobMover.SetTarget(17,"Object",8,nil,tonumber(commands[#commands]:match("(%d+)$")))
+ns.PhaseLayers={Open=function(kind,id) ns.layerRequest={kind,id} end}
+click("Слои объекта");assert(ns.layerRequest[1]=="gameobject" and ns.layerRequest[2]==17)
 GobMover_Step:SetText("oops");click("Вперёд");assert(#calls==0)
 GobMover_Step:SetText("0,25");click("Вперёд")
 assert(calls[1][2]=="Nudge" and calls[1][3]==17 and calls[1][4]=="F" and calls[1][5]==.25)
@@ -187,6 +195,7 @@ GobMover_Scale:SetText("0,75");click("Применить")
 assert(#commands==commandCount+1 and commands[#commands]==".gobject set scale 17 0.75" and #calls==1)
 GobMover_RotStep:SetText("x");click("По часовой");assert(#calls==1, "invalid negative angle must not throw/send")
 click("Группа");GobMover_Scale:SetText("1,1");click("Применить")
+ns.layerRequest=nil;click("Слои объекта");assert(not ns.layerRequest,"cannot assign a group by its root")
 assert(#commands==commandCount+2 and commands[#commands]==".gobject group scale 17 1.1" and #calls==1)
 click("Сброс поворота");assert(#commands==commandCount+2 and #calls==1, "group reset must not turn a single object")
 GobMover_RotStep:SetText("15");click("По часовой");assert(commands[#commands]==".gobject group rotate 17 -15")
@@ -281,6 +290,19 @@ local function miniBounds(root)
         while owner and owner~=root do owner=owner.parent end
         if owner==root and control.kind=="Button" and isVisible(control) then
             contains(parent,control)
+            if control.captionLabel then
+                local label=control.captionLabel
+                assert(label:GetUnboundedStringWidth()<=label:GetWidth(),"truncated mapper action: "..label:GetText())
+                contains(control.captionFrame,label)
+            end
+            if control.actionIconKey=="Delete" or control.actionIconKey=="Replace" then
+                local label=assert(control.captionLabel,"destructive actions need a visible label")
+                local tint=assert(label.textColor,"destructive actions need a distinct caption")
+                assert(tint[1]>tint[2] and tint[2]>tint[3])
+                if label:GetWidth()>=60 then
+                    assert(label:GetText()==control.captionText,"restore full caption when space allows")
+                end
+            end
             controls[#controls+1]=control
         end
         if parent and parent.parent==root and control.kind=="Frame" and isVisible(control) then
@@ -578,13 +600,29 @@ assert(row.sub:GetText()==note, "notes must not be truncated mid UTF-8 sequence"
 
 frames={}
 load("GM/POI/Types.lua")
+assert(loadfile(ROOT.."/Addons/NobleNextLib/Theme/Tokens.lua"))()
 ns.PoiIconForKey=function() return "icon" end
 ns.PoiFallbackIconForKey=ns.PoiIconForKey
 load("GM/POI/Editor.lua")
 local beforePoiInit=#commands
 local poiParent=object("Frame");poiParent.bounds={0,0,606,446}
 ns.PoiEditor.Init(poiParent)
+local poiList=lists[#lists]
+local poiRow=object("Button",nil,poiList.parent)
+local poiHelp
+for _,f in ipairs(frames) do
+    if type(f.text)=="string" and f.text:find("Выберите точку в списке",1,true) then poiHelp=f end
+end
+assert(poiHelp)
+local oldApply=lib.Theme.Apply
+lib.Theme.Apply=function(frame,preset) frame.preset=preset end
+function poiList:Refresh() self.opts.renderRow(poiRow,{id=42,name="Название",iconKey="Tavern",colorKey=5}) end
 ns.PoiEditor.OnSelectPoi(42,"Название","old description",3,2,"Организация","Tavern",5)
+assert(poiRow.preset=="rowSelected" and poiHelp.text:find("#42",1,true))
+poiList.opts.renderRow(poiRow,{id=41,name="Другая",iconKey="Misc",colorKey=0})
+assert(poiRow.preset=="row","recycled row must not inherit POI selection")
+poiList:Refresh()
+assert(poiRow.preset=="rowSelected")
 assert(#commands==beforePoiInit,'creating dropdowns and selecting a server row must not send changes')
 local dropdowns={};for _,f in ipairs(frames) do if f.kind=="DropdownButton" then dropdowns[#dropdowns+1]=f end end
 assert(#dropdowns==3)
@@ -624,6 +662,8 @@ assert(commands[#commands-1]=='.poi set name 42 Дом "Синий дуб"', "Ta
 click("Создать здесь")
 assert(commands[#commands]=='.poi create "Дом \\"Синий дуб\\"" 3 " " 1', "create color must not shift into empty description slot")
 assert(PoiId:GetText()=="" and PoiId.enabled==false, "creation must clear the previous selected ID; the new ID comes from server list")
+assert(poiRow.preset=="row" and poiHelp.text:find("Выберите точку в списке",1,true))
+lib.Theme.Apply=oldApply
 before=#commands;click("Применить все изменения");assert(#commands==before, "creation must not leave Apply addressing the previous POI")
 ns.PoiEditor.OnSelectPoi(43,"New","",1,3,"System","Misc",0)
 assert(PoiOwner.enabled==false)
@@ -791,4 +831,12 @@ end
 request=calls[#calls]
 assert(request[2]=="SetAppearance" and request[3]=="1-4" and request[4]==1 and request[6]=="scale" and request[7]==1.25,
     "layout must preserve the selected NPC/variation command")
+
+do
+    load("GM/Npc/Init.lua")
+    modules["NPC"](object("Frame"))
+    NpcPanel_Guid:SetText("18446744073709551615")
+    click("Слои")
+    assert(ns.layerRequest[1]=="creature" and ns.layerRequest[2]=="18446744073709551615")
+end
 

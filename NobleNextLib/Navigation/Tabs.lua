@@ -17,14 +17,13 @@ end
 function Tabs.SetSelected(btn, selected)
     if not btn then return end
     if btn.SetBackdrop then
-        if selected then
-            Theme.Apply(btn, "tabSelected")
-            local fs = btn:GetFontString()
-            if fs then fs:SetTextColor(1, 0.9, 0.7) end
-        else
-            Theme.Apply(btn, "tab")
-            local fs = btn:GetFontString()
-            if fs then fs:SetTextColor(0.75, 0.75, 0.75) end
+        Theme.Apply(btn, selected and "tabSelected" or "tab")
+        local fs = btn:GetFontString()
+        if fs then
+            local color = Theme.Palette and Theme.Palette[selected and "textPrimary" or "textSecondary"]
+            if color then fs:SetTextColor(color[1], color[2], color[3])
+            elseif selected then fs:SetTextColor(1, 0.9, 0.7)
+            else fs:SetTextColor(0.75, 0.75, 0.75) end
         end
     end
     btn._nnSelected = selected and true or false

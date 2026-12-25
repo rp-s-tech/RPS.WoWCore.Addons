@@ -18,6 +18,73 @@ end
 if nextTimer then runNextTimer() end
 ''' + body)
 
+    def test_redirected_robe_views_are_disjoint_and_switch_to_live_gear_after_apply(self):
+        self.check(r'''
+local function camera(f)
+    f.parent=panel
+    function f:GetParent() return self.parent end
+    function f:SetParent(owner) self.parent=owner end
+    function f:GetPosition() return self.zoom or 0,0,0 end
+    function f:GetCameraPosition() return 3.22,0,0.84 end
+    function f:GetBottom() return 10 end
+    function f:SetPosition(x) self.zoom=x end
+    function f:SetPaused(value) self.paused=value end
+    function f:SetHeight(value) self.clipHeight=value end
+    function f:GetLight() return true,{} end
+    function f:SetLight() end
+    function f:FreezeAnimation() error("a projected robe must not freeze the character") end
+    function f:SetAnimation(id,variation) assert(id==0 and variation==0); self.playing=true end
+    function f:SetClipsChildren(value) self.clip=value end
+    function f:GetModelAlpha() return self.alpha or 1 end
+    function f:SetModelAlpha(a) self.alpha=a end
+    return f
+end
+camera(card);camera(panel)
+CreateFrame=function(kind) return camera(frame(kind)) end
+gear.legs='[229288,3]'
+click('Обновить');snapshot(gear)
+slot(11);click('Каталог MogIt')
+card.redirectRobe=true
+local sentBefore=#sent
+picked(271531,1)
+assert(drawCard(card,robeSource)==true and #sent==sentBefore)
+local hem=card._nnHem
+assert(hem and hem:IsShown() and hem.clip and hem.upper.clip and card.parent==hem.upper)
+assert(card.playing and hem.actor.playing and hem.actor:GetItemTransmogInfo(5).appearanceID==robeSource)
+assert(card:GetItemTransmogInfo(5).appearanceID~=robeSource)
+click('Применить');snapshot(gear)
+assert(command()=='display legs 271531 v1');finish()
+gear.legs='[271531,1]';snapshot(gear)
+assert(drawCard(card,robeSource)==true and card._nnWorn.actor.unit=='player')
+assert(card.alpha==0 and card.playing and not hem:IsShown() and not hem.upper.clip)
+ns.ClearDisplayProjection(card)
+assert(card.alpha==1 and not card._nnWorn:IsShown() and not card._nnDressSignature)
+-- The native equipped catalogue must not depend on the selected draft.
+wornLook[7]={appearanceID=robeSource}
+wornLook[5]={appearanceID=106005}
+local original=ns.EquippedRobeSource()
+assert(original==robeSource)
+function card:TryOn(id) self.tried=id;return 0 end
+local before=#sent
+assert(ns.DrawEquippedCandidate(card,311812,'chest',original))
+assert(card.tried==311812 and hem.actor:GetItemTransmogInfo(5).appearanceID==robeSource)
+local height=hem.clipHeight
+card.zoom=1.17;card._nnPaused=true;hem.scripts.OnUpdate(hem)
+assert(hem.clipHeight<height and hem.actor.zoom==card.zoom and hem.actor.paused)
+card._nnPaused=false;hem.scripts.OnUpdate(hem)
+assert(not hem.actor.paused)
+hem.scripts.OnHide(hem)
+assert(hem.actor.zoom==0 and not hem.x,'hidden camera must release its old zoom')
+ns.ClearDisplayProjection(card)
+assert(ns.DrawEquippedCandidate(card,50123,'head',original))
+assert(card:GetItemTransmogInfo(5).appearanceID==106005 and hem.actor.zoom==card.zoom)
+ns.ClearDisplayProjection(card)
+assert(ns.DrawEquippedCandidate(card,legsSource,'legs',original))
+assert(not hem:IsShown() and card:GetItemTransmogInfo(5).appearanceID==106005)
+wornLook[7]={appearanceID=legsSource}
+assert(not ns.EquippedRobeSource() and #sent==before)
+''')
+
     def test_failed_and_pending_results_do_not_redress_an_unchanged_candidate(self):
         self.check(r'''
 card.tryOnOverride=function(_,_,slotID)

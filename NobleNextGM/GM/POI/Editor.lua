@@ -67,6 +67,15 @@ local function getOwnerMode()
     return tonumber(Ui.OwnerTypeValue) or 1
 end
 
+local function setSelectedId(id)
+    if Ui.IdBox then Ui.IdBox:SetText(tostring(id or "")) end
+    if Ui.Help then
+        Ui.Help:SetText(id and ("Выбрана точка #" .. id .. ". Для сохранения нажмите «Применить все изменения».")
+            or "Выберите точку в списке справа, чтобы изменить её свойства.")
+    end
+    if Ui.List then Ui.List:Refresh() end
+end
+
 local function refreshAvailability()
     local allowed = ns.Access and ns.Access.Allows(2) == true or false
     local id = tonumber(Ui.IdBox and Ui.IdBox:GetText())
@@ -194,7 +203,7 @@ end
 
 local function createdRequestSent()
     -- The new ID is not yet known. Never leave Apply pointing at the old selection.
-    if Ui.IdBox then Ui.IdBox:SetText("") end
+    setSelectedId(nil)
     refreshAvailability()
     ns.PoiEditor.SetStatus("Запрос создания отправлен. Выберите новую точку в списке, затем задайте остальные свойства через «Применить».", "info")
 end
@@ -330,7 +339,7 @@ function ns.PoiEditor.UpdateListFromCache()
 end
 
 function ns.PoiEditor.OnSelectPoi(id, name, desc, poiType, ownerType, ownerName, iconKey, colorKey)
-    if Ui.IdBox then Ui.IdBox:SetText(tostring(id or "")) end
+    setSelectedId(id)
     if Ui.NameBox then Ui.NameBox:SetText(name or "") end
     if Ui.DescBox then
         Ui.DescBox:SetText(ns.PoiDescriptionForEdit(desc or ""))
@@ -385,14 +394,12 @@ function ns.PoiEditor.Init(parent)
     Title:SetTextColor(ns.COLORS.goldRaw.r, ns.COLORS.goldRaw.g, ns.COLORS.goldRaw.b)
     Title:SetPoint("TOP", f, "TOP", 0, -8)
 
-    local Help = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    Help:SetText("Выберите точку в списке. Изменения сохраняются кнопкой «Применить».")
-    Help:SetTextColor(0.5, 0.5, 0.5)
-    Help:SetPoint("BOTTOM", f, "BOTTOM", 0, 6)
+    Ui.Help = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    Ui.Help:SetTextColor(unpack(NNL.Theme.Palette.textSecondary))
+    Ui.Help:SetPoint("BOTTOM", f, "BOTTOM", 0, 6)
 
     Ui.StatusText = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    Ui.StatusText:SetPoint("BOTTOM", Help, "TOP", 0, 4)
-    Ui.StatusText:SetText("POI готов.")
+    Ui.StatusText:SetPoint("BOTTOM", Ui.Help, "TOP", 0, 4)
     Ui.StatusText:SetTextColor(0.55, 0.75, 1.0)
 
     -- Правая колонка: список.
@@ -429,6 +436,11 @@ function ns.PoiEditor.Init(parent)
             ns.PoiEditor.OnSelectPoi(row.id, row.name, row.desc, row.type, row.ownerType, row.ownerName or row.owner, row.iconKey, row.colorKey)
         end,
         renderRow = function(btn, row)
+            local selected = Ui.IdBox and tonumber(Ui.IdBox:GetText()) == tonumber(row.id)
+            if btn.poiSelected ~= selected then
+                NNL.Theme.Apply(btn, selected and "rowSelected" or "row")
+                btn.poiSelected = selected
+            end
             if not btn.icon then
                 btn.icon = btn:CreateTexture(nil, "ARTWORK")
                 btn.icon:SetSize(16, 16)
@@ -496,6 +508,7 @@ function ns.PoiEditor.Init(parent)
     Ui.IdBox:SetNumeric(true)
     Ui.IdBox:SetEnabled(false) -- selection comes from the server list, never a guessed new ID
     Ui.IdBox:SetPoint("TOPLEFT", EditSection, "TOPLEFT", 114, -60)
+    setSelectedId(nil)
 
     local NameLabel = ns.CreateNGLabel(EditSection, "Имя")
     NameLabel:SetPoint("TOPLEFT", EditSection, "TOPLEFT", 70, -86)

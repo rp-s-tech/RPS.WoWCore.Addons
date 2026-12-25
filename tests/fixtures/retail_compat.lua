@@ -356,6 +356,14 @@ elseif SCENARIO=="secrets" then
         and sends[1].target=="Tester","a plain UnitName must be used as the whisper target")
     pumpShort()
 
+    local denied
+    ns.Phases.SetOwner("42","Tester",function(ok,info) denied=not ok and info.reason end)
+    ns.Phases.SetOwner("42","Tester","for")
+    assert(denied=="force_required" and #sends==1)
+    ns.Phases.SetOwner("42","Tester","force")
+    pumpShort()
+    assert(#sends==2 and sends[2].message:match("^SET_OWNER|[^|]+|42|Tester|force$"))
+
     -- Secret UnitName/UnitFullName must never become a whisper target.
     sends={}
     UnitName=function() return secret end

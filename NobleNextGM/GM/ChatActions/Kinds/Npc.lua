@@ -15,6 +15,7 @@ local BTN = {
     go   = { action = "go",   label = "Go",   color = "ff629404" },
     del  = { action = "del",  label = "Del",  color = "ffff4444" },
     info = { action = "info", label = "Info", color = "ffffd100" },
+    layers = { action = "layers", label = "Слои", color = "ffc8a2ff" },
 }
 
 local function SendCmd(cmd, tag)
@@ -114,7 +115,7 @@ local function BuildInstanceButtons(guid, entry)
         entry = nil
     end
     local parts = {}
-    for _, key in ipairs({ "sel", "move", "go", "del", "info" }) do
+    for _, key in ipairs({ "sel", "move", "go", "del", "info", "layers" }) do
         local def = BTN[key]
         parts[#parts + 1] = R.MakeLink("npc", def.action, guid, entry, def.label, def.color)
     end
@@ -199,10 +200,13 @@ local function HandleNpcAction(action, guid, entry)
         return
     end
 
+    if action == "layers" then
+        ns.PhaseLayers.Open("creature", guid)
+        return
+    end
     if action == "sel" then
         if ns.SelectionContext then
             ns.SelectionContext.SetNpc(guid, entry, nil)
-            ns.SelectionContext.RememberNearNpc({ guid = guid, entry = entry })
         end
         if ns.Print then
             ns.Print("Цель NPC GUID " .. tostring(guid))
@@ -245,6 +249,7 @@ local function Rewrite(msg)
         return ("НИП %s (Entry %s, DisplayID %s) "):format(spawn, template, display)
             .. R.MakeLink("npc", "spawn", spawn, template, "Спавн", BTN.add.color) .. " "
             .. R.MakeLink("npc", "morph", spawn, display, "Морф", BTN.sel.color)
+            .. (spawn ~= "0" and " " .. R.MakeLink("npc", "layers", spawn, template, "Слои", BTN.layers.color) or "")
     end
     if IsCreatureEntryLookup(msg) then
         local entry = ExtractCreatureEntry(msg)
@@ -263,7 +268,8 @@ local function Rewrite(msg)
         local name = ExtractNpcName(msg)
         if guid then
             if ns.SelectionContext then
-                ns.SelectionContext.RememberNearNpc({ guid = guid, entry = entry, name = name })
+                ns.SelectionContext.RememberNearNpc({ guid = guid, entry = entry, name = name,
+                    layers = msg:match("%[RP phase: %d+%]%s+%[RP Layers: ([%d+]+)%]") })
             end
             return msg .. BuildInstanceButtons(guid, entry)
         end

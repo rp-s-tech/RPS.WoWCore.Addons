@@ -11,6 +11,11 @@ local slots = {
 }
 local clothing = {"chest", "shirt", "waist", "legs", "tabard"}
 local labels = {chest="Торс", shirt="Рубашка", waist="Пояс", legs="Ноги", tabard="Накидка"}
+local browseSlots = {"head","shoulders","back","chest","shirt","tabard","wrists","hands","waist","legs","feet","mainhand","offhand"}
+local originLabels = {all="Все предметы", server="Серверные", standard="Стандартные", unknown="Без подтверждения"}
+local slotNames = {head="Голова", shoulders="Плечи", lshoulder="Левое плечо", back="Спина",
+    chest="Грудь", shirt="Рубашка", tabard="Накидка", wrists="Запястья", hands="Кисти рук",
+    waist="Пояс", legs="Ноги", feet="Ступни", mainhand="Правая рука", offhand="Левая рука"}
 local inventorySlots = {
     INVTYPE_HEAD="head", INVTYPE_SHOULDER="shoulders", INVTYPE_CLOAK="back", INVTYPE_CHEST="chest", INVTYPE_ROBE="chest",
     INVTYPE_BODY="shirt", INVTYPE_TABARD="tabard", INVTYPE_WRIST="wrists", INVTYPE_HAND="hands", INVTYPE_WAIST="waist",
@@ -24,7 +29,7 @@ local generation, queued, rebuilding = 0, false, false
 local itemRequestLimit = 24
 local requestedItems, pendingItems = {}, 0
 local cards = setmetatable({}, {__mode="k"})
-local renderCard, detach
+local renderCard, detach, onEnter
 local stripLayout
 -- Raw appearance/source scans are expensive (thousands of C++ calls plus synchronous
 -- TRANSMOG_COLLECTION_* updates), so they are cached per slot/category combination.
@@ -36,13 +41,34 @@ local function sourceInfo(source)
     local info = source and api and api.GetSourceInfo and api.GetSourceInfo(source)
     if not (info and info.itemID and info.itemModID) then return end
     -- Preview-only carriers are internal projection data, not selectable clothes.
-    if info.itemID >= 1850000 and info.itemID < 1857815 then
+    if info.itemID >= 1850000 and info.itemID < 1858205 then
         if source == info.itemID and info.itemModID == 0 then return end
         local index = info.visualID and source - 500000 - info.visualID * 5
         if index and index >= 0 and index < 5 and info.itemID == 1850000 + math.floor(info.visualID / 128) * 5 + index
             and info.itemModID == 1 + info.visualID % 128 then return end
     end
     return info
+end
+
+-- Site ranges include republished legacy sources. Never classify by item ID alone.
+local function originOf(id, info)
+    local customItem = info.itemID >= 900000 and info.itemID <= 999999
+    local customSource = id >= 400000 and id <= 409999 or id >= 310000 and id <= 319999
+    if not customItem and not customSource then return "standard" end
+    if not (customItem and customSource and info.visualID and info.visualID > 0)
+        or info.sourceID and info.sourceID ~= id then return "unknown" end
+    local api = C_TransmogCollection
+    if api.GetSourceItemID then
+        return api.GetSourceItemID(id) == info.itemID and "server" or "unknown"
+    end
+    for _, other in ipairs(api.GetAllAppearanceSources and api.GetAllAppearanceSources(info.visualID) or {}) do
+        if other == id then return "server" end
+    end
+    if api.GetItemInfo then
+        local visual, base = api.GetItemInfo(info.itemID)
+        if visual == info.visualID and base == id then return "server" end
+    end
+    return "unknown"
 end
 
 local function remember(source)
@@ -120,7 +146,9 @@ local function schedule(rebuild, delay)
             -- while building. Without this guard each synchronous event re-arms a
             -- fresh full rebuild for the next frame: 1 scan/frame => ~9 FPS.
             rebuilding = true
-            local ok, err = pcall(function() mog:BuildList() end)
+            local top = active.resetPage or not mog.list or #mog.list == 0
+            active.resetPage = nil
+            local ok, err = pcall(function() mog:BuildList(top) end)
             rebuilding = false
             if not ok then error(err, 0) end
         else
@@ -163,12 +191,22 @@ end
 
 local function categories(key)
     local result, seen = {}, {}
+    if key == "all" then
+        for _, slot in ipairs(browseSlots) do
+            for _, category in ipairs(categories(slot)) do
+                if not seen[category.id] then
+                    result[#result+1], seen[category.id] = category, true
+                end
+            end
+        end
+        return result
+    end
     local function add(slot)
         local location = TransmogUtil.GetTransmogLocation(slots[slot]:upper(), Enum.TransmogType.Appearance, slot == "lshoulder")
         local category = location and location:GetArmorCategoryID()
         if category and not seen[category] then
             seen[category] = true
-            result[#result+1] = {id=category, location=location}
+            result[#result+1] = {id=category, location=location, slot=slot}
         end
     end
     if key == "mainhand" or key == "offhand" then
@@ -178,6 +216,7 @@ local function categories(key)
             local _, weapon, _, main, off, ranged = C_TransmogCollection.GetCategoryInfo(id)
             if weapon and (key == "mainhand" and (main or ranged) or key == "offhand" and off) then result[#result+1] = {id=id} end
         end
+    elseif active.browse then add(key)
     elseif labels[key] and active.clothingFilter == "all" then
         for _, slot in ipairs(clothing) do add(slot) end
     else add(labels[key] and active.clothingFilter or key) end
@@ -200,72 +239,207 @@ local function catalogKey(slot, categoryList)
     return table.concat(parts, ":")
 end
 
--- The only place that touches the heavy C++ collection API. Runs once per
--- slot/category combination and returns already sorted rows of
--- {visual=visualID, ids={sourceID...}, items={itemID...}}.
-local function scanCatalog(categoryList)
-    local rows, byVisual, seen = {}, {}, {}
-    for _, category in ipairs(categoryList) do
-        for _, visual in ipairs(C_TransmogCollection.GetCategoryAppearances(category.id, category.location) or {}) do
-            -- Upstream MogIt only lists appearances displayable on the player. Mocks
-            -- may omit the flag entirely, so only an explicit false is skipped.
-            if not visual.isHideVisual and visual.canDisplayOnPlayer ~= false then
-                for _, source in ipairs(C_TransmogCollection.GetAppearanceSources(visual.visualID, category.id, category.location) or {}) do
-                    local id = source.sourceID
+-- Keep all per-source fields together when sorting a shared appearance.
+local function addSource(scan, id, visual, info)
+    if not id or scan.seen[id] then return end
+    info = info or sourceInfo(id)
+    if not info or not visual or visual <= 0 or info.visualID and info.visualID ~= visual then
+        scan.missing = scan.missing + 1
+        return
+    end
+    scan.seen[id] = true
+    local row = scan.byVisual[visual]
+    if not row then
+        row = {visual=visual}
+        scan.byVisual[visual] = row
+        scan.rows[#scan.rows+1] = row
+    end
+    row[#row+1] = {id=id, item=info.itemID, variant=info.itemModID, origin=originOf(id, info), category=info.categoryID,
+        name=type(info.name)=="string" and info.name~="" and info.name or nil}
+end
+
+local function scanCategory(scan, category)
+    local api = C_TransmogCollection
+    local visuals = api.GetCategoryAppearances(category.id, category.location)
+    if not visuals then scan.incomplete = true end
+    for _, visual in ipairs(visuals or {}) do
+        if not visual.isHideVisual and visual.canDisplayOnPlayer ~= false then
+            -- GetAllAppearanceSources is independent of the current class. Only
+            -- expand each appearance once, even when many classes share it.
+            local expanded = scan.expanded and scan.expanded[category.id]
+            if scan.expanded and not expanded then
+                expanded = {}
+                scan.expanded[category.id] = expanded
+            end
+            if expanded and not expanded[visual.visualID] and api.GetAllAppearanceSources then
+                for _, id in ipairs(api.GetAllAppearanceSources(visual.visualID) or {}) do
                     local info = sourceInfo(id)
-                    if info and not seen[id] then
-                        seen[id] = true
-                        local row = byVisual[visual.visualID]
-                        if not row then
-                            row = {visual=visual.visualID, ids={}, items={}, names={}}
-                            byVisual[visual.visualID] = row
-                            rows[#rows+1] = row
-                        end
-                        row.ids[#row.ids+1] = id
-                        row.items[#row.items+1] = info.itemID
-                        row.names[#row.names+1] = type(info.name) == "string" and info.name ~= "" and info.name or nil
+                    if info and info.categoryID == category.id then
+                        addSource(scan, id, visual.visualID, info)
+                        expanded[visual.visualID] = true
                     end
                 end
             end
+            if not expanded or not expanded[visual.visualID] then
+                local sources = api.GetAppearanceSources(visual.visualID, category.id, category.location)
+                if not sources or #sources == 0 then scan.missing = scan.missing + 1 end
+                for _, source in ipairs(sources or {}) do addSource(scan, source.sourceID, visual.visualID) end
+            end
         end
     end
-    table.sort(rows, function(a,b) return a.visual < b.visual end)
-    for _, row in ipairs(rows) do
-        local sources = {}
-        for index = 1, #row.ids do sources[index] = {row.ids[index], row.items[index], row.names[index]} end
-        table.sort(sources, function(a,b) return a[1] < b[1] end)
-        for index = 1, #sources do
-            row.ids[index], row.items[index], row.names[index] = sources[index][1], sources[index][2], sources[index][3]
-        end
-    end
-    return rows
 end
 
--- Cheap filter over the cached scan; no GetCategoryAppearances/GetAppearanceSources/
--- GetSourceInfo calls happen here. Empty searches only copy the raw rows.
-local function filterCatalog(raw, query)
-    local rows = {}
-    if query == "" then
-        for _, rawRow in ipairs(raw) do
-            local row = {visual=rawRow.visual}
-            for index = 1, #rawRow.ids do row[#row+1] = rawRow.ids[index] end
-            rows[#rows+1] = row
-        end
-        return rows
+-- Retail publishes category results on the next frame, just like
+-- MogIt:LoadTransmogCategory. Release our filters on every exit, including
+-- a cancelled scan. Do not replace a different selection made in the meantime.
+local releaseFilters
+local function startClass(classID)
+    if releaseFilters then releaseFilters() end
+    local api = C_TransmogCollection
+    local saved = api.GetClassFilter()
+    local collected, uncollected = api.GetCollectedShown(), api.GetUncollectedShown()
+    local races = not api.GetAllRacesShown or api.GetAllRacesShown()
+    local factions = not api.GetAllFactionsShown or api.GetAllFactionsShown()
+    local function restore()
+        if releaseFilters ~= restore then return end
+        releaseFilters = nil
+        if api.GetClassFilter() == classID then api.SetClassFilter(saved) end
+        if not collected then api.SetCollectedShown(false) end
+        if not uncollected then api.SetUncollectedShown(false) end
+        if not races then api.SetAllRacesShown(false) end
+        if not factions then api.SetAllFactionsShown(false) end
     end
-    local numericQuery = query:match("^%d+$") ~= nil
-    for _, rawRow in ipairs(raw) do
-        local row
-        for index = 1, #rawRow.ids do
-            local itemID = rawRow.items[index]
-            local matched = numericQuery and tostring(itemID):find(query, 1, true) ~= nil
-            if not matched then
-                local name = rawRow.names and rawRow.names[index] or nameFor(itemID)
-                matched = name ~= nil and lowerName(name):find(query, 1, true) ~= nil
+    releaseFilters = restore
+    local ok, err = pcall(function()
+        api.SetClassFilter(classID)
+        if not collected then api.SetCollectedShown(true) end
+        if not uncollected then api.SetUncollectedShown(true) end
+        if not races then api.SetAllRacesShown(true) end
+        if not factions then api.SetAllFactionsShown(true) end
+    end)
+    if not ok then restore(); error(err, 0) end
+    return restore
+end
+
+local function finishScan(scan)
+    table.sort(scan.rows, function(a,b) return a.visual < b.visual end)
+    for _, row in ipairs(scan.rows) do table.sort(row, function(a,b) return a.id < b.id end) end
+    scan.loading, scan.expanded = nil, nil
+    if scan.complete then scan.byVisual, scan.seen = nil, nil end
+end
+
+local function scanCatalog(key, categoryList)
+    local scan = {rows={}, byVisual={}, seen={}, missing=0,
+        complete=key == "reserved" or not C_TransmogCollection.GetSourceItemID}
+    rawCache[key] = scan
+    local classes = {}
+    if key ~= "reserved" and active.browse and active.slot ~= "all" and C_TransmogCollection.GetClassFilter then
+        for _, mod in ipairs(mog.moduleList) do
+            if mod.base and mod.classID then classes[#classes+1] = mod.classID end
+        end
+    end
+    if #classes > 0 then
+        scan.expanded = {}
+    elseif key ~= "reserved" and active.slot ~= "all" then
+        for _, category in ipairs(categoryList) do scanCategory(scan, category) end
+        finishScan(scan)
+        return scan
+    end
+    -- All slots are only needed in standalone mode. Spread work over frames,
+    -- and let refresh/close invalidate pending work without touching filters.
+    local index = 1
+    scan.loading = true
+    local restore
+    local function step()
+        if rawCache[key] ~= scan or not isActive() or #classes > 0 and active.cacheKey ~= key then
+            if restore then restore() end
+            if rawCache[key] == scan then rawCache[key] = nil end
+            return
+        end
+        if key == "reserved" then
+            for offset=index-1,index+998 do
+                local id = offset < 10000 and 400000+offset or 310000+offset-10000
+                local item = C_TransmogCollection.GetSourceItemID(id)
+                if item and item >= 900000 and item <= 999999 then
+                    local info = sourceInfo(id)
+                    addSource(scan, id, info and info.visualID, info)
+                end
             end
-            if matched then
-                row = row or {visual=rawRow.visual}
-                row[#row+1] = rawRow.ids[index]
+            index = index + 1000
+            scan.loading = index <= 20000
+        elseif #classes > 0 then
+            if restore then
+                local ok, err = pcall(function()
+                    for _, category in ipairs(categoryList) do scanCategory(scan, category) end
+                end)
+                restore()
+                if not ok then rawCache[key] = nil; error(err, 0) end
+                index = index + 1
+            end
+            scan.loading = index <= #classes
+            if scan.loading then restore = startClass(classes[index]) end
+        else
+            scanCategory(scan, categoryList[index])
+            index = index + 1
+            scan.loading = index <= #categoryList
+        end
+        if scan.loading then later(step) else
+            finishScan(scan)
+            if active.cacheKey == key or key == "reserved" then schedule(true) end
+        end
+    end
+    if key == "reserved" or #categoryList > 0 then later(step) else finishScan(scan) end
+    return scan
+end
+
+local fields = {item="item", itemid="item", source="id", sourceid="id", variant="variant",
+    mod="variant", itemmodid="variant", visual="visual", visualid="visual", appearance="visual", appearanceid="visual"}
+
+local function matcher(query)
+    if query == "" then return function() return true end end
+    local item, mod = query:match("^(%d+):(%d+)$")
+    if item then
+        item, mod = tonumber(item), tonumber(mod)
+        return function(entry) return entry.item == item and entry.variant == mod end
+    end
+    local prefix, number = query:match("^([a-z]+)%s*[:=]%s*(%d+)$")
+    local field = fields[prefix]
+    if field then
+        number = tonumber(number)
+        return function(entry, visual) return (field=="visual" and visual or entry[field]) == number end
+    end
+    if query:match("^%d+$") then
+        return function(entry) return tostring(entry.item):find(query,1,true) end
+    end
+    if query:match("^%d+:") or fields[query:match("^([a-z]+)%s*[:=]")] then return function() return false end end
+    return function(entry)
+        local name = entry.name or nameFor(entry.item)
+        return name and lowerName(name):find(query,1,true)
+    end
+end
+
+-- Class modules keep their native text filter. Only explicit ID queries use
+-- the same parser as the standalone and wardrobe catalogues.
+local function idFilter(query)
+    query = lowerName(query):match("^%s*(.-)%s*$")
+    if not query:match("^%d") and not fields[query:match("^([a-z]+)%s*[:=]")] then return end
+    if query:match("^%d") and not query:match("^%d+:?%d*$") then return end
+    local matches = matcher(query)
+    return function(id)
+        local info = sourceInfo(id)
+        return info and matches({id=id,item=info.itemID,variant=info.itemModID}, info.visualID)
+    end
+end
+
+local function filterCatalog(raw, query)
+    local rows, matches = {}, matcher(query)
+    for _, group in ipairs(raw) do
+        local row
+        for _, entry in ipairs(group) do
+            if (active.origin == "all" or active.origin == entry.origin) and matches(entry, group.visual) then
+                row = row or {visual=group.visual, itemIDs={}, variants={}}
+                row[#row+1] = entry.id
+                row.itemIDs[entry.id], row.variants[entry.id] = entry.item, entry.variant
             end
         end
         if row then rows[#rows+1] = row end
@@ -274,20 +448,69 @@ local function filterCatalog(raw, query)
 end
 
 function Bridge:ClearCatalogCache()
+    if releaseFilters then releaseFilters() end
     for key in pairs(rawCache) do rawCache[key] = nil end
+end
+
+local function ordinarySlot(info)
+    if not (info and C_Item and C_Item.GetItemInfoInstant) then return end
+    local _, _, _, inventory = C_Item.GetItemInfoInstant(info.itemID or info.item)
+    return inventorySlots[inventory]
+end
+
+-- Class and collection filters can omit valid hotfix sources. Merge them
+-- once per slot, retaining the native slot restriction and source identity.
+local function mergeServerSources(scan, server, categoryList)
+    local allowed, slotsAllowed = {}, {}
+    for _, category in ipairs(categoryList) do
+        allowed[category.id] = true
+        if category.slot then slotsAllowed[category.slot] = true end
+    end
+    local changed = false
+    for _, group in ipairs(server.rows) do
+        for _, entry in ipairs(group) do
+            if entry.origin == "server" and not scan.seen[entry.id] and
+                (active.slot == "all" or allowed[entry.category] or slotsAllowed[ordinarySlot(entry)]) then
+                local row = scan.byVisual[group.visual]
+                if not row then
+                    row = {visual=group.visual}
+                    scan.byVisual[group.visual] = row
+                    scan.rows[#scan.rows+1] = row
+                end
+                row[#row+1] = entry
+                changed = true
+            end
+        end
+    end
+    scan.complete, scan.byVisual, scan.seen = true, nil, nil
+    if changed then finishScan(scan) end
 end
 
 local function buildList()
     if not active then return unlinked and unlinked.rows or {} end
-    local categoryList = categories(active.slot)
-    local cacheKey = catalogKey(active.slot, categoryList)
-    local raw = rawCache[cacheKey]
-    if not raw then
-        raw = scanCatalog(categoryList)
-        rawCache[cacheKey] = raw
+    local reserved = active.slot == "all" and active.origin == "server" and C_TransmogCollection.GetSourceItemID
+    local categoryList = reserved and {} or categories(active.slot)
+    local key = reserved and "reserved" or catalogKey(active.slot, categoryList)
+    active.cacheKey = key
+    local scan = rawCache[key] or scanCatalog(key, categoryList)
+    local server
+    if not scan.complete then
+        server = rawCache.reserved or scanCatalog("reserved", {})
+        if not scan.loading and not server.loading then mergeServerSources(scan, server, categoryList) end
     end
-    local rows = filterCatalog(raw, lowerName(active.search):match("^%s*(.-)%s*$"))
-    if module.strip then module.strip.status:SetText(#rows == 0 and "Нет обликов по выбранным условиям. Данные могут ещё загружаться." or "") end
+    local query = lowerName(active.search):match("^%s*(.-)%s*$")
+    local rows = scan.loading and {} or filterCatalog(scan.rows, query)
+    local status = "Обликов " .. #rows
+    if scan.loading or server and server.loading then status = "Загрузка каталога..."
+    elseif #rows == 0 then
+        local id = query:match("^sourceid%s*[:=]%s*(%d+)$") or query:match("^source%s*[:=]%s*(%d+)$")
+        if id and (tonumber(id) > 4294967295 or not sourceInfo(tonumber(id))) then status = "Источник недоступен"
+        elseif scan.incomplete then status = "Нет данных категории"
+        elseif scan.missing > 0 then status = "Нет источников для " .. scan.missing .. " обликов"
+        elseif query == "" and active.origin=="server" then status = "Нет подтверждённых предметов"
+        else status = "Нет совпадений" end
+    elseif scan.missing > 0 then status = status .. "  /  Пропущено " .. scan.missing end
+    module.strip.status:SetText(status)
     return rows
 end
 
@@ -332,22 +555,53 @@ local function schedulePendingRepaint(delay)
     end, delay or 0.55)
 end
 
-local function ordinarySlot(info)
-    if not (info and C_Item and C_Item.GetItemInfoInstant) then return end
-    local _, _, _, inventory = C_Item.GetItemInfoInstant(info.itemID)
-    return inventorySlots[inventory]
+local function alignPreview()
+    local host = _G.NobleNextPopout_transmog
+    local grid = mog.frame
+    if not (host and host:IsVisible() and grid:GetRight()) then return end
+    local point, _, _, x, y = host:GetPoint(1)
+    if point ~= "CENTER" or (x or 0) ~= 0 or (y or 0) ~= 0 then return end
+    local scale = grid:GetEffectiveScale() / host:GetEffectiveScale()
+    local width = UIParent:GetWidth() * UIParent:GetEffectiveScale() / host:GetEffectiveScale()
+    local right = grid:GetRight() * scale + 10
+    local left = grid:GetLeft() * scale - 10 - host:GetWidth()
+    local offset = right + host:GetWidth() <= width and right or left >= 0 and left
+    if offset then
+        host:ClearAllPoints()
+        host:SetPoint("LEFT", UIParent, "LEFT", offset, 0)
+    end
 end
 
-local function previewSource(source)
-    if isActive() then
+local function previewSource(source, target, frame)
+    local info = remember(source)
+    if not info then return end
+    if isActive() and not active.browse then
         revealDestination()
+        if target and active.options.retarget then
+            if not active.options.retarget(target) then return end
+            active.targetSlot = target
+            module.strip.label:SetText("Подбор для ячейки: " .. slotNames[target])
+            active.revision = active.revision + 1
+        end
         choose(source)
         return
     end
-    local info = remember(source)
-    if not info then return end
-    local slot = ordinarySlot(info)
-    if slot and ns.PreviewDisplayItem and ns.PreviewDisplayItem(slot, info.itemID, info.itemModID) then
+    local slot = target or ordinarySlot(info)
+    if target and not ns.PreviewDisplayItem and ns.PopoutModule then ns.PopoutModule("transmog") end
+    local function drawn()
+        alignPreview()
+        if not frame or not cards[frame] or frame.data.previewSource ~= source then return end
+        local record = cards[frame]
+        record.mode = mog.db.profile.gridDress
+        record.target, record.ordinarySource = target and {source=source, slot=target} or nil, nil
+        renderCard(frame)
+    end
+    if frame then frame.data.previewSource = source end
+    if slot and ns.PreviewDisplayItem and ns.PreviewDisplayItem(slot, info.itemID, info.itemModID, drawn) then
+        return
+    end
+    if target then
+        if ns.Print then ns.Print("Выбранная ячейка недоступна для примерки.") end
         return
     end
     if mog and mog.AddToPreview then
@@ -364,12 +618,67 @@ local function ordinarySource(frame)
     return type(data.value) == "table" and data.value[data.cycle or 1] or nil
 end
 
-local function wear(source, slot)
+local function cardSource(frame)
+    if isActive() then return frame.data.sourceID end
+    return ordinarySource(frame)
+end
+
+local function wear(source, slot, frame)
     local info = remember(source)
-    if info and ns.WearDisplayItem then
-        slot = isActive() and active.slot or slot or ordinarySlot(info)
-        if slot then ns.WearDisplayItem(slot, info.itemID, info.itemModID) end
+    if not info or not ns.WearDisplayItem then return end
+    local bound = isActive() and not active.browse
+    local destination = slot or bound and (active.targetSlot or active.slot) or ordinarySlot(info)
+    if not destination then return end
+    local token, owner = generation, mog.active
+    local function confirmed(value)
+        if not frame or token ~= generation or mog.active ~= owner or cardSource(frame) ~= source
+            or not frame:IsVisible() then return end
+        if value and value ~= info.itemID .. ":" .. info.itemModID then return end
+        if bound then
+            if active.options.retarget and active.options.retarget(destination) then
+                active.targetSlot = destination
+                module.strip.label:SetText("Подбор для ячейки: " .. slotNames[destination])
+                Bridge:Refresh()
+            end
+        else
+            local record = cards[frame]
+            record.mode = mog.db.profile.gridDress
+            record.target = {source=source, slot=destination, worn=not value}
+            record.ordinarySource = nil
+            renderCard(frame)
+        end
     end
+    ns.WearDisplayItem(destination, info.itemID, info.itemModID, slot and confirmed or nil)
+end
+
+local function cardAction(frame, button, click, preview)
+    local source = cardSource(frame)
+    local info = sourceInfo(source)
+    if not info then return end
+    if click ~= "RightButton" then
+        if preview then previewSource(source, nil, frame) else wear(source) end
+        return
+    end
+    if not (MenuUtil and MenuUtil.CreateContextMenu) then return end
+    local token, owner = generation, mog.active
+    MenuUtil.CreateContextMenu(button, function(_, root)
+        root:CreateTitle((preview and "Примерить " or "Надеть ") .. info.itemID .. ":" .. info.itemModID)
+        local function add(key)
+            root:CreateButton(slotNames[key], function()
+                if token ~= generation or mog.active ~= owner or cardSource(frame) ~= source
+                    or not frame:IsVisible() then return end
+                local live = sourceInfo(source)
+                if not live or live.itemID ~= info.itemID or live.itemModID ~= info.itemModID then return end
+                if preview then previewSource(source, key, frame) else wear(source, key, frame) end
+            end)
+        end
+        for _, key in ipairs(clothing) do add(key) end
+        root:CreateDivider()
+        for _, key in ipairs(browseSlots) do
+            if not labels[key] then add(key) end
+            if key=="shoulders" then add("lshoulder") end
+        end
+    end)
 end
 
 local function bindCard(frame)
@@ -380,14 +689,25 @@ local function bindCard(frame)
     overlay:SetBackdrop({edgeFile="Interface\\Tooltips\\UI-Tooltip-Border",edgeSize=8})
     local record = {overlay=overlay, frame=frame}
     cards[frame] = record
-    record.wear = Widgets.CreateButton(overlay, {text="Надеть", width=64, height=20, variant="primary",onClick=function()
-        wear(isActive() and frame.data.sourceID or ordinarySource(frame))
+    record.wear = Widgets.CreateButton(overlay, {text="Надеть", width=64, height=20, variant="primary",onClick=function(button, click)
+        cardAction(frame, button, click, false)
     end})
-    record.preview = Widgets.CreateButton(overlay, {text="В примерочную", width=102, height=20,onClick=function()
-        previewSource(isActive() and frame.data.sourceID or ordinarySource(frame))
+    record.preview = Widgets.CreateButton(overlay, {text="В примерочную", width=102, height=20,onClick=function(button, click)
+        cardAction(frame, button, click, true)
     end})
+    for _, button in ipairs({record.wear,record.preview}) do
+        if button.RegisterForClicks then button:RegisterForClicks("LeftButtonUp","RightButtonUp") end
+        Widgets.SetTooltip(button, function()
+            local info = sourceInfo(cardSource(frame))
+            local slot = isActive() and not active.browse and (active.targetSlot or active.slot) or ordinarySlot(info)
+            local action = button == record.wear and "Надеть" or "Примерить"
+            return action .. " / " .. (slotNames[slot] or "Основной слот"), "ЛКМ - " .. action .. ". ПКМ - выбрать ячейку."
+        end)
+    end
     record.label = overlay:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     record.label:SetPoint("BOTTOMLEFT", 4, 5);record.label:SetPoint("BOTTOMRIGHT", -4, 5);record.label:SetWordWrap(false)
+    record.count = overlay:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    record.count:SetPoint("BOTTOMRIGHT", -5, 19)
     record.badge = overlay:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     record.badge:SetPoint("TOPRIGHT", -5, -52);record.badge:SetText("В черновике")
     local function layout()
@@ -412,38 +732,86 @@ renderCard = function(frame)
     local bound = isActive()
     local source = bound and record.generation == generation and frame.data.sourceID or not bound and ordinarySource(frame)
     local info = sourceInfo(source)
-    if not info then record.overlay:Hide();return end
+    if not info then
+        if ns.ClearDisplayProjection then ns.ClearDisplayProjection(frame.model) end
+        record.overlay:Hide()
+        return
+    end
     record.overlay:Show()
     record.preview:Show()
     record.preview:SetEnabled(bound or type(mog.AddToPreview)=="function")
-    record.wear:SetEnabled(bound or ordinarySlot(info) ~= nil)
+    record.wear:SetEnabled(bound and not active.browse or ordinarySlot(info) ~= nil)
+    local sources = bound and frame.data.sources or frame.data.value
+    record.count:SetText(#sources > 1 and (frame.data.cycle or 1) .. "/" .. #sources or "")
     local selected = bound and active.options.isDraft and active.options.isDraft(info.itemID, info.itemModID) or false
-    record.badge:SetShown(selected)
+    if record.target and (record.target.source ~= source or bound and not active.browse
+        or record.mode ~= mog.db.profile.gridDress) then record.target = nil end
+    record.badge:SetText(record.target and slotNames[record.target.slot] or "В черновике")
+    record.badge:SetShown(selected or record.target ~= nil)
     local palette = Lib.Theme.Palette
     if palette then record.overlay:SetBackdropBorderColor(unpack(selected and palette.borderAccent or palette.borderDefault)) end
     local model = frame.model
     local ready = (not model.IsVisible or model:IsVisible()) and (not model.IsGeoReady or model:IsGeoReady())
     local status
     if ready then
-        if bound then
+        if bound and not active.browse then
             local key=generation..":"..active.revision..":"..source
             if not record.projection or record.projection.key~=key then
                 record.projection={key=key,status=active.draw(model,source)}
             end
             status=record.projection.status
+        elseif record.target and record.target.worn and ns.ShowWornDisplay then
+            status = ns.ShowWornDisplay(model)
+        elseif record.target and ns.DrawDisplayCandidate then
+            status = ns.DrawDisplayCandidate(model, record.target.slot, source)
         else
-            if record.ordinarySource ~= source then
+            local mode = mog.db.profile.gridDress
+            local hem = mode == "equipped" and ns.EquippedRobeSource and ns.EquippedRobeSource() or nil
+            if record.ordinarySource ~= source or record.mode ~= mode or record.hem ~= hem then
+                if ns.ClearDisplayProjection then ns.ClearDisplayProjection(model) end
+                record.mode, record.hem = mode, hem
                 -- TryOn may itself emit OnModelLoaded on the following frame.
                 -- A ready callback must not continuously reapply that same source.
                 record.ordinarySource = source
                 model._nnDressSignature = nil
-                if model.TryOn then model:TryOn(source) end
+                if hem then
+                    record.tryStatus = ns.DrawEquippedCandidate(model, source, ordinarySlot(info), hem)
+                else
+                    local result = model.TryOn and model:TryOn(source)
+                    local reason = Enum.ItemTryOnReason
+                    record.tryStatus = result == nil or not reason or result == reason.Success
+                    if reason and result ~= nil and result == reason.DataPending then record.tryStatus = nil end
+                end
             end
-            status = true
+            status = record.tryStatus
         end
     end
+    local wasPending = record.pending
     record.pending = not ready or status == nil
+    record.problem = not ready and "Геометрия модели ещё загружается."
+        or status == nil and "Ожидаются данные предмета. Обновите каталог после загрузки."
+        or status == false and "Клиент отклонил примерку. Проверьте родной слот и источник внешности." or nil
+    if (not bound or active.browse) and record.pending then
+        -- ApplyDress can temporarily invalidate geometry. Retry once for this
+        -- exact card, including a page reached after an asynchronous scan.
+        local key = generation .. ":" .. (bound and active.revision or 0) .. ":" .. source
+        if record.retryKey ~= key then
+            record.retryKey = key
+            later(function()
+                if record.retryKey ~= key or not record.pending or not frame:IsShown() then return end
+                if bound then
+                    if not isActive() or record.generation ~= generation or frame.data.sourceID ~= source then return end
+                elseif isActive() or ordinarySource(frame) ~= source then return end
+                record.ordinarySource = nil
+                renderCard(frame)
+            end, 0.6)
+        end
+    elseif not record.pending then record.retryKey = nil end
     record.label:SetText(info.itemID .. ":" .. info.itemModID .. (status == false and " (!)" or record.pending and " ..." or ""))
+    if wasPending and not record.pending and GameTooltip and GameTooltip:IsOwned(frame) then
+        if bound then onEnter(module, frame)
+        elseif frame.OnEnter then frame:OnEnter() end
+    end
 end
 
 local function selectSource(frame, index)
@@ -454,10 +822,13 @@ local function selectSource(frame, index)
     context.selected[data.group] = data.sourceID
     local record = bindCard(frame)
     record.generation, record.source = generation, data.sourceID
-    if not active then
-        if record.ordinarySource~=data.sourceID and frame.ApplyDress then frame:ApplyDress() end
+    if (not active or active.browse) and (record.dressedSource ~= data.sourceID
+        or record.mode ~= mog.db.profile.gridDress) then
+        record.dressedSource, record.ordinarySource, record.retryKey = data.sourceID, nil, nil
+        if frame.ApplyDress then frame:ApplyDress() end
     end
     renderCard(frame)
+    if active and GameTooltip and GameTooltip:IsOwned(frame) then onEnter(module, frame) end
 end
 
 local function frameUpdate(_, frame, value)
@@ -465,7 +836,7 @@ local function frameUpdate(_, frame, value)
     if not context or mog.active~=module then return end
     local data = frame.data
     data.group=value.visual or table.concat(value,",")
-    data.items, data.sources = {}, {}
+    data.items, data.sources, data.sourceID, data.item = {}, {}, nil, nil
     for _, source in ipairs(value) do
         local info = sourceInfo(source)
         if info then
@@ -486,20 +857,46 @@ local function onClick(_, frame, button)
     end
     if not isActive() or not frame.data.sourceID then return end
     if button == "LeftButton" then
-        if IsAltKeyDown and IsAltKeyDown() then choose(frame.data.sourceID)
+        if IsAltKeyDown and IsAltKeyDown() then previewSource(frame.data.sourceID)
         elseif IsControlKeyDown and IsControlKeyDown() then previewSource(frame.data.sourceID)
         elseif IsShiftKeyDown and IsShiftKeyDown() and HandleModifiedItemClick then HandleModifiedItemClick(frame.data.item)
         else selectSource(frame, frame.data.cycle % #frame.data.sources + 1) end
     elseif button == "RightButton" then previewSource(frame.data.sourceID) end
 end
 
-local function onEnter(_, frame)
-    local info = frame.data and sourceInfo(isActive() and frame.data.sourceID or ordinarySource(frame))
-    if not info or not GameTooltip then return end
+local function appendDetails(frame, source)
+    local info = sourceInfo(source)
+    if not info then return end
+    local origin = originOf(source, info)
+    GameTooltip:AddLine(info.itemID .. ":" .. info.itemModID, 0.95, 0.90, 0.80)
+    GameTooltip:AddLine("SourceID " .. source .. "   /   AppearanceID " .. (info.visualID or "-"), 0.8, 0.85, 1)
+    local cycle = frame.data.cycle or 1
+    local count = #(frame.data.sources or frame.data.value or {})
+    GameTooltip:AddLine(originLabels[origin] .. " / Вариант " .. cycle .. " из " .. count, 0.85, 0.8, 0.55)
+    local record = cards[frame]
+    if record and record.problem then GameTooltip:AddLine(record.problem, 1, 0.65, 0.3, true) end
+    if frame.model._nnHem and frame.model._nnHem:IsShown() then
+        GameTooltip:AddLine("Ноги: примерный вид подола.", 1, 0.8, 0.4, true)
+    end
+    if origin ~= "standard" or record and record.problem then
+        GameTooltip:AddLine("Если нет модели или текстур, проверьте файлы клиента по ID внешности.", 0.65, 0.68, 0.72, true)
+    end
+    GameTooltip:AddLine("ПКМ по кнопкам надевания и примерки - выбрать слот.", 0.8, 0.75, 0.65, true)
+end
+
+onEnter = function(_, frame)
+    if not GameTooltip then return end
+    local source = frame.data and (isActive() and frame.data.sourceID or ordinarySource(frame))
+    local info = sourceInfo(source)
     GameTooltip:SetOwner(frame, "ANCHOR_RIGHT")
+    if not info then
+        GameTooltip:SetText("Источник недоступен. Обновите каталог.")
+        GameTooltip:Show()
+        return
+    end
     local title = (type(info.name) == "string" and info.name ~= "" and info.name) or itemName(info) or ("#"..info.itemID)
     GameTooltip:SetText(title)
-    GameTooltip:AddLine(info.itemID .. ":" .. info.itemModID, 0.95, 0.90, 0.80)
+    appendDetails(frame, source)
     GameTooltip:AddLine("ЛКМ - следующий вариант. Alt + ЛКМ, Ctrl + ЛКМ или ПКМ - примерить в NobleNext.", 0.8, 0.75, 0.65, true)
     GameTooltip:Show()
 end
@@ -545,22 +942,23 @@ local function createStrip()
     strip:SetPoint("TOPRIGHT", mog.frame, "TOPRIGHT", -28, -62)
     strip:SetHeight(92)
     strip.label = strip:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    strip.label:SetPoint("TOPLEFT", 10, -8);strip.label:SetPoint("TOPRIGHT", -10, -8);strip.label:SetJustifyH("LEFT");strip.label:SetWordWrap(false)
+    strip.label:SetPoint("TOPLEFT", 10, -8);strip.label:SetPoint("TOPRIGHT", -210, -8);strip.label:SetJustifyH("LEFT");strip.label:SetWordWrap(false)
     strip.apply = Widgets.CreateButton(strip, {text="Применить черновик",width=150,height=22,variant="primary",onClick=function()
         if isActive() and active.options.apply then active.options.apply() end
     end})
     strip.apply:SetPoint("TOPLEFT", 10, -30)
     strip.detach = Widgets.CreateButton(strip, {text="Сбросить привязку",width=142,height=22,variant="subtle",onClick=function() detach(true,true) end})
     strip.detach:SetPoint("LEFT", strip.apply, "RIGHT", 6, 0)
-    strip.search = Widgets.CreateEditBox(strip, {width=200,height=22,clearable=true})
+    strip.search = Widgets.CreateEditBox(strip, {width=184,height=22,clearable=true})
     strip.search:SetPoint("TOPLEFT", 10, -58)
     strip.searchHint = strip.search:CreateFontString(nil,"OVERLAY","GameFontDisableSmall")
-    strip.searchHint:SetPoint("LEFT",6,0);strip.searchHint:SetText("Поиск по названию или ID...")
+    strip.searchHint:SetPoint("LEFT",6,0);strip.searchHint:SetText("Название, ID или ID:вариант")
     strip.search:HookScript("OnEditFocusGained",function() strip.searchHint:Hide() end)
     strip.search:HookScript("OnEditFocusLost",function() strip.searchHint:SetShown(strip.search:GetText()=="") end)
-    Widgets.SetTooltip(strip.search, "Поиск по названию или ID предмета. Нажмите Enter или «Найти».")
+    Widgets.SetTooltip(strip.search, "Поиск по названию и ID", "900123 или 900123:4\nitem:900123   source:400012\nappearance:200123   variant:4\nEnter запускает поиск.")
     local function applySearch(immediate)
         if not active or active.settingSearch then return end
+        active.resetPage = true
         active.search = strip.search:GetText() or ""
         active.metadataQueue = {}; active.queuedItems = {}; active.nextMetadata = 1
         schedule(true, immediate and 0 or 0.45)
@@ -578,32 +976,63 @@ local function createStrip()
             applySearch(true)
         end)
     end
-    strip.searchBtn = Widgets.CreateButton(strip, {text="Найти",width=66,height=22,variant="secondary",onClick=function()
-        if strip.search.ClearFocus then strip.search:ClearFocus() end
-        applySearch(true)
-    end})
-    strip.searchBtn:SetPoint("LEFT", strip.search, "RIGHT", 4, 0)
-    strip.category = Widgets.CreateDropdown(strip, {width=156,defaultText="Все слоты одежды",menu=function(_,root)
+    strip.origin = Widgets.CreateDropdown(strip, {width=144,defaultText="Все предметы",menu=function(_,root)
         if not active then return end
-        local function add(key,label)
-            root:CreateRadio(label,function() return active and active.clothingFilter==key end,function()
-                if active then
-                    active.clothingFilter=key;active.metadataQueue={};active.queuedItems={};active.nextMetadata=1
-                    schedule(true)
-                    schedulePendingRepaint(0.55)
-                end
+        for _, key in ipairs({"all","server","standard","unknown"}) do
+            root:CreateRadio(originLabels[key],function() return active and active.origin==key end,function()
+                if not active then return end
+                active.origin=key
+                applySearch(true)
             end)
         end
-        add("all","Все слоты одежды")
-        for _, key in ipairs(clothing) do add(key,labels[key]) end
     end})
-    strip.category:SetPoint("LEFT", strip.searchBtn, "RIGHT", 8, 0)
-    strip.status = strip:CreateFontString(nil,"OVERLAY","GameFontDisableSmall")
-    strip.status:SetPoint("LEFT", strip.category,"RIGHT",8,0);strip.status:SetPoint("RIGHT",strip,"RIGHT",-8,0);strip.status:SetWordWrap(true)
+    strip.origin:SetPoint("TOPRIGHT", -8, -29)
+    strip.category = Widgets.CreateDropdown(strip, {width=156,defaultText="Все слоты",menu=function(_,root)
+        if not active then return end
+        local field = active.browse and "slot" or "clothingFilter"
+        local function add(key,label)
+            root:CreateRadio(label,function() return active and active[field]==key end,function()
+                if not active then return end
+                active[field]=key
+                applySearch(true)
+            end)
+        end
+        add("all",active.browse and "Все слоты" or "Вся одежда")
+        for _, key in ipairs(active.browse and browseSlots or clothing) do
+            add(key,slotNames[key])
+        end
+    end})
+    strip.category:SetPoint("LEFT", strip.search, "RIGHT", 6, 0)
+    strip.refresh = Widgets.CreateButton(strip, {text="Обновить",width=94,height=22,onClick=function()
+        if not isActive() then return end
+        Bridge:ClearCatalogCache()
+        if mog.ClearSourceLinks then mog:ClearSourceLinks() end
+        for id, state in pairs(requestedItems) do if state ~= true then requestedItems[id] = nil end end
+        for _, record in pairs(cards) do record.ordinarySource=nil;record.dressedSource=nil end
+        active.revision = active.revision + 1
+        applySearch(true)
+    end})
+    strip.refresh:SetPoint("TOPRIGHT", -10, -58)
+    Widgets.SetTooltip(strip.refresh, "Обновить каталог", "Заново прочитать источники из коллекции клиента. Поиск и фильтры сохранятся.")
+    strip.status = strip:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
+    strip.status:SetPoint("TOPRIGHT", -10, -9)
+    strip.status:SetWidth(200)
+    strip.status:SetJustifyH("RIGHT")
+    strip.status:SetWordWrap(false)
+    strip.help = strip:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
+    strip.help:SetPoint("TOPLEFT", 10, -35)
+    strip.help:SetText("ПКМ по кнопке - выбрать слот")
+    strip.order = Widgets.CreateButton(strip, {text="Порядок ID",width=112,height=22,onClick=function()
+        if not isActive() or not mog.GetSort or not mog:GetSort("itemDesc") then return end
+        mog:SortList(mog.sorting.active=="itemDesc" and "itemAsc" or "itemDesc")
+    end})
+    strip.order:SetPoint("RIGHT",strip.origin,"LEFT",-8,0)
+    Widgets.SetTooltip(strip.order, "Сортировка по ID предмета", "Нажмите для смены направления. Другие варианты доступны в меню каталога.")
     module.strip = strip
 end
 
 detach = function(restore, keepCards)
+    if releaseFilters then releaseFilters() end
     if not active then
         local previous=unlinked
         unlinked=nil
@@ -615,7 +1044,11 @@ detach = function(restore, keepCards)
     active=nil;generation=generation+1;queued=false
     if module.strip then module.strip:Hide() end
     restoreStripLayout()
-    for _, record in pairs(cards) do record.overlay:Hide() end
+    for frame, record in pairs(cards) do
+        if ns.ClearDisplayProjection then ns.ClearDisplayProjection(frame.model) end
+        record.dressedSource, record.target = nil, nil
+        record.overlay:Hide()
+    end
     -- The catalogue borrowed the Transmog window's strata while it was open.
     if previous.strata and mog.frame.SetFrameStrata then mog.frame:SetFrameStrata(previous.strata) end
     if restore and mog.active == module then mog:SetModule(previous.module, previous.label or "MogIt") end
@@ -634,22 +1067,75 @@ detach = function(restore, keepCards)
     end
 end
 
+local function slotDropdown(self, tier)
+    local info = UIDropDownMenu_CreateInfo()
+    info.text, info.value = "По слотам", self
+    info.notCheckable, info.hasArrow, info.keepShownOnClick = true, true, true
+    UIDropDownMenu_AddButton(info,tier)
+end
+
+local function serverDropdown(_, tier)
+    if tier == 2 then
+        for _, slot in ipairs(browseSlots) do
+            local info = UIDropDownMenu_CreateInfo()
+            info.text, info.notCheckable = slotNames[slot], true
+            info.func = function()
+                CloseDropDownMenus()
+                Bridge:Open(slot, nil, nil, {browse=true, bySlot=true})
+            end
+            UIDropDownMenu_AddButton(info,tier)
+        end
+        return
+    end
+    if tier ~= 1 then return end
+    local info = UIDropDownMenu_CreateInfo()
+    info.text, info.notCheckable = "Предметы сервера", true
+    info.func = function()
+        CloseDropDownMenus()
+        Bridge:Open("all", nil, nil, {browse=true})
+    end
+    UIDropDownMenu_AddButton(info,tier)
+end
+
+-- A delayed PLAYER_EQUIPMENT_CHANGED pass otherwise calls Dress/TryOn
+-- after the projection and silently puts the robe back on the chest.
+local function redressCard(frame)
+    local record = cards[frame]
+    if not record or not cardSource(frame) then return false end
+    if not frame:IsVisible() then return true end
+    local bound = isActive() and not active.browse
+    record.ordinarySource, record.projection = nil, nil
+    frame.model._nnDressSignature = nil
+    if not bound and not record.target and frame.ApplyDress then frame:ApplyDress() end
+    renderCard(frame)
+    return true
+end
+
 local function install(candidate)
     if mog == candidate and module then return end
     mog = candidate
     module = mog:RegisterModule("NobleNext", mog.moduleVersion, {
-        label="NobleNext",BuildList=buildList,FrameUpdate=frameUpdate,OnClick=onClick,OnEnter=onEnter,
+        label="NobleNext",Dropdown=serverDropdown,SlotDropdown=slotDropdown,AppendDetails=appendDetails,IDFilter=idFilter,BuildList=buildList,FrameUpdate=frameUpdate,OnClick=onClick,OnEnter=onEnter,
+        RedressCard=redressCard,
         Unlist=function() detach(false);unlinked=nil end,filters={},sorting={},sorts={},
         Help={"ЛКМ - следующий вариант", "Alt + ЛКМ, Ctrl + ЛКМ или ПКМ - примерить в NobleNext"},
     })
     mog.frame:HookScript("OnHide", function() detach(true) end)
     mog.frame:HookScript("OnMouseDown", function() if active then active.moved=true end end)
     if hooksecurefunc then
+        if mog.SortList and mog.GetSort then
+            hooksecurefunc(mog,"SortList",function()
+                if not isActive() or not module.strip or not mog.sorting then return end
+                local order = mog.sorting.active
+                module.strip.order:SetText(order=="itemAsc" and "ID по возр." or order=="itemDesc" and "ID по убыв." or "Порядок ID")
+            end)
+        end
         if mog.UpdateGUI then hooksecurefunc(mog,"UpdateGUI",function() if isActive() then layoutStrip(true);schedule(false) end end) end
         hooksecurefunc(mog,"ModelUpdate",function(_,frame)
             if not isActive() and mog.active~=module and ordinarySource(frame) then
                 local record = bindCard(frame)
                 record.ordinarySource = nil
+                if record.target then frame.model._nnDressSignature = nil end
                 renderCard(frame)
             end
         end)
@@ -682,7 +1168,8 @@ end
 
 function Bridge:Open(slot,callback,drawCard,options)
     local available = self:IsAvailable()
-    if not available or not slots[slot] or type(callback)~="function" or type(drawCard)~="function" then return false end
+    local browse = options and options.browse and (slot=="all" or slots[slot] ~= nil)
+    if not available or not browse and (not slots[slot] or type(callback)~="function" or type(drawCard)~="function") then return false end
     install(_G.MogIt)
     -- Every catalogue session starts from a fresh scan (items/collection state may
     -- have changed since the previous session); within the session the raw scan is
@@ -699,18 +1186,28 @@ function Bridge:Open(slot,callback,drawCard,options)
     local point = previous and previous.point or (mog.frame.GetPoint and {mog.frame:GetPoint()})
     generation=generation+1;queued=false
     active={slot=slot,callback=callback,draw=drawCard,options=options or {},revision=0,selected={},search="",
-        clothingFilter="all",
+        clothingFilter="all",browse=browse,origin=browse and not options.bySlot and "server" or "all",
         metadataQueue={},queuedItems={},nextMetadata=1,
         module=previousModule,point=point,moved=previous and previous.moved,
         strata=previous and previous.strata,
         label=previous and previous.label or previousUnlinked and previousUnlinked.label or mog.frame.path and mog.frame.path:GetText()}
+    if mog.GetSort and mog:GetSort("itemDesc") then
+        module.sorting = {"display","itemDesc","itemAsc"}
+        module.sorts = {display=true,itemDesc=true,itemAsc=true}
+        if browse and options.bySlot and mog.sorting.active ~= "itemAsc" then mog.sorting.active = "itemDesc" end
+    end
     if not module.strip then createStrip() end
-    module.strip.label:SetText("Подбор для ячейки: " .. (active.options.label or slot))
+    module.strip.apply:SetShown(not browse)
+    module.strip.detach:SetShown(not browse)
+    module.strip.help:SetShown(browse)
+    module.strip.order:SetShown(browse and mog.GetSort and mog:GetSort("itemDesc") ~= nil or false)
+    module.strip.origin:GenerateMenu()
+    module.strip.label:SetText(browse and (options.bySlot and "Каталог по слотам" or "Каталог предметов") or "Подбор для ячейки: " .. (active.options.label or slot))
     module.strip.apply:SetEnabled(type(active.options.apply)=="function")
     active.settingSearch=true
     module.strip.search:SetText("")
     active.settingSearch=nil
-    module.strip.category:SetShown(labels[slot]~=nil);module.strip.category:GenerateMenu()
+    module.strip.category:SetShown(browse or labels[slot]~=nil);module.strip.category:GenerateMenu()
     local owner = active.options.owner
     -- NobleNextLib owns the 3D Z-buffer discipline: Activate3DHost(mog.frame)
     -- raises the catalogue (and its DressUpModel cards) to ACTIVE_STRATA
@@ -759,7 +1256,7 @@ function Bridge:Open(slot,callback,drawCard,options)
     elseif owner and mog.frame.Raise then
         mog.frame:Raise()
     end
-    mog:SetModule(module,"NobleNext - "..(active.options.label or slot))
+    mog:SetModule(module,browse and "NobleNext" or "NobleNext - "..(active.options.label or slot))
     layoutStrip()
     local token=generation
     -- Exactly one bounded readiness pass per catalogue generation. A card may
@@ -780,7 +1277,7 @@ function Bridge:Open(slot,callback,drawCard,options)
 end
 
 function Bridge:UpdateOwner(newOwner)
-    if not (active and newOwner) then return end
+    if not (active and not active.browse and newOwner) then return end
     active.options.owner = newOwner
     if Lib.Window and Lib.Window.Register3DHost then
         Lib.Window.Register3DHost(newOwner)
@@ -788,16 +1285,19 @@ function Bridge:UpdateOwner(newOwner)
 end
 
 function Bridge:Refresh(pendingOnly, models)
-    if not isActive() then return end
-    if not pendingOnly then active.revision=active.revision+1 end
+    local bound = isActive()
+    if not bound and not (mog and mog.active and mog.active.base) then return end
+    if bound and not pendingOnly then active.revision = active.revision + 1 end
     for _, frame in ipairs(mog.models) do
-        local record=cards[frame]
-        if models and models[frame.model] and record and record.pending then record.projection=nil end
+        local record = cards[frame]
+        if not bound and record and not record.target then record = nil end
+        if models and models[frame.model] and record and record.pending then record.projection=nil;record.ordinarySource=nil end
         if record and (not frame.IsVisible or frame:IsVisible()) and (not pendingOnly or record.pending) then renderCard(frame) end
     end
 end
 
-function Bridge:Close()
+function Bridge:Close(onlyBound)
+    if onlyBound and (not active or active.browse) then return end
     detach(true)
 end
 

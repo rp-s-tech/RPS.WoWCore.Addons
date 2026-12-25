@@ -91,6 +91,11 @@ end
 function mog.base:OnEnter(frame, value)
 	local data = frame.data;
 	mog.ShowItemTooltip(frame, data.item, data.items);
+	local bridge = mog:GetModule("NobleNext")
+	if bridge and bridge.AppendDetails and GameTooltip:IsOwned(frame) and not IsShiftKeyDown() then
+		bridge.AppendDetails(frame, value[data.cycle or 1])
+		GameTooltip:Show()
+	end
 end
 
 function mog.base:OnClick(frame, btn, value)
@@ -200,8 +205,10 @@ for _, class in ipairs(classes) do
 		},
 		sorting = {
 			"display",
+			"itemDesc",
+			"itemAsc",
 		},
-		sorts = { },
+		sorts = { display=true, itemDesc=true, itemAsc=true },
 	})
 	if module then
 		-- dirty fix for now - if the "slot" filter is not present the array is broken unless we do this

@@ -102,13 +102,14 @@ local clothingSlots = {chest = "ChestSlot", shirt = "ShirtSlot", waist = "WaistS
 local slotByKey = {}
 for _, slot in ipairs(slots) do slotByKey[slot[1]] = slot end
 local wardrobeWear
-function ns.WearDisplayItem(key, item, variant)
+function ns.WearDisplayItem(key, item, variant, onWorn)
     local slot = slotByKey[key]
     if not slot or type(item) ~= "number" or item < 1 or item > 4294967295 or item % 1 ~= 0
         or type(variant) ~= "number" or variant < 0 or variant > 65535 or variant % 1 ~= 0 then return false end
-    if wardrobeWear then return wardrobeWear(key, item, variant, slot[2]) end
+    if wardrobeWear then return wardrobeWear(key, item, variant, slot[2], onWorn) end
     if pending then ns.Print("Дождитесь ответа сервера по экипировке."); return false end
     request(("display %s %d v%d"):format(key, item, variant), function(lines, err)
+        if onWorn and lines and not lines[1] and not err then onWorn() end
         ns.Print(err or (lines and lines[1]) or ("Надето: " .. slot[2] .. " (" .. item .. ":" .. variant .. ")."))
     end)
     return true
@@ -168,12 +169,198 @@ local previewSlotIndex = { [4]=0, [5]=1, [6]=2, [7]=3, [19]=4 }
 local function fittedSource(source, slotID)
     local index = previewSlotIndex[slotID]
     local original = index and C_TransmogCollection.GetSourceInfo(source)
-    if not original or not original.visualID or original.visualID <= 0 or original.visualID >= 200000 then return end
+    if not original or not original.visualID or original.visualID <= 0 or original.visualID >= 210000 then return end
     local visual = original.visualID
     local alias = 500000 + visual * 5 + index
     local fitted = C_TransmogCollection.GetSourceInfo(alias)
     if fitted and fitted.visualID == visual and fitted.itemModID == 1 + visual % 128
         and fitted.itemID == 1850000 + math.floor(visual / 128) * 5 + index then return alias end
+    -- A hotfixed appearance may have a real item in the requested slot even
+    -- when the client's generated projection carriers predate this visual.
+    local getSources = C_TransmogCollection.GetAllAppearanceSources
+    if not getSources then return end
+    for _, id in ipairs(getSources(visual) or {}) do
+        local other = id ~= source and id ~= alias and C_TransmogCollection.GetSourceInfo(id)
+        if other and other.visualID == visual and other.itemID and other.itemID < 1850000 then
+            local slot = nativeClothingSlot(tostring(other.itemID))
+            if slot and inventorySlot(clothingSlots[slot]) == slotID then return id end
+        end
+    end
+end
+
+-- Keep the second camera aligned even when rotating or zooming a card.
+-- Only visible projected models run this update.
+local function syncView(view)
+    local target, actor = view.target, view.actor
+    local angle = target:GetFacing()
+    local x, y, z = target:GetPosition()
+    if angle ~= view.angle then actor:SetFacing(angle); view.angle = angle end
+    if x ~= view.x or y ~= view.y or z ~= view.z then
+        actor:SetPosition(x, y, z)
+        view.x, view.y, view.z = x, y, z
+    end
+    if view.paused ~= target._nnPaused then
+        view.paused = target._nnPaused
+        actor:SetPaused(view.paused or false)
+    end
+    if view.upper and target:GetBottom() and view.host:GetBottom() then
+        local height = target:GetHeight()
+        local offset = target:GetBottom() - view.host:GetBottom()
+        if height ~= view.height or offset ~= view.offset or x ~= view.zoom or z ~= view.pan then
+            view.height, view.offset, view.zoom, view.pan = height, offset, x, z
+            -- MogIt moves the model towards the camera on X and vertically
+            -- on Z. Project the waist with that same change in depth.
+            local ratio = 0.39
+            if (x ~= 0 or z ~= 0) and target.GetCameraPosition then
+                local distance = target:GetCameraPosition()
+                if distance and distance > 0 then
+                    local depth = math.max(0.01, distance - x)
+                    ratio = 0.5 - (0.11 * distance + 0.075 * x - 2.45 * z) / depth
+                end
+            end
+            local hem = math.max(1, math.min(height - 1, height * ratio))
+            view:SetHeight(hem)
+            view.upper:SetPoint("BOTTOMRIGHT", view.host, "BOTTOMRIGHT", 0, offset + hem)
+        end
+    end
+end
+
+local function projectionView(target, worn)
+    local field = worn and "_nnWorn" or "_nnHem"
+    local view = target[field]
+    if not view then
+        local host = target:GetParent()
+        view = CreateFrame("Frame", nil, worn and target or host)
+        target[field], view.target = view, target
+        if worn then
+            view:SetAllPoints(target)
+        else
+            -- These views must be siblings. Clipping only the lower actor
+            -- leaves the original legs, hands and tail visible behind it.
+            local upper = CreateFrame("Frame", nil, host)
+            view.upper, view.host = upper, host
+            upper:SetPoint("TOPLEFT", host, "TOPLEFT")
+            upper:SetPoint("BOTTOMRIGHT", host, "BOTTOMRIGHT")
+            upper:EnableMouse(false)
+            target:SetParent(upper)
+            target:HookScript("OnHide", function()
+                ns.ClearDisplayProjection(target)
+                target._nnDressSignature = nil
+            end)
+            view:SetPoint("BOTTOMLEFT", target, "BOTTOMLEFT")
+            view:SetPoint("BOTTOMRIGHT", target, "BOTTOMRIGHT")
+            view:SetClipsChildren(true)
+        end
+        view:EnableMouse(false)
+        local actor = CreateFrame(worn and "PlayerModel" or "DressUpModel", nil, view)
+        view.actor = actor
+        actor:SetAllPoints(target)
+        actor:EnableMouse(false)
+        if not worn then actor:SetAutoDress(false) end
+        view:SetScript("OnUpdate", syncView)
+        -- WoW rebuilds the camera around the last position on the next show.
+        -- Match MogIt's OnHide reset so zoom is not applied twice on reuse.
+        view:SetScript("OnHide", function(self)
+            self.actor:SetPosition(0, 0, 0)
+            self.x, self.angle, self.zoom = nil, nil, nil
+        end)
+    end
+    view:Show()
+    local actor = view.actor
+    if worn or not view.initialized then
+        actor:SetUnit("player")
+        view.initialized = true
+        view.x, view.angle = nil, nil
+    end
+    actor:SetLight(target:GetLight())
+    syncView(view)
+    return view
+end
+
+function ns.ClearDisplayProjection(target)
+    if target._nnWorn and target._nnWorn:IsShown() then
+        target._nnDressSignature = nil
+        target._nnWorn:Hide()
+        target:SetModelAlpha(target._nnWorn.alpha)
+    end
+    if target._nnHem and target._nnHem:IsShown() then
+        target._nnDressSignature = nil
+        target._nnHem:Hide()
+        target._nnHem.upper:SetClipsChildren(false)
+        target:SetAnimation(0, 0)
+    end
+end
+
+-- A successful direct equip may arrive before the first wardrobe snapshot.
+function ns.ShowWornDisplay(target)
+    if not target.SetModelAlpha or not target.GetPosition then return false end
+    ns.ClearDisplayProjection(target)
+    local view = projectionView(target, true)
+    view.alpha = target:GetModelAlpha()
+    target:SetModelAlpha(0)
+    return true
+end
+
+-- Some clients redirect a robe to the chest even with an explicit leg slot.
+-- If no fitted source exists, show the hem in a clipped second 3D view.
+-- Preserve the actual chest and never send the substitute to the server.
+local function showHem(target, source)
+    if not target.SetClipsChildren or not target.GetPosition or not source then return false end
+    local clip = projectionView(target, false)
+    local actor = clip.actor
+    actor:Undress()
+    local result = actor:SetItemTransmogInfo(ItemUtil.CreateItemTransmogInfo(source), 5, true)
+    if result ~= Enum.ItemTryOnReason.Success then
+        clip:Hide()
+        if result == Enum.ItemTryOnReason.DataPending then return nil end
+        return false
+    end
+    for _, slot in ipairs({6,8,9,10,15,16,17,19}) do
+        local info = target:GetItemTransmogInfo(slot)
+        if info and info.appearanceID and info.appearanceID > 0 then actor:SetItemTransmogInfo(info,slot,true) end
+    end
+    -- Start the same variation together. A static pose here used to make
+    -- every draft containing a robe appear to have stopped animating.
+    clip.upper:SetClipsChildren(true)
+    target:SetAnimation(0, 0)
+    actor:SetAnimation(0, 0)
+    return true
+end
+
+-- A normal MogIt card starts with Dress(), which resolves a robe on legs
+-- as a chestpiece. Trying on another chestpiece then erases the entire robe.
+-- Reconstruct only the missing lower layer, independently of any open draft.
+function ns.EquippedRobeSource()
+    local legs = inventorySlot("LegsSlot")
+    local applied = equippedTransmog(legs)
+    local source = applied and applied.appearanceID
+    local info = source and source > 0 and C_TransmogCollection.GetSourceInfo(source)
+    if info and info.itemID and select(4, C_Item.GetItemInfoInstant(info.itemID)) == "INVTYPE_ROBE" then
+        return source
+    end
+end
+
+-- Dress() can also leave the upper half of the leg robe on the chest.
+-- Use the equipped slot data even before the wardrobe is first opened.
+function ns.DrawEquippedCandidate(target, source, slot, hem)
+    target:Undress()
+    for _, key in ipairs(dressOrder) do
+        if key ~= "legs" and key ~= slot then
+            local id = inventorySlot(slotByKey[key][3])
+            local info = equippedTransmog(id)
+            if not info or not info.appearanceID or info.appearanceID <= 0 then
+                info = equippedTransmog(id, true)
+            end
+            if info and info.appearanceID and info.appearanceID > 0 then
+                target:SetItemTransmogInfo(info, id, key ~= "mainhand")
+            end
+        end
+    end
+    local result = target:TryOn(source)
+    if result == Enum.ItemTryOnReason.DataPending then return nil end
+    if result and result ~= Enum.ItemTryOnReason.Success then return false end
+    if slot == "legs" then return true end
+    return showHem(target, hem)
 end
 
 local function sameVisual(a, b)
@@ -226,7 +413,8 @@ function ns.CreateDisplayWardrobe(frame)
     scene:SetPoint("BOTTOMRIGHT", inspector, "BOTTOMLEFT", -6, 0)
     local background = scene:CreateTexture(nil, "BACKGROUND", nil, 1)
     background:SetPoint("TOPLEFT", 2, -27)
-    background:SetPoint("BOTTOMRIGHT", -2, 2)
+    -- Keep both preview cameras above the two action rows, even in a mini window.
+    background:SetPoint("BOTTOMRIGHT", -2, 78)
     background:SetAtlas("transmog-locationbg")
     -- The unit model follows VisibleItems from the server, including a robe
     -- worn as legs. DressUpModel is only used for unapplied changes.
@@ -242,8 +430,8 @@ function ns.CreateDisplayWardrobe(frame)
     end
     local function stopRotating(self) self:SetScript("OnUpdate", nil) end
     for _, view in ipairs({wornModel, model}) do
-        view:SetPoint("TOPLEFT", background, "TOPLEFT", 26, -2)
-        view:SetPoint("BOTTOMRIGHT", background, "BOTTOMRIGHT", -26, 18)
+        view:SetPoint("TOPLEFT", background, "TOPLEFT", 46, -2)
+        view:SetPoint("BOTTOMRIGHT", background, "BOTTOMRIGHT", -46, 2)
         view:EnableMouse(true)
         view:SetScript("OnMouseDown", startRotating)
         view:SetScript("OnMouseUp", stopRotating)
@@ -394,13 +582,26 @@ function ns.CreateDisplayWardrobe(frame)
             return nil
         end
         local parts = {}
+        local matchesPlayer = managed and overrides and target.SetModelAlpha and target.GetPosition
         for _, slot in ipairs(slots) do
             local key = slot[1]
             local value = gear[key]
             if value == nil then value = current[key] end
+            if matchesPlayer then
+                local source = overrides[key]
+                if source then
+                    local id, variant = appearance(current[key])
+                    matchesPlayer = matchesSource(source, id, variant)
+                elseif value ~= current[key] then
+                    matchesPlayer = false
+                end
+            end
             parts[#parts+1] = key .. "=" .. tostring(value) .. ":" ..
                 tostring(gear.previewSources and gear.previewSources[key]) .. ":" .. tostring(overrides and overrides[key])
         end
+        -- Applying a draft can leave every item and override unchanged. Still
+        -- switch to the exact VisibleItems view once the server confirms it.
+        if matchesPlayer then parts[#parts+1] = "worn" end
         local signature = table.concat(parts, ";")
         local state = projections[target]
         if state and state.signature == signature and target._nnDressSignature == signature then
@@ -442,7 +643,13 @@ function ns.CreateDisplayWardrobe(frame)
                 if info and info.itemID and info.itemID > 0 then state.items[info.itemID] = true end
             end
         end
+        if matchesPlayer and ns.ShowWornDisplay(target) then
+            target._nnDressSignature, target._nnDressResult, target._nnPendingProjection = signature, true, false
+            return true
+        end
+        ns.ClearDisplayProjection(target)
         target:Undress()
+        local hem
         local missing, loading = false, false
         local left, leftSource = entry("lshoulder")
         for _, key in ipairs(dressOrder) do
@@ -450,6 +657,13 @@ function ns.CreateDisplayWardrobe(frame)
             local ok
             if (v or not source) and (key ~= "shoulders" or left or not leftSource) then
                 ok = drawSlot(target, key, v, source, left, leftSource)
+            end
+            if ok == false and key == "legs" and target.SetClipsChildren and target.SetAnimation then
+                local item = appearance(v)
+                if item and item > 0 and select(4,C_Item.GetItemInfoInstant(item))=="INVTYPE_ROBE" then
+                    hem = source or previewSource(v, 7, false)
+                    if hem then ok = true end
+                end
             end
             if not ok then
                 if ok == nil then
@@ -465,6 +679,11 @@ function ns.CreateDisplayWardrobe(frame)
                         slotValue("lshoulder", baseline.lshoulder), sources and sources.lshoulder)
                 end
             end
+        end
+        if hem then
+            local shown = showHem(target, hem)
+            if shown == nil then loading = true; waiting(nil, hem)
+            elseif not shown then missing = true end
         end
         state.pending = loading and state.retries == 0
         target._nnPendingProjection = state.pending
@@ -486,7 +705,8 @@ function ns.CreateDisplayWardrobe(frame)
         if draftRetryTimer then draftRetryTimer:Cancel(); draftRetryTimer = nil end
         if current and model:IsVisible() then
             local complete = dressPreview(model, draft)
-            previewHint:SetText(complete == nil and "Загрузка обликов..." or complete and "" or "Часть обликов недоступна для этой примерки.")
+            previewHint:SetText(complete == nil and "Загрузка обликов..." or not complete and "Часть обликов недоступна для этой примерки."
+                or model._nnHem and model._nnHem:IsShown() and "Ноги: примерный вид подола" or "")
             if complete == nil then
                 -- When switching from wornModel to model, RefreshUnit() makes IsGeoReady()
                 -- temporarily false and dressPreview leaves _nnDressSignature == nil.
@@ -624,13 +844,13 @@ function ns.CreateDisplayWardrobe(frame)
     end
     local function closeCatalog()
         revision = revision + 1
-        if ns.MogItBridge then ns.MogItBridge:Close() end
+        if ns.MogItBridge then ns.MogItBridge:Close(true) end
     end
-    local function selectSlot(slot)
+    local function selectSlot(slot, keepCatalog)
         field:ClearFocus()
         local old = active
         active = slot
-        if old ~= slot or not (current and current[slot[1]]) then closeCatalog() end
+        if not keepCatalog and (old ~= slot or not (current and current[slot[1]])) then closeCatalog() end
         updateIcon(old)
         updateIcon(active)
         title:SetText(slot[2])
@@ -655,7 +875,7 @@ function ns.CreateDisplayWardrobe(frame)
         elseif i <= 12 then
             b:SetPoint("TOPRIGHT", -8, -34 - (i-8)*40)
         else
-            b:SetPoint("BOTTOM", i==13 and -21 or 21, 6)
+            b:SetPoint("BOTTOM", i==13 and -108 or 108, 6)
         end
         b.icon = b:CreateTexture(nil, "ARTWORK")
         b.icon:SetPoint("CENTER")
@@ -698,6 +918,27 @@ function ns.CreateDisplayWardrobe(frame)
         field:SetText(value)
         setDraft(value)
     end
+    local function retarget(key)
+        if busy or not current or not current[key] then
+            SetNote("Для примерки нужен предмет в выбранной ячейке.", "error")
+            return false
+        end
+        selectSlot(slotByKey[key], true)
+        return true
+    end
+    ns.DrawDisplayCandidate = function(target, key, source)
+        if not current or not slotByKey[key] then return false end
+        return dressPreview(target, draft, {[key]=source}, true)
+    end
+    local pendingExternalPreview
+    local function showExternalPreview()
+        if not pendingExternalPreview or not frame:IsVisible() or busy then return end
+        local pending = pendingExternalPreview
+        pendingExternalPreview = nil
+        if not current or not retarget(pending.key) then return end
+        choose(pending.value)
+        if pending.drawn then pending.drawn() end
+    end
     hideButton = button(inspector, "Скрыть", 12, -180, 106, function() choose("-1") end, "subtle")
     resetButton = button(inspector, "Сбросить", 124, -180, 108, function() choose("0") end, "subtle")
     local apply
@@ -712,14 +953,14 @@ function ns.CreateDisplayWardrobe(frame)
             if revision ~= openedAt or not current then return false end
             if sourceID then overrides = { [active[1]] = sourceID } end
             return dressPreview(cardModel, draft, overrides, true)
-        end, {label=active[2], apply=function() if apply then apply() end end,
+        end, {label=active[2], retarget=retarget, apply=function() if apply then apply() end end,
             isDraft=function(item, variant) return draft[active[1]] == item .. ":" .. variant end,
             owner=resolveHostWindow(frame)})
         SetNote(opened and "Alt + ЛКМ по предмету в MogIt - примерить вариант." or "Для этой ячейки каталог недоступен.")
     end, "primary")
     catalog:SetHeight(28)
     local quickLook = CreateFrame("Frame", nil, scene)
-    quickLook:SetPoint("BOTTOM", scene, "BOTTOM", 0, 88)
+    quickLook:SetPoint("BOTTOM", scene, "BOTTOM", 0, 50)
     quickLook:SetSize(254, 22)
     local function QuickHide(text, keys, x, width)
         local action = widgets.CreateButton(quickLook, {text=text, width=width, height=22, variant="subtle", onClick=function()
@@ -743,7 +984,7 @@ function ns.CreateDisplayWardrobe(frame)
         if updateDraftPresentation then updateDraftPresentation() end
         schedulePreview()
     end
-    local function refresh(note, wornSlot, failed)
+    local function refresh(note, wornSlot, failed, onWorn)
         busy = true
         pendingItemNames = {}
         if updateDraftPresentation then updateDraftPresentation() end
@@ -763,11 +1004,15 @@ function ns.CreateDisplayWardrobe(frame)
             end
             render(view)
             SetNote(err or note or "Показан текущий облик.", (err or failed) and "error" or "success")
-            if wornSlot and wornSlot ~= "" and not err then updateDraftPresentation() end
+            showExternalPreview()
+            if wornSlot and wornSlot ~= "" and not err then
+                updateDraftPresentation()
+                if onWorn then onWorn(gear[wornSlot]) end
+            end
         end)
     end
     -- Once the panel exists, wear keeps unrelated draft slots and refreshes its snapshot.
-    wardrobeWear = function(key, item, variant, slotLabel)
+    wardrobeWear = function(key, item, variant, slotLabel, onWorn)
         if busy then ns.Print("Дождитесь ответа сервера по экипировке."); return false end
         busy = true
         if updateDraftPresentation then updateDraftPresentation() end
@@ -777,9 +1022,16 @@ function ns.CreateDisplayWardrobe(frame)
             ns.Print(note)
             if frame:IsVisible() then
                 -- Keep other draft edits. On rejection also keep the target draft.
-                refresh(note, failure and "" or key, failure)
+                refresh(note, failure and "" or key, failure, onWorn)
             else
                 busy = false
+                if not failure then
+                    if current then
+                        current[key] = slotValue(key, item .. ":" .. variant)
+                        draft[key] = current[key]
+                    end
+                    if onWorn then onWorn() end
+                end
             end
         end)
         return true
@@ -861,7 +1113,7 @@ function ns.CreateDisplayWardrobe(frame)
         text = "Применить", width = 160, height = 30, variant = "primary", onClick = apply,
     })
     confirm:SetFrameLevel(model:GetFrameLevel() + 1)
-    confirm:SetPoint("BOTTOM", scene, "BOTTOM", 0, 51)
+    confirm:SetPoint("BOTTOM", scene, "BOTTOM", 0, 10)
     local reload = button(inspector, "Обновить", 0, 0, 86, function() if not busy then refresh() end end)
     reload:ClearAllPoints()
     reload:SetPoint("TOPRIGHT", -8, -3)
@@ -958,29 +1210,18 @@ function ns.CreateDisplayWardrobe(frame)
         hadChanges = changed
     end
     updateDraftPresentation()
-    local pendingExternalPreview
-    ns.PreviewDisplayItem = function(slotKey, itemID, itemModID)
+    ns.PreviewDisplayItem = function(slotKey, itemID, itemModID, drawn)
         local targetSlot = slotKey and slotByKey[slotKey]
         if not targetSlot then return false end
         local value = tostring(tonumber(itemID) or 0) .. ":" .. tostring(tonumber(itemModID) or 0)
+        pendingExternalPreview = {key=slotKey, value=value, drawn=drawn}
         if not frame:IsVisible() then
-            pendingExternalPreview = { slot = targetSlot, value = value }
             if ns.PopoutModule then ns.PopoutModule("transmog")
             elseif ns.ShowModule then ns.ShowModule("transmog") end
-            if current and frame:IsVisible() and not busy then
-                pendingExternalPreview = nil
-                selectSlot(targetSlot)
-                choose(value)
-            end
-            return true
         end
-        if not current then
-            pendingExternalPreview = { slot = targetSlot, value = value }
-            if not busy then refresh() end
-            return true
-        end
-        selectSlot(targetSlot)
-        choose(value)
+        if not pendingExternalPreview then return true end
+        if not frame:IsVisible() then pendingExternalPreview=nil;return false end
+        if not busy and not current then refresh() else showExternalPreview() end
         return true
     end
     frame:HookScript("OnHide", function()
@@ -1003,16 +1244,7 @@ function ns.CreateDisplayWardrobe(frame)
         if ns.MogItBridge and ns.MogItBridge.UpdateOwner then
             ns.MogItBridge:UpdateOwner(resolveHostWindow(frame))
         end
-        if pendingExternalPreview then
-            local pending = pendingExternalPreview
-            selectSlot(pending.slot)
-            if current and not busy then
-                pendingExternalPreview = nil
-                choose(pending.value)
-            end
-        else
-            selectSlot(active)
-        end
+        if pendingExternalPreview and current then showExternalPreview() else selectSlot(active) end
         if not busy and not current then refresh() end
     end)
     return scene

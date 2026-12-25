@@ -110,7 +110,7 @@ local function InitNpcModule(parent)
     local help = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     help:SetPoint("BOTTOM", f, "BOTTOM", 0, 8)
     help:SetTextColor(0.6, 0.6, 0.6, 1)
-    help:SetText("Чат: .npc near / .lookup creature -> [Sel][Move][Go][Del][Info] / [Add]. Turn = Move к вам.")
+    help:SetText("Для смены слоёв выберите НИП из списка или укажите GUID спавна.")
 
     local ctx = ns.CreateNGSection(f, "Контекст", nil, 70)
     ctx:SetPoint("TOPLEFT", f, "TOPLEFT", 10, -36)
@@ -139,8 +139,10 @@ local function InitNpcModule(parent)
     Ui.entryBox:SetNumeric(true)
 
     local function ResolveGuid()
-        return Positive(Ui.guidBox:GetText())
-            or (ns.SelectionContext and ns.SelectionContext.GetNpc() and ns.SelectionContext.GetNpc().guid)
+        local value = Ui.guidBox:GetText()
+        if value ~= "" then return ns.Util.SpawnId(value) end
+        local npc = ns.SelectionContext and ns.SelectionContext.GetNpc()
+        return npc and ns.Util.SpawnId(npc.guid)
     end
 
     local function ResolveEntry()
@@ -155,8 +157,14 @@ local function InitNpcModule(parent)
     local infoBtn = ns.CreateNGButton(act, "Info", 60, 22)
     local addBtn = ns.CreateNGButton(act, "Add", 60, 22)
     local nearBtn = ns.CreateNGButton(act, "Near", 70, 22)
+    local layersBtn = ns.CreateNGButton(act, "Слои", 72, 22)
+    layersBtn:SetScript("OnClick", function()
+        local guid = ns.Util.SpawnId(Ui.guidBox:GetText())
+        if not guid then ns.PrintError("Укажите GUID постоянного НИП."); return end
+        ns.PhaseLayers.Open("creature", guid)
+    end)
 
-    local actionButtons = { selBtn, moveBtn, goBtn, delBtn, infoBtn, addBtn, nearBtn }
+    local actionButtons = { selBtn, moveBtn, goBtn, delBtn, infoBtn, addBtn, nearBtn, layersBtn }
     local function layoutActionRow()
         local wrapW = math.max(200, (act:GetWidth() or 600) - 24)
         if ns.Layout and ns.Layout.PlaceRow then
@@ -271,9 +279,12 @@ local function InitNpcModule(parent)
             fs:SetPoint("LEFT", btn, "LEFT", 6, 0)
             fs:SetPoint("RIGHT", btn, "RIGHT", -6, 0)
             fs:SetJustifyH("LEFT")
-            fs:SetText(string.format("GUID %s  entry=%s  %s",
+            local layers = ns.SelectionContext.GetNearNpcLayers(row)
+            fs:SetWordWrap(false)
+            fs:SetText(string.format("GUID %s  entry=%s  %s%s",
                 tostring(row.guid or "-"),
                 tostring(row.entry or "-"),
+                layers and ("Слои: " .. layers .. "  ") or "",
                 row.name or ""))
         end,
     })
@@ -284,6 +295,7 @@ local function InitNpcModule(parent)
 end
 
 ns.RegisterModule("NPC", InitNpcModule, "Контекст NPC: near / move / delete / add")
+ns.Subscribe("NPC_HISTORY_CHANGED", "npc-panel", RefreshNearList)
 
 C_Timer.After(0, function()
     ns.RegisterSlashCommand("NNNPC", function() ns.ShowModule("NPC") end, "nnnpc")

@@ -166,7 +166,10 @@ local function Setup(options)
     mog.frame.Inset:SetPoint('BOTTOMRIGHT',mog.frame,'BOTTOMRIGHT',-26,26)
     mog.Item_Menu=node('Frame');mog.Item_Menu:Hide();mog.Set_Menu=node('Frame');mog.Set_Menu:Hide()
     mog.GetModule=function(self,key) return self.modules[key] end
-    mog.FilterUpdate=noop;mog.SortList=noop;mog.StopModelUpdater=noop
+    mog.FilterUpdate=noop;mog.StopModelUpdater=noop
+    for _,file in ipairs({'Sorting','display'}) do
+        assert(loadfile(ROOT..'/Addons/NobleNextMogIt/Core/Sorting/'..file..'.lua'))('MogIt',mog)
+    end
     local function fromFile(path,pattern)
         local f=assert(io.open(ROOT..'/Addons/NobleNextMogIt/'..path));local s=f:read('*a'):gsub('\r\n','\n');f:close();return assert(s:match(pattern))
     end
@@ -220,7 +223,8 @@ local function Setup(options)
         preview.slots[slot].item=nil
         for _,hook in ipairs(hooks[mog.view] and hooks[mog.view].DelItem or {}) do hook(slot,preview) end
     end
-    assert(load('local mog=...;'..fromFile('Core/Preview.lua','(function mog:AddToPreview.-\nend)')))(mog)
+    assert(load('local mog=...;'..fromFile('Core/Preview.lua','(function mog:RevealPreview.-\nend)')..'\n'..
+        fromFile('Core/Preview.lua','(function mog:AddToPreview.-\nend)')))(mog)
     local nativeAddToPreview=mog.AddToPreview
     public('AddToPreview',function(self,item,...)
         env.nativePreviewItem=item
@@ -231,8 +235,10 @@ local function Setup(options)
     mog.HasItem=function() return false end;mog.wishlist={IsItemInWishlist=function() return false end}
     mog.Item_FrameUpdate=function(row,data) row.nativeItem=data.item end
     assert(load('local mog,tinsert=...;'..fromFile('Modules/Base.lua','(function mog.base:FrameUpdate.-\nend)')))(mog,table.insert)
+    assert(load('local mog=...;'..fromFile('Modules/Base.lua','(function mog.base:OnEnter.-\nend)')))(mog)
+    mog.ShowItemTooltip=noop
     local ordinary={name='WARRIOR',label='Warrior',classID=1,base=true,slots={},slotList={},BuildList=function() return {} end,
-        FrameUpdate=mog.base.FrameUpdate}
+        FrameUpdate=mog.base.FrameUpdate,OnEnter=mog.base.OnEnter}
     mog.modules.WARRIOR=ordinary;mog.active=ordinary
     for key,category in pairs(categories) do ordinary.slots[category]={category=category,label=key,loaded=true,list={}} end
     for i=1,2 do

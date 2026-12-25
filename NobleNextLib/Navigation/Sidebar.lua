@@ -20,6 +20,8 @@ local ROW_SELECTED_HOVER_FILL = {0.35, 0.275, 0.155, 0.95}
 local ROW_SELECTED_HOVER_BORDER = {1, 0.86, 0.48, 1}
 local ROW_SELECTED_PRESSED_FILL = {0.24, 0.18, 0.10, 0.92}
 local ROW_GLOW = {1, 0.93, 0.72, 0.28}
+local ROW_TEXT = {0.86, 0.80, 0.69}
+local GROUP_TEXT = {1, 0.83, 0.46}
 
 local function PaletteColor(key, fallback)
     local palette = Theme.Palette
@@ -68,8 +70,11 @@ local function PaintRow(btn, hover, pressed)
     if fs and fs.SetTextColor then
         if pressed then fs:SetTextColor(0.88, 0.78, 0.58)
         elseif hover then fs:SetTextColor(1, 0.96, 0.84)
-        elseif selected then fs:SetTextColor(1, 0.9, 0.7)
-        else fs:SetTextColor(0.76, 0.69, 0.58) end
+        elseif selected then fs:SetTextColor(1, 0.94, 0.78)
+        else
+            local color = PaletteColor("textSecondary", ROW_TEXT)
+            fs:SetTextColor(color[1], color[2], color[3])
+        end
     end
 end
 
@@ -141,18 +146,9 @@ end
 
 local function ApplySelected(btn, selected)
     btn._nnSelected = selected and true or false
-    btn.Indicator:SetShown(btn._nnSelected)
-    if selected then
-        Theme.Apply(btn, "tabSelected")
-        local fs = btn:GetFontString()
-        if fs then fs:SetTextColor(1, 0.9, 0.7) end
-    else
-        Theme.Apply(btn, "tab")
-        local fs = btn:GetFontString()
-        if fs then fs:SetTextColor(0.76, 0.69, 0.58) end
-    end
+    Theme.Apply(btn, selected and "tabSelected" or "tab")
     -- A selection change may land under the cursor; keep the hover feedback.
-    if btn._nnHovered or btn._nnPressed then PaintRow(btn, btn._nnHovered, btn._nnPressed) end
+    PaintRow(btn, btn._nnHovered, btn._nnPressed)
 end
 
 --- Create a fixed-width scrollable sidebar.
@@ -199,7 +195,8 @@ function Navigation.CreateSidebar(parent, options)
                 if not hdr then
                     hdr = child:CreateFontString(nil, "OVERLAY", Theme.FONT.normal)
                     if hdr.SetJustifyH then hdr:SetJustifyH("LEFT") end
-                    if hdr.SetTextColor then hdr:SetTextColor(0.75, 0.65, 0.45) end
+                    local color = PaletteColor("textGold", GROUP_TEXT)
+                    if hdr.SetTextColor then hdr:SetTextColor(color[1], color[2], color[3]) end
                     local rule = child:CreateTexture(nil, "ARTWORK")
                     rule:SetPoint("LEFT", hdr, "RIGHT", 8, 0)
                     rule:SetPoint("RIGHT", child, "RIGHT", -8, 0)

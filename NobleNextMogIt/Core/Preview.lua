@@ -1,5 +1,7 @@
 local MogIt,mog = ...;
 local L = mog.L;
+local nnLib = LibStub and LibStub("NobleNextLib-1.0", true)
+local windows = nnLib and nnLib.Window
 
 local TITANS_GRIP_SPELLID = 46917
 
@@ -453,7 +455,7 @@ local function createMenuBar(parent)
 	local menuBar = mog.CreateMenuBar(parent)
 
 	menuBar.preview = menuBar:CreateMenu(L["Preview"], previewInitialize);
-	menuBar.preview:SetPoint("TOPLEFT", parent, 62, -31);
+	menuBar.preview:SetPoint("TOPLEFT", parent, 14, -31);
 
 	menuBar.load = menuBar:CreateMenu(L["Load"], loadInitialize);
 	menuBar.load:SetPoint("LEFT", menuBar.preview, "RIGHT", 5, 0);
@@ -483,6 +485,26 @@ end
 mog.previews = {};
 mog.previewBin = {};
 mog.previewNum = 0;
+
+-- A default centred preview sits entirely behind the active 3D catalogue.
+-- Leave manually positioned previews and Blizzard-managed panels alone.
+function mog:RevealPreview(preview)
+	local grid = self.frame
+	if not grid:IsShown() or self.db.profile.previewUIPanel then return end
+	local point, _, _, x, y = preview:GetPoint()
+	if point == "CENTER" and (x or 0) == 0 and (y or 0) == 0 and grid:GetRight() then
+		local scale = grid:GetEffectiveScale() / preview:GetEffectiveScale()
+		local screen = UIParent:GetWidth() * UIParent:GetEffectiveScale() / preview:GetEffectiveScale()
+		local right = grid:GetRight() * scale + 10
+		local left = grid:GetLeft() * scale - 10 - preview:GetWidth()
+		local offset = right + preview:GetWidth() <= screen and right or left >= 0 and left
+		if offset then
+			preview:ClearAllPoints()
+			preview:SetPoint("LEFT", UIParent, "LEFT", offset, 0)
+		end
+	end
+	if grid._nnRaise then grid._nnRaise(preview) else preview:Raise() end
+end
 
 function mog:CreatePreview()
 	if mog.previewBin[1] then
@@ -569,6 +591,12 @@ function mog:CreatePreview()
 
 	f:SetScript("OnMouseDown", f.StartMoving);
 	f:SetScript("OnMouseUp", stopMovingOrSizing);
+	if windows and windows.Register3DHost then windows.Register3DHost(f) end
+	if mog.frame._nnRaise then
+		f:HookScript("OnMouseDown", mog.frame._nnRaise)
+		f.model:HookScript("OnMouseDown", function() mog.frame._nnRaise(f) end)
+	end
+	f:HookScript("OnShow", function() mog:RevealPreview(f) end)
 
 	createMenuBar(f);
 	mog:ActivatePreview(f);
@@ -829,6 +857,7 @@ function mog:AddToPreview(item, preview, title)
 	preview = mog:GetPreview(preview or mog.activePreview);
 
 	ShowUIPanel(mog.view);
+	mog:RevealPreview(preview)
 	if type(item) == "table" then
 		mog.view:Undress(preview);
 		for k, v in pairs(item) do

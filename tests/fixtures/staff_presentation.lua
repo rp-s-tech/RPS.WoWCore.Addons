@@ -33,7 +33,10 @@ CreateFrame=object;UIParent=object("Frame");GameTooltip=object("Tooltip")
 C_Timer={After=function(_,fn) timers[#timers+1]=fn end,NewTimer=function() return {Cancel=noop} end}
 local function drain() local queued=timers;timers={};for _,fn in ipairs(queued) do fn() end end
 local ns={Access={Allows=function(min) return level~=nil and level>=min end},PrintDebug=noop}
-ns.Subscribe=function(event,key,fn) assert(event=="ACCESS_CHANGED" or event=="SELECTION_GO_CHANGED");listeners[event..key]=fn end
+ns.Subscribe=function(event,key,fn)
+    assert(event=="ACCESS_CHANGED" or event=="SELECTION_GO_CHANGED" or event=="RP_LAYERS_READ")
+    listeners[event..key]=fn
+end
 local function access(value)
     local previous=level;level=value
     for key,fn in pairs(listeners) do if key:find("ACCESS_CHANGED",1,true)==1 then fn(level,previous) end end
@@ -124,6 +127,10 @@ elseif SCENARIO=="selection" then
     load("NobleNextGM/GM/GobGroup/Init.lua")
     load("NobleNextGM/GM/GobMover/Init.lua")
     load("NobleNextGM/GM/ChatActions/Kinds/Gob.lua")
+    ns.SelectionContext.RememberNearNpc({guid="42",layers="1"})
+    ns.Emit("RP_LAYERS_READ","creature","42","0","2+3")
+    assert(ns.SelectionContext.GetNearNpcLayers(ns.SelectionContext.GetNearNpcs()[1])=="2+3")
+    assert(#groupUpdates==0 and commands==0,"layer updates must not select or move a GO with the same spawn id")
     kind.handle("sel","42","123")
     assert(commands==1 and NobleNextGobMover.GetTarget()==0 and ns.SelectionContext.GetGo()==nil)
     assert(NobleNextGobMover.SetTarget("42","Gate","0",123,1))

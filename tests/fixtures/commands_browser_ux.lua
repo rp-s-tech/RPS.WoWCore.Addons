@@ -9,6 +9,7 @@ local function node(kind,name,parent)
     function f:SetSize(w,h) self.width,self.height=w,h end
     function f:SetWidth(w) self.width=w end
     function f:SetHeight(h) self.height=h end
+    function f:SetEnabled(value) self.enabled=value end
     function f:GetWidth() return self.width end
     function f:GetHeight() return self.height end
     function f:GetParent() return self.parent end
@@ -42,7 +43,7 @@ C_Timer={After=function() end}
 IsShiftKeyDown=function() return shift end
 local ns={modules={},modulesByTitle={},COLORS={goldRaw={r=1,g=.82,b=0}},Util={}}
 ns.Access={Allows=function(minimum) return level and level>=minimum or false end}
-local lib={Runtime=ns,Scroll={},Theme={Apply=function() end}}
+local lib={Runtime=ns,Scroll={},Theme={Apply=function(frame,preset) frame.preset=preset end}}
 LibStub=function(name) assert(name=="NobleNextLib-1.0");return lib end
 for _,file in ipairs({"Core/Util.lua","Core/CommandDefinitions.lua","Scroll/List.lua"}) do
     assert(loadfile(ROOT.."/Addons/NobleNextLib/"..file))()
@@ -129,6 +130,13 @@ if MODE=="presentation" then
     assert(near.sub:GetText()==longDescription,"full UTF-8 description must reach FontString without byte truncation")
     assert(near.fs:GetText()=="gobject near" and destructive.fs:GetText():find("*",1,true))
     click(near)
+    assert(near.preset=="rowSelected" and destructive.preset=="row")
+    assert(button("Выполнить").enabled and button("Выполнить").shown)
+    click(destructive)
+    assert(near.preset=="row" and destructive.preset=="rowSelected")
+    assert(button("Выполнить").enabled == false and not button("Выполнить").shown)
+    click(near)
+    assert(button("Выполнить").enabled and button("Выполнить").shown)
     assert(#inserted==0 and #sent==0,"plain click selects details only")
     local fullDetail=false
     for _,frame in ipairs(frames) do if frame.kind=="FontString" and frame.text:find(longDescription,1,true) then fullDetail=true end end

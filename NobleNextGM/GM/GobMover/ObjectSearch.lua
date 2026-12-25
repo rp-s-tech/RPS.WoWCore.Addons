@@ -43,6 +43,8 @@ local function render()
     ui.spawn:SetEnabled(ready and selected ~= nil or false)
     ui.temporary:SetEnabled(ready and selected ~= nil or false)
     ui.collection:SetEnabled(ready and selected ~= nil or false)
+    ui.layers:SetShown(mode == "nearby")
+    ui.layers:SetEnabled(ready and selected and selected.guid ~= nil or false)
     ui.page:SetText(tostring(page))
     ui.selected:SetText(selected and string.format("Выбрано: %s\nEntry: %d", display(selected.name), selected.entry)
         or (mode == "nearby" and "Выберите объект в списке для редактирования." or "Выберите объект в списке для установки."))
@@ -195,12 +197,15 @@ local function createWindow()
                 button.title:SetWordWrap(false)
                 button.meta = button:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
                 button.meta:SetPoint("BOTTOMLEFT", button, "BOTTOMLEFT", 8, 5)
+                button.meta:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -8, 5)
+                button.meta:SetJustifyH("LEFT")
+                button.meta:SetWordWrap(false)
                 button.meta:SetTextColor(0.7, 0.7, 0.7)
                 button:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
                 button:SetScript("OnEnter", function(self)
                     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
                     GameTooltip:AddLine(self.title:GetText(), 1, 0.82, 0, true)
-                    GameTooltip:AddLine(self.meta:GetText(), 0.8, 0.8, 0.8)
+                    GameTooltip:AddLine(self.meta:GetText(), 0.8, 0.8, 0.8, true)
                     GameTooltip:Show()
                 end)
                 button:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -208,7 +213,8 @@ local function createWindow()
             NNL.Theme.Apply(button, row == selected and "rowSelected" or "row")
             button:SetEnabled(allowed() and not pending or false)
             button.title:SetText(display(row.name))
-            button.meta:SetText("Entry: " .. row.entry .. (row.guid and ("  |  GUID: " .. row.guid) or ""))
+            button.meta:SetText("Entry: " .. row.entry .. (row.guid and ("  |  GUID: " .. row.guid) or "")
+                .. (row.layers and ("  |  Слои: " .. row.layers) or ""))
         end,
     })
     ui.list:SetPoint("TOPLEFT", section, "TOPLEFT", 6, -6)
@@ -220,10 +226,17 @@ local function createWindow()
     ui.empty:SetWordWrap(true)
     ui.selected = ns.CreateNGLabel(body, "")
     ui.selected:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", 12, 58)
-    ui.selected:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -12, 58)
+    ui.selected:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -120, 58)
     ui.selected:SetHeight(36)
     ui.selected:SetJustifyH("LEFT")
     ui.selected:SetWordWrap(true)
+    ui.layers = ns.CreateNGButton(body, "Слои", 98, 24)
+    ui.layers:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -12, 64)
+    ui.layers:SetScript("OnClick", function()
+        if allowed() and not pending and mode == "nearby" and selected and selected.guid then
+            ns.PhaseLayers.Open("gameobject", selected.guid)
+        end
+    end)
     ui.spawn = ns.CreateNGButton(body, "Поставить здесь", 144, 24)
     ui.spawn:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", 12, 14)
     ui.spawn:SetScript("OnClick", function() spawn(false) end)
@@ -313,7 +326,11 @@ ns.RegisterAddonPrefix(PREFIX, function(_, message, channel, sender)
             if not token.seen[key] then
                 if #token.rows < MAX_RESULTS then
                     token.seen[key] = true
-                    token.rows[#token.rows + 1] = { entry = entry, name = name, guid = guid, phaseId = body:match("%[RP phase: (%d+)%]") }
+                    token.rows[#token.rows + 1] = {
+                        entry = entry, name = name, guid = guid,
+                        phaseId = body:match("%[RP phase: (%d+)%]"),
+                        layers = guid and body:match("%[RP phase: %d+%]%s+%[RP Layers: ([%d+]+)%]"),
+                    }
                 else token.truncated = true end
             end
         elseif #token.notices < 3 then
@@ -338,6 +355,16 @@ if ns.RegisterQuickAction then
     ns.RegisterQuickAction({ id = "gobsearch", title = "Поиск объектов", icon = "Interface\\Icons\\inv_misc_spyglass_03",
         order = 204, requiredLevel = 2, allowInCombat = true, onClick = function() return Search.Open() end })
 end
+ns.Subscribe("RP_LAYERS_READ", "gm-object-search", function(kind, id, phase, layers)
+    if kind ~= "gameobject" or mode ~= "nearby" or pending or not allowed() then return end
+    for _, row in ipairs(rows) do
+        if tostring(row.guid) == id and row.phaseId == phase then
+            row.layers = layers
+            render()
+            return
+        end
+    end
+end)
 ns.Subscribe("ACCESS_CHANGED", "gm-object-search", function()
     if not allowed() then
         pending, selected, rows, page, notice = nil, nil, {}, 1, ""

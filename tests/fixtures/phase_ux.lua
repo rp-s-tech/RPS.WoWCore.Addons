@@ -93,7 +93,8 @@ CreateFrame=createFrame;UIParent=node('Frame');UIParent:SetSize(780,620)
 ScrollUtil={InitScrollFrameWithScrollBar=noop}
 GameTooltip={SetOwner=noop,AddLine=noop,Show=noop,Hide=noop};GameTooltip_Hide=noop
 StaticPopupDialogs={};local popup
-StaticPopup_Show=function(key) popup=key end
+local popupData
+StaticPopup_Show=function(key,_,_,data) popup=key;popupData=data end
 local ns={COLORS={goldRaw={r=1,g=.8,b=0}},ShowModule=noop,Util={SafeString=function(v) return tostring(v or '') end}}
 local lib={Runtime=ns,Scroll={},Theme={Apply=noop},Widgets={}}
 LibStub=function() return lib end
@@ -183,7 +184,27 @@ choose(named.NobleNextPhasePublicDD,'0');click('Применить')
 assert(calls[#calls][1]=='SetPublic' and calls[#calls][3]==false)
 named.PhaseOwnOwner:SetText('Новыйвладелец');local before=#calls;click('Передать')
 assert(#calls==before and popup=='NOBLENEXT_PHASE_SET_OWNER','ownership remains confirmed')
-StaticPopupDialogs[popup].OnAccept();assert(calls[#calls][1]=='SetOwner' and calls[#calls][3]=='Новыйвладелец')
+do
+    local def=StaticPopupDialogs[popup]
+    local box,button,dialog={},{},{}
+    function dialog:GetEditBox() return box end
+    function dialog:GetButton1() return button end
+    function button:Disable() self.enabled=false end
+    function button:SetEnabled(value) self.enabled=value end
+    function box:GetParent() return dialog end
+    function box:SetText(value) self.text=value;def.EditBoxOnTextChanged(self) end
+    function box:GetText() return self.text end
+    function box:SetFocus() end
+    def.OnShow(dialog)
+    for _,value in ipairs({'','for','Force','force '}) do
+        box:SetText(value)
+        assert(not button.enabled and def.OnAccept(dialog,popupData) and #calls==before)
+    end
+    box:SetText('force');assert(button.enabled)
+    named.PhaseOwnOwner:SetText('0');def.OnAccept(dialog,popupData);assert(#calls==before)
+    named.PhaseOwnOwner:SetText('Новыйвладелец');def.OnAccept(dialog,popupData)
+    assert(calls[#calls][1]=='SetOwner' and calls[#calls][3]=='Новыйвладелец' and calls[#calls][4]=='force')
+end
 local readonly=false
 for _,f in ipairs(frames) do if f.text:find('только для просмотра',1,true) then readonly=true end end
 assert(readonly and P.SetDescription==nil,'description is explicit read-only without invented API')
@@ -218,4 +239,39 @@ assert(not find('Выдать').enabled and not find('Сменить роль').
 P.State.details['43']={info={name='Гостевая',role='viewer',can_enter='1'},members={}}
 events.NOBLENEXT_PHASE_CHANGED()
 assert(overview:IsVisible() and not rights:IsVisible() and find('Обзор').selected,'revoked management returns to overview')
+
+-- Reuse the compact 606x446 panel. Filters must work without another server sync.
+P.State.list={{phase='42',role='owner',name='First'},{phase='43',role='viewer',name='Second'}}
+panel.scripts.OnShow()
+local function countRows(expected)
+    assert(#lists[1].rows==expected)
+    for _,f in ipairs(frames) do
+        if f:IsVisible() and f.text=='Список: получено 2 / показано '..expected..'.' then return end
+    end
+    error('catalog count did not follow filter: '..expected)
+end
+countRows(2)
+click('Личные');countRows(1)
+assert(not find('Войти'):IsVisible() and not overview:IsVisible(),'hidden row must not leave stale actions')
+lists[1].onClick(lists[1].rows[1])
+click('Управляемые');countRows(0)
+assert(not find('Архивировать'):IsVisible())
+click('Избранное');countRows(1)
+lists[1].onClick(lists[1].rows[1]);click('Убрать');countRows(0)
+assert(not find('Войти'):IsVisible())
+local empty
+for _,f in ipairs(frames) do if f.text:find('Нет избранных фаз',1,true) then empty=f end end
+assert(empty and empty:IsVisible())
+click('Доступные');countRows(2)
+assert(not empty:IsVisible())
+local get=P.Get
+local reply
+P.Get=function(_,callback) reply=callback end
+lists[1].onClick(lists[1].rows[1]);named.PhaseSearch:SetText('Second');countRows(1)
+reply(true,{});countRows(1)
+assert(not find('Войти'):IsVisible(),'a late reply must not reopen filtered actions')
+P.Get=get
+named.PhaseSearch:SetText('missing');countRows(0)
+assert(empty:IsVisible() and empty.text:find('Ничего не найдено',1,true))
+click('X');countRows(2)
 ns.PhasePanel.OpenPhase('42');click('Настройки');assert(settings:IsVisible() and named.PhaseOwnName.enabled,'management can reopen for an authorized phase')

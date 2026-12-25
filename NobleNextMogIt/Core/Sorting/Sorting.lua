@@ -26,7 +26,7 @@ function mog:SortList(new, update)
 		mog.sorting.active = new;
 		mog.sorting[new].Sort(mog.active.sorts[new]);
 		if not update then
-			mog.scroll:update();
+			mog:UpdateScroll(1);
 		end
 	end
 end

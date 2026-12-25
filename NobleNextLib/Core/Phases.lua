@@ -792,14 +792,19 @@ function P.Rename(phaseId, name, callback)
     return request("RENAME", { phaseId, name }, "INFO", callback)
 end
 
-function P.SetOwner(phaseId, characterName, callback)
+function P.SetOwner(phaseId, characterName, confirmation, callback)
+    if confirmation ~= "force" then
+        if type(confirmation) == "function" then callback = confirmation end
+        if callback then callback(false, { reason = "force_required" }) end
+        return nil
+    end
     phaseId = decimalId(phaseId)
     characterName = trim(characterName)
     if not phaseId or characterName == "" then
         if callback then callback(false, { reason = "phase_and_owner_required" }) end
         return nil
     end
-    return request("SET_OWNER", { phaseId, characterName, "force" }, nil, callback)
+    return request("SET_OWNER", { phaseId, characterName, confirmation }, nil, callback)
 end
 
 -- Снимок одной phase: INFO -> MEMBERS -> RULES (сериализовано).

@@ -97,13 +97,20 @@ elseif MODE=="catalogs" then
         end
     end
     level=1;loadCatalogs("NobleNextDM",dm)
-    assert(CD.Count()==33,"DM owns 8 pet + 2 army chat + 20 ordinary phase + 3 route editor definitions")
+    assert(CD.Count()==34,"DM owns 8 pet + 2 army chat + 21 ordinary phase + 3 route editor definitions")
+    local layers=dm.Find("rps phase layer")
+    assert(layers and layers.destructive=="db" and layers.executable)
+    assert(has(dm.Complete(".rps phase layer "),"rps phase layer del"))
+    assert(has(dm.Complete(".rps phase layer "),"rps phase layer add"))
     assert(dm.Find("wplist") and dm.Find("wpremove") and dm.Find("wpswap"))
     local basic=dm.Find("pet say")
     assert(basic and dm.Find("rps phase enter") and not dm.Find("rps phase reload"))
     level=2;loadCatalogs("NobleNextGM",gm)
     local count=CD.Count()
-    assert(count>30 and gm.Find("rps phase reload") and gm.Find("rps pha set owner"))
+    for _,root in ipairs({"npc","gobject"}) do
+        assert(gm.Find(root.." set rps phase") and gm.Find(root.." set rps layer"))
+    end
+    assert(count>30 and gm.Find("rps phase reload") and not gm.Find("rps pha set owner"))
     local collectionAdd=gm.Find("collection add")
     assert(collectionAdd and collectionAdd.serverPath=="collection add" and collectionAdd.executable
         and collectionAdd.destructive=="db" and collectionAdd.requiredLevel==2)
@@ -116,5 +123,5 @@ elseif MODE=="catalogs" then
     assert(CD.Count()==count,"repeated catalog loads cannot duplicate commands")
     assert(has(gm.GetRoots(),"rps") and not has(gm.GetRoots(),"nnhousing"))
     level=1
-    assert(CD.Count()==33 and CD.Find("pet say") and not CD.Find("gobject add"))
+    assert(CD.Count()==34 and CD.Find("pet say") and not CD.Find("gobject add"))
 else error("unknown mode "..tostring(MODE)) end

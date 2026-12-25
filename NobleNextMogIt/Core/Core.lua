@@ -185,6 +185,11 @@ end
 
 local itemSourceID = {}
 
+function mog:ClearSourceLinks()
+	wipe(sourceItemLink)
+	wipe(itemSourceID)
+end
+
 local model = CreateFrame("DressUpModel")
 model:SetAutoDress(false)
 
@@ -395,6 +400,11 @@ function mog:TRANSMOG_SEARCH_UPDATED(searchType, categoryType)
 
 	if not (categoryModule and categoryType == categoryModule.category) then return end
 
+	self:LoadTransmogCategory(categoryModule)
+end
+
+function mog:LoadTransmogCategory(categoryModule, refresh)
+	local categoryType = categoryModule.category
 	local module = categoryModule.parentModule
 
 	local currentClassFilter = C_TransmogCollection.GetClassFilter()
@@ -418,8 +428,13 @@ function mog:TRANSMOG_SEARCH_UPDATED(searchType, categoryType)
 		C_TransmogCollection.SetCollectedShown(collectedShown)
 		C_TransmogCollection.SetUncollectedShown(uncollectedShown)
 
-		mog:SetModule(module, module.label.." - "..categoryModule.label)
 		categoryModule.loaded = true
+		if refresh then
+			self.refreshingCategory = nil
+			if self.active == module and module.active == categoryModule then self:BuildList(true) end
+		else
+			mog:SetModule(module, module.label.." - "..categoryModule.label)
+		end
 	end)
 end
 
@@ -512,8 +527,9 @@ end
 
 local function dressModels()
 	if mog.db.profile.gridDress == "equipped" then
+		local bridge = mog:GetModule("NobleNext")
 		for i, frame in ipairs(mog.models) do
-			if frame.data.item then
+			if frame.data.item and not (bridge and bridge.RedressCard and bridge.RedressCard(frame)) then
 				frame:ResetModel();
 				frame:TryOn(frame.data.item);
 			end

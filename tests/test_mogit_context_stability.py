@@ -14,6 +14,31 @@ class MogItContextStability(runtime.LuaRuntimeCase):
         self.run_lua("ROOT=[[" + runtime.ROOT.as_posix() + "]]\nSCENARIO='projection_stability'\n"
                      + text + body)
 
+    def test_wardrobe_preview_clears_the_controls_and_weapon_slots(self):
+        self.check_wardrobe(r'''
+local quick,apply
+for _,f in ipairs(frames) do
+    if f.options and f.options.text=="Без плеч" then quick=f.parent end
+    if f.options and f.options.text=="Применить" then apply=f end
+end
+local quickY=quick.anchors.BOTTOM[4]
+local applyY=apply.anchors.BOTTOM[4]
+for _,view in ipairs({liveModel,model}) do
+    local bg,_,x,y=table.unpack(view.anchors.BOTTOMRIGHT)
+    local bottom=bg.anchors.BOTTOMRIGHT[2]+y
+    assert(bottom>quickY+quick.height,"the actor overlaps the quick hide buttons")
+    assert(bottom>applyY+apply.options.height,"the actor overlaps Apply")
+    assert(-x>=slotButtons[1].width+8,"the actor overlaps a side slot")
+end
+for i=13,14 do
+    local b=slotButtons[i]
+    local x,y=table.unpack(b.anchors.BOTTOM)
+    assert(y+b.height<quickY and math.abs(x)>b.width/2+apply.options.width/2,
+           "weapon slot overlaps a wardrobe action")
+    assert(math.abs(x)+b.width/2<=quick.width/2,"weapon slot escapes the compact control row")
+end
+''')
+
     def test_failed_metadata_is_requested_once_across_reopened_contexts(self):
         self.check(r'''
 t.cold[321]=true

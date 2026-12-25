@@ -118,6 +118,10 @@ if SCENARIO=="native_color_target" then
     assert(#commands==0,"parsing target output cannot send a world command")
 elseif SCENARIO=="multiline" then
     local rewritten=message(whole,101)
+    local layers
+    ns.PhaseLayers={Open=function(kind,id) layers={kind,id} end}
+    click(assert(rewritten:match("|H(addon:NobleNext:gob:layers:[^|]+)|h")))
+    assert(layers[1]=="gameobject" and layers[2]=="11801075")
     assert(actions(rewritten) and rewritten:find("gob:add:11801075:9360394",1,true))
     assert(#updates==1 and updates[1]==11801075 and #commands==0)
     local selected=ns.SelectionContext.GetGo()
@@ -166,7 +170,13 @@ elseif SCENARIO=="context_bounds" then
     assert(actions(hiddenIDResult) and #updates==1)
     assert(message(whole,777)==hiddenIDResult and #updates==1,"opaque lineID falls back to a bounded message cache")
 elseif SCENARIO=="npc_info" then
-    local near=message("11801075 (Entry: 9360394) - |Hcreature:11801075|h[Guard]|h",1)
+    local near=message("11801075 (Entry: 9360394) - |Hcreature:11801075|h[Guard]|h [RP phase: 7] [RP Layers: 1+2]",1)
+    local cached=ns.SelectionContext.GetNearNpcs()[1]
+    assert(ns.SelectionContext.GetNearNpcLayers(cached)=="1+2" and not cached.layers)
+    ns.Emit("RP_LAYERS_READ","creature","11801075","7","32")
+    assert(ns.SelectionContext.GetNearNpcLayers(cached)=="32")
+    ns.SelectionContext.SetNpc("18446744073709551615",1,"Guard")
+    assert(ns.SelectionContext.GetNpc().guid=="18446744073709551615")
     click(assert(near:match("|H(addon:NobleNext:npc:info:[^|]+)|h")))
     assert(commands[1]==".npc info 11801075")
     local info=message("NN_NPC_INFO:9360394:12345:11801075",2)
@@ -174,6 +184,11 @@ elseif SCENARIO=="npc_info" then
     local spawn=assert(info:match("|H(addon:NobleNext:npc:spawn:[^|]+)|h"))
     local morph=assert(info:match("|H(addon:NobleNext:npc:morph:[^|]+)|h"))
     local temporary=message("NN_NPC_INFO:1:2:0",3)
+    assert(not temporary:find("npc:layers:",1,true))
+    local layers
+    ns.PhaseLayers={Open=function(kind,id) layers={kind,id} end}
+    click(assert(info:match("|H(addon:NobleNext:npc:layers:[^|]+)|h")))
+    assert(layers[1]=="creature" and layers[2]=="11801075")
     assert(temporary:find("[Морф]",1,true))
     click(morph)
     assert(commands[2]==".morph 12345")

@@ -424,6 +424,9 @@ local function SetEditMode(mode)
 end
 
 SyncTargetPresentation = function()
+    if Ui.layers then
+        Ui.layers:SetEnabled(not collectionTarget and not pendingSelection and editMode == "object" and SpawnId(activeGuid) ~= nil)
+    end
     -- Collection mode uses the same header slot: "Коллекция: <name>" plus the
     -- current rotation, because a collection object is not a world GO yet.
     if collectionTarget then
@@ -600,13 +603,18 @@ local function GobCaption(button, text, width, envelope, shortText)
     caption:SetWordWrap(false)
     caption:SetJustifyH("CENTER")
     caption:SetText(text)
+    if button.actionIconKey == "Delete" then
+        caption:SetTextColor(1, 0.48, 0.40)
+    elseif button.actionIconKey == "Replace" then
+        caption:SetTextColor(1, 0.75, 0.32)
+    end
     if envelope then
         local frame = CreateFrame("Frame", nil, button:GetParent())
         frame:SetSize(width, (button.actionIconSize or button:GetHeight()) + 16)
         button:ClearAllPoints()
         button:SetPoint("TOP", frame, "TOP", 0, 0)
         button.captionFrame = frame
-        button.captionLabel, button.captionText, button.captionShort = caption, text, shortText or text
+        button.captionLabel, button.captionText, button.captionShort = caption, text, shortText
         button.captionWidth, button.captionIconSize = width, button.actionIconSize
     end
     return caption
@@ -684,21 +692,30 @@ local function MiniRow(parent, controls, y, inset)
     inset = inset or 8
     local row, compact = {}, CompactMapper()
     local captionRow = controls[1] and controls[1].captionFrame
-    if captionRow and compact then inset = 4 end
+    local gap, cellWidth = 4, nil
+    if captionRow and compact then
+        inset, gap = 4, 2
+        -- Keep the two six-button strips aligned. Narrower palettes wrap at 40.
+        cellWidth = math.max(40, math.floor((parent:GetWidth() - 2 * inset - (#controls - 1) * gap) / #controls))
+    end
     for _, control in ipairs(controls) do
         if control.captionFrame then
             local size = compact and 24 or control.captionIconSize
             NNL.Widgets.SetActionIcon(control, control.actionIconKey,
                 {size=size, title=control.actionIconTitle, detail=control.actionIconDetail})
-            local width = compact and 40 or control.captionWidth
+            local width = cellWidth and math.min(cellWidth, control.captionWidth) or control.captionWidth
             control.captionFrame:SetSize(width, size + 16)
-            control.captionLabel:SetWidth(width)
-            control.captionLabel:SetText(compact and control.captionShort or control.captionText)
+            local label = control.captionLabel
+            label:SetWidth(width)
+            label:SetText(control.captionText)
+            if control.captionShort and label:GetUnboundedStringWidth() > width - 2 then
+                label:SetText(control.captionShort)
+            end
         end
         control:SetHeight(control.actionIconSize or 22)
         row[#row+1] = control.captionFrame or control
     end
-    return -NNL.Layout.PlaceRow(row, parent, inset, -y, captionRow and compact and 2 or 4, parent:GetWidth() - inset, "center") + 6
+    return -NNL.Layout.PlaceRow(row, parent, inset, -y, gap, parent:GetWidth() - inset, "center") + 6
 end
 
 local function FitMiniSections(win, sections, footer, footerVisible)
@@ -1050,12 +1067,10 @@ local function EnsureMiniInspector()
     SetGobIcon(radarBtn, "Radar", "Радар объектов рядом", 40,
         "Объекты текущей фазы в радиусе 50 метров. Выбор меняет текущую цель.")
     for _, entry in ipairs({{spBtn,"Спавн"}, {tmpBtn,"Врем."}, {dupBtn,"Копия"},
-        {repBtn,"Замена"}, {lookupBtn,"Поиск"}, {radarBtn,"Радар"}}) do
-        GobCaption(entry[1], entry[2], 70, true)
-    end
-    for _, entry in ipairs({{goToBtn,"К объекту"}, {pullBtn,"К себе"}, {useBtn,"Активир."},
-        {chkBtn,"Инфо"}, {grpBtn,"В группу"}, {delBtn,"Удалить"}}) do
-        GobCaption(entry[1], entry[2], 70, true, entry[2] == "К объекту" and "К GO" or entry[2] == "Удалить" and "Удал." or entry[2] == "В группу" and "Группа" or entry[2])
+        {repBtn,"Замена","Смена"}, {lookupBtn,"Поиск"}, {radarBtn,"Радар"},
+        {goToBtn,"К объекту","К GO"}, {pullBtn,"К себе"}, {useBtn,"Активир.","Акт."},
+        {chkBtn,"Инфо"}, {grpBtn,"В группу","Груп."}, {delBtn,"Удалить","Удал."}}) do
+        GobCaption(entry[1], entry[2], 70, true, entry[3])
     end
 
     FitMiniSections(win, {
@@ -1269,6 +1284,10 @@ local function EnsureMiniHistory()
     SetGobIcon(gotoActionBtn, "Teleport", "Телепортироваться к объекту из истории", 28)
     SetGobIcon(spawnActionBtn, "Spawn", "Создать постоянный объект из истории", 28)
     SetGobIcon(delActionBtn, "Delete", "Удалить объект из мира", 28, "Потребуется подтверждение.")
+    GobCaption(selActionBtn, "Выбрать", 70, true, "Цель")
+    GobCaption(gotoActionBtn, "К объекту", 70, true, "К GO")
+    GobCaption(spawnActionBtn, "Спавн", 70, true)
+    GobCaption(delActionBtn, "Удалить", 70, true, "Удал.")
 
     FitMiniSections(win, {
         {frame = toolbar, layout = function(section)
@@ -1911,6 +1930,13 @@ local function InitGobMoverModule(parent)
 
     local Title = HeaderCard:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     Title:SetText("Редактор объектов")
+    Ui.layers = ns.CreateNGButton(HeaderCard, "Слои объекта", 124, 22)
+    Ui.layers:SetPoint("TOPRIGHT", HeaderCard, "TOPRIGHT", -12, -5)
+    Ui.layers:SetScript("OnClick", function()
+        if not collectionTarget and not pendingSelection and editMode == "object" and SpawnId(activeGuid) then
+            ns.PhaseLayers.Open("gameobject", activeGuid)
+        end
+    end)
     Title:SetTextColor(ns.COLORS.goldRaw.r, ns.COLORS.goldRaw.g, ns.COLORS.goldRaw.b)
     Title:SetPoint("TOPLEFT", HeaderCard, "TOPLEFT", 12, -8)
 

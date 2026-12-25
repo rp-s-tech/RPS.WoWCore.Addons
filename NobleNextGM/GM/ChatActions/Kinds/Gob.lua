@@ -16,6 +16,7 @@ local BTN = {
     go       = { action = "go",       label = "Go",   color = "ff629404", tip = "Телепорт к GO" },
     activate = { action = "activate", label = "Act",  color = "ffffd100", tip = "Активировать GO" },
     info     = { action = "info",     label = "Info", color = "ff66ccff", tip = "Проверить GO (.gobject check)" },
+    layers   = { action = "layers",   label = "Слои", color = "ffc8a2ff", tip = "Проверить и изменить слои объекта" },
 }
 
 local ACTION_TIP = {}
@@ -88,7 +89,7 @@ local function BuildGobButtons(guid, entry)
     end
 
     local parts = {}
-    for _, key in ipairs({ "sel", "add", "move", "go", "del", "activate", "info" }) do
+    for _, key in ipairs({ "sel", "add", "move", "go", "del", "activate", "info", "layers" }) do
         if key ~= "add" or entry then
             local def = BTN[key]
             parts[#parts + 1] = MakeGobLink(def.action, guid, entry, def.label, def.color)
@@ -227,6 +228,10 @@ local function HandleGobAction(action, guid, entry)
         return
     end
 
+    if action == "layers" then
+        ns.PhaseLayers.Open("gameobject", guid)
+        return
+    end
     if action == "sel" or action == "move" then
         local mover = _G.NobleNextGobMover
         if mover and mover.RequestTarget then mover.RequestTarget(guid) end

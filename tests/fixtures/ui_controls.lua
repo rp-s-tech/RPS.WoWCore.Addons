@@ -1,5 +1,5 @@
 local root, case = ...
-local lib = {Theme = {}, Widgets = {}, StateView = {}, Runtime = {Util = {}}}
+local lib = {Theme = {}, Widgets = {}, Tabs = {}, StateView = {}, Runtime = {Util = {}}}
 LibStub = function() return lib end
 Enum = { ScriptBindingType = { Extrinsic = 1, Postcall = 2 } }
 unpack = unpack or table.unpack
@@ -11,11 +11,12 @@ CreateFrame = frame
 methods.CreateTexture = frame
 methods.CreateFontString = frame
 for _, name in ipairs({"SetSize", "SetHeight", "SetWidth", "SetBackdrop", "SetPoint", "SetWordWrap", "SetJustifyH", "SetJustifyV",
-        "SetTextColor", "SetFontObject", "SetPushedTextOffset", "SetAutoFocus", "SetAltArrowKeyMode",
+        "SetFontObject", "SetPushedTextOffset", "SetAutoFocus", "SetAltArrowKeyMode",
         "SetTextInsets", "SetTexture", "Show", "Hide"}) do
     methods[name] = function() end
 end
 function methods:SetFontString(label) self.fontString = label end
+function methods:SetTextColor(...) self.color = {...} end
 function methods:GetFontString() return self.fontString end
 function methods:SetScript(event, fn)
     self.scripts[event] = fn
@@ -48,7 +49,7 @@ function methods:SetBackdropColor(...) self.fill = {...} end
 function methods:SetBackdropBorderColor(...) self.border = {...} end
 
 for _, path in ipairs({"Core/Util", "Theme/Tokens", "Theme/Backdrop", "Widgets/Button",
-                       "Widgets/EditBox", "Widgets/StateView"}) do
+                       "Widgets/EditBox", "Widgets/StateView", "Navigation/Tabs"}) do
     dofile(root .. "/NobleNextLib/" .. path .. ".lua")
 end
 
@@ -64,10 +65,20 @@ if case == "buttons" then
         onClick=function() clicks = clicks + 1 end})
     button:SetActiveState(true)
     assert(button.fill[1] == lib.Theme.BUTTON.primary.fill[1])
+    assert(button:GetFontString().color[2] == lib.Theme.Palette.textGold[2])
     button:SetActiveState(false)
     assert(button.fill[1] == lib.Theme.BUTTON.subtle.fill[1])
+    assert(button:GetFontString().color[2] == lib.Theme.Palette.textPrimary[2])
     button:Fire("OnClick")
     assert(clicks == 1)
+    local tab = frame()
+    tab:SetFontString(frame())
+    lib.Tabs.SetSelected(tab, true)
+    assert(tab.fill[1] == lib.Theme.Palette.rowSelectedBg[1])
+    assert(tab:GetFontString().color[2] == lib.Theme.Palette.textPrimary[2])
+    lib.Tabs.SetSelected(tab, false)
+    assert(tab.fill[1] == lib.Theme.Palette.panelBg[1])
+    assert(tab:GetFontString().color[2] == lib.Theme.Palette.textSecondary[2])
 elseif case == "hover" then
     local tooltip = {}
     GameTooltip = {
@@ -81,7 +92,9 @@ elseif case == "hover" then
     assert(tooltip[1] == "Подсказка" and button.fill[1] == lib.Theme.BUTTON.secondary.hover[1] and button.fill[2] == lib.Theme.BUTTON.secondary.hover[2] and button.fill[3] == lib.Theme.BUTTON.secondary.hover[3])
     button:SetEnabledEx(false, "Нет доступа")
     button:Fire("OnEnter")
-    assert(tooltip[2] == "Нет доступа" and button.fill[1] == lib.Theme.BUTTON.secondary.fill[1] and button.alpha == 0.45)
+    assert(tooltip[2] == "Нет доступа" and button.alpha < 1 and button.alpha > 0.6)
+    local inactiveFill, inactiveText = button.fill, button:GetFontString().color
+    assert(inactiveText[1] < lib.Theme.Palette.textPrimary[1])
     button:SetEnabledEx(true)
     assert(button.fill[1] == lib.Theme.BUTTON.secondary.hover[1] and button.alpha == 1)
     button.hovered = false
@@ -96,6 +109,15 @@ elseif case == "hover" then
     button:Fire("OnEnter")
     assert(tooltip[3] == "Свой текст" and button.fill[1] == lib.Theme.BUTTON.secondary.hover[1])
     local danger = lib.Widgets.CreateButton(frame(), {text="Удалить"})
+    danger:SetActiveState(true)
+    assert(danger.fill[1] == lib.Theme.BUTTON.danger.fill[1])
+    danger:Disable()
+    danger:Fire("OnEnter")
+    for channel = 1, 3 do
+        assert(danger.fill[channel] == inactiveFill[channel])
+        assert(danger:GetFontString().color[channel] == inactiveText[channel])
+    end
+    danger:Enable()
     danger:Fire("OnEnter")
     assert(danger.fill[1] == lib.Theme.BUTTON.danger.hover[1] and danger.fill[2] == lib.Theme.BUTTON.danger.hover[2] and danger.fill[3] == lib.Theme.BUTTON.danger.hover[3])
 elseif case == "steps" then

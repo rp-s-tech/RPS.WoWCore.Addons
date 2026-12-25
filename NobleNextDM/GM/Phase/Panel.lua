@@ -301,6 +301,7 @@ end
 
 local function rowsForTab()
     local result = {}
+    local selectionVisible = false
     local search = Ui.search and Ui.search:GetText() or ""
     for _, row in ipairs(P.State.list or {}) do
         local id = phaseId(row.phase)
@@ -321,10 +322,11 @@ local function rowsForTab()
             end
             if show and matchesSearch(row, search) then
                 result[#result + 1] = row
+                if id == selectedId then selectionVisible = true end
             end
         end
     end
-    return result
+    return result, selectionVisible
 end
 
 local function updateListStatus(receivedCount, shownCount, isError, errorText)
@@ -478,13 +480,29 @@ local function updateDetails()
     end
 end
 
-local function refreshRows()
+local emptyCatalog = {
+    available = "Нет доступных фаз.",
+    managed = "Нет управляемых фаз.",
+    owned = "У вас пока нет своих фаз.",
+    favorites = "Нет избранных фаз.\nВыберите фазу в «Доступных» и нажмите «В избранное».",
+}
+
+local function refreshRows(filterChanged)
+    local rows, selectionVisible = rowsForTab()
+    -- An explicit link may open a phase outside this list until the user filters it.
+    if filterChanged and not selectionVisible then selectedId = nil end
     if Ui.list then
-        Ui.list:SetRows(rowsForTab())
-        Ui.list:Refresh()
+        Ui.list:SetRows(rows)
+        Ui.listEmpty:SetShown(#rows == 0)
+        if #rows == 0 then
+            local searching = trim(Ui.search:GetText()) ~= ""
+            Ui.listEmpty:SetText(searching and "Ничего не найдено.\nИзмените запрос или очистите поиск." or emptyCatalog[activeTab])
+        end
     end
     refreshCreateVisibility()
     updateDetails()
+    if filterChanged then updateListStatus(#(P.State.list or {}), #rows, false) end
+    return #rows
 end
 
 local function loadSelected(id)
@@ -498,12 +516,12 @@ local function loadSelected(id)
     if Ui.tags then Ui.tags:SetText((favorite(id) or {}).tags or "") end
     updateDetails()
     P.Get(id, function(ok, result)
+        if selectedId ~= id then return end
         if not ok then
-            setStatus("Данные фазы #" .. id .. " недоступна.", true)
+            setStatus("Данные фазы #" .. id .. " недоступны.", true)
             return
         end
-        setStatus("Данные фазы #" .. id .. " обновлена.")
-        updateDetails()
+        setStatus("Данные фазы #" .. id .. " обновлены.")
         refreshRows()
     end)
 end
@@ -519,16 +537,14 @@ function Panel.OpenPhase(id)
     ns.ShowModule("RP Фазы")
     setStatus("Открываю фазу #" .. id .. "...")
     P.Get(id, function(ok, result)
+        if selectedId ~= id then return end
         if not ok then
-            selectedId = id
-            updateDetails()
             setStatus("Фаза #" .. id .. " недоступна или удалена: "
                 .. tostring((result and (result.detail or result.reason)) or "phase unavailable"), true)
             refreshRows()
             return
         end
-        setStatus("Данные фазы #" .. id .. " обновлена.")
-        updateDetails()
+        setStatus("Данные фазы #" .. id .. " обновлены.")
         refreshRows()
     end)
     return true
@@ -614,9 +630,7 @@ end
 local function syncFromServer()
     setStatus("Обновляем список фаз и доступные действия...")
     P.Sync(function(ok, response)
-        refreshCreateVisibility()
-        updateDetails()
-        refreshRows()
+        local shown = refreshRows()
         if not ok then
             local stage = response and response.stage or "?"
             local reason = response and (response.detail or response.reason) or "unknown"
@@ -628,7 +642,6 @@ local function syncFromServer()
             return
         end
         local received = #(P.State.list or {})
-        local shown = #rowsForTab()
         updateListStatus(received, shown, false)
     end)
 end
@@ -824,11 +837,28 @@ local function ensurePhaseDialog()
             return
         end
         StaticPopupDialogs["NOBLENEXT_PHASE_SET_OWNER"] = {
-            text = string.format("Передать владение фазой #%s персонажу %s?", id, name),
-            button1 = YES or "Да",
-            button2 = NO or "Нет",
-            OnAccept = function()
-                P.SetOwner(id, name, function(ok, response)
+            text = "Передать фазу #%s %s?\nДля подтверждения введите force.",
+            button1 = "Передать",
+            button2 = CANCEL or "Отмена",
+            hasEditBox = 1,
+            OnShow = function(dialog)
+                dialog:GetEditBox():SetText("")
+                dialog:GetButton1():Disable()
+                dialog:GetEditBox():SetFocus()
+            end,
+            EditBoxOnTextChanged = function(box)
+                box:GetParent():GetButton1():SetEnabled(box:GetText() == "force")
+            end,
+            EditBoxOnEscapePressed = function(box) box:GetParent():Hide() end,
+            OnAccept = function(dialog, data)
+                local confirmation = dialog:GetEditBox():GetText()
+                if confirmation ~= "force" then return true end
+                if not data or data.id ~= PhaseDlg.phaseId or data.name ~= trim(PhaseDlg.ownerBox:GetText()) then
+                    setStatus("Фаза или получатель изменились. Подтвердите передачу заново.", true)
+                    return
+                end
+                local id = data.id
+                P.SetOwner(id, data.name, confirmation, function(ok, response)
                     if not ok then
                         setStatus("Не удалось передать владение: " .. tostring(response.detail or response.reason), true)
                         return
@@ -840,7 +870,8 @@ local function ensurePhaseDialog()
             end,
             timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
         }
-        StaticPopup_Show("NOBLENEXT_PHASE_SET_OWNER")
+        local recipient = name == "0" and "серверу" or ("аккаунту персонажа " .. name)
+        StaticPopup_Show("NOBLENEXT_PHASE_SET_OWNER", id, recipient, { id = id, name = name })
     end)
 
     PhaseDlg.hint = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
@@ -1148,24 +1179,23 @@ function Panel.Init(parent)
     title:SetText("RP-фазы")
     title:SetTextColor(ns.COLORS.goldRaw.r, ns.COLORS.goldRaw.g, ns.COLORS.goldRaw.b)
 
+    local layers = ns.CreateNGButton(f, "Слои", 92, 23)
+    layers:SetPoint("TOPRIGHT", f, "TOPRIGHT", -12, -6)
+    ns.NNL.Widgets.SetTooltip(layers, "Слои текущей фазы", "Открыть /nnlayers. Действует в вашей текущей фазе, независимо от выбора в каталоге. Справка в чате: .help rps phase layer")
+    layers:SetScript("OnClick", function() ns.PhaseLayers.Open() end)
+
     local searchLabel = ns.CreateNGLabel(f, "Поиск:")
     searchLabel:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -42)
     Ui.search = ns.CreateNGEditBox(f, "PhaseSearch", 180, 22)
     Ui.search:SetPoint("LEFT", searchLabel, "RIGHT", 6, 0)
     Ui.search:SetScript("OnTextChanged", function()
-        refreshRows()
-        local received = #(P.State.list or {})
-        updateListStatus(received, #rowsForTab(), false)
+        refreshRows(true)
     end)
 
     local clearSearch = ns.CreateNGButton(f, "X", 28, 22)
     clearSearch:SetPoint("LEFT", Ui.search, "RIGHT", 4, 0)
     clearSearch:SetScript("OnClick", function()
-        if Ui.search then
-            Ui.search:SetText("")
-        end
-        refreshRows()
-        updateListStatus(#(P.State.list or {}), #rowsForTab(), false)
+        Ui.search:SetText("")
     end)
 
     local reload = ns.CreateNGButton(f, "Обновить", 90, 22)
@@ -1192,7 +1222,7 @@ function Panel.Init(parent)
     for _, name in ipairs(tabOrder) do
         local button = ns.CreateNGTab(f, tabNames[name], "Phase_" .. name, function()
             activeTab = name
-            refreshRows()
+            refreshRows(true)
             for other, tab in pairs(Ui.tabs or {}) do
                 ns.SetNGTabSelected(tab, other == activeTab)
             end
@@ -1233,6 +1263,11 @@ function Panel.Init(parent)
     local listScroll = createScroll(left)
     listScroll:SetPoint("TOPLEFT", left, "TOPLEFT", 8, -34)
     listScroll:SetPoint("BOTTOMRIGHT", left, "BOTTOMRIGHT", -28, 8)
+    Ui.listEmpty = ns.CreateNGLabel(left, "")
+    Ui.listEmpty:SetPoint("TOPLEFT", left, "TOPLEFT", 12, -42)
+    Ui.listEmpty:SetPoint("TOPRIGHT", left, "TOPRIGHT", -26, -42)
+    Ui.listEmpty:SetJustifyH("CENTER")
+    Ui.listEmpty:SetWordWrap(true)
     local listChild = CreateFrame("Frame", nil, listScroll)
     listChild:SetWidth(228)
     listChild:SetHeight(24)
@@ -1428,7 +1463,7 @@ function Panel.Init(parent)
         else
             db().PhaseFavorites[selectedId] = { tags = "" }
         end
-        refreshRows()
+        refreshRows(true)
     end)
     Ui.archive = ns.NNL.Widgets.CreateButton(footer, { text = "Архивировать", width = 132, height = 22, variant = "danger" })
     Ui.archive:SetPoint("TOPLEFT", Ui.leave, "BOTTOMLEFT", 0, -4)
@@ -1456,7 +1491,7 @@ function Panel.Init(parent)
         if selectedId then
             db().PhaseFavorites[selectedId] = db().PhaseFavorites[selectedId] or {}
             db().PhaseFavorites[selectedId].tags = trim(self:GetText())
-            refreshRows()
+            refreshRows(true)
         end
         self:ClearFocus()
     end)
@@ -1523,7 +1558,7 @@ function Panel.Init(parent)
         refreshRows()
     end)
     P.On("context", updateDetails)
-    P.On("list", refreshRows)
+    P.On("list", function() refreshRows() end)
     P.On("caps", refreshCreateVisibility)
 
     f:SetScript("OnShow", function()

@@ -100,11 +100,17 @@ local function frame(frameType)
     function f:Hide() self.shown=false end
     function f:IsShown() return self.shown end
     function f:SetEnabledEx(value,reason) self.enabled=value; self.reason=reason end
-    for _,method in ipairs({"SetAllPoints","SetPoint","SetJustifyH","SetWordWrap","SetSpacing","SetTextColor","SetSize","SetTexture","SetMaxLetters","GenerateMenu","SetTexCoord","SetColorTexture",
+    for _,method in ipairs({"SetAllPoints","SetJustifyH","SetWordWrap","SetSpacing","SetTextColor","SetTexture","SetMaxLetters","GenerateMenu","SetTexCoord","SetColorTexture",
         "SetVertexColor","SetBackdrop","SetBackdropColor","SetBackdropBorderColor","RegisterForClicks",
         "SetHighlightTexture","SetNormalTexture","SetPushedTexture","SetAtlas","SetAlpha","SetFrameLevel",
-        "SetAutoDress","SetDesaturated","SetHeight","SetWidth","ClearFocus","ClearAllPoints","SetDrawLayer","SetBlendMode","EnableMouse",
+        "SetAutoDress","SetDesaturated","SetHeight","SetWidth","ClearFocus","SetDrawLayer","SetBlendMode","EnableMouse",
         "EnableMouseWheel","RegisterForDrag","SetFacing","SetPortraitZoom"}) do f[method]=function() end end
+    function f:SetPoint(point, ...)
+        self.anchors = self.anchors or {}
+        self.anchors[point] = {...}
+    end
+    function f:ClearAllPoints() self.anchors = nil end
+    function f:SetSize(w,h) self.width,self.height=w,h end
     frames[#frames+1]=f
     return f
 end
@@ -133,7 +139,7 @@ ItemUtil={CreateItemTransmogInfo=function(primary,secondary,illusion)
 end}
 local ns={Print=noop, NNL={Widgets={}}}
 ns.CreateNGSection=function() return frame() end
-ns.NNL.Widgets.CreateButton=function(_,options) local f=frame(); f.options=options; return f end
+ns.NNL.Widgets.CreateButton=function(parent,options) local f=frame(); f.parent,f.options=parent,options; return f end
 ns.NNL.Runtime={Util={SafeString=function(value) return tostring(value or "") end}}
 local previousLibStub,createButton=LibStub,ns.NNL.Widgets.CreateButton
 LibStub=function() return ns.NNL end
@@ -322,6 +328,24 @@ elseif SCENARIO=="cards" then
     outfitPick(789,1)
     assert(edits[1]:GetText()=="789:1" and #sent==previous)
 elseif SCENARIO=="projection" then
+    for _,visual in ipairs({200000,209999}) do
+        local original, alternate = 400018, 400019
+        local alias=500000+visual*5+1
+        local carrier=1850000+math.floor(visual/128)*5+1
+        newSources[original]={itemID=900018,itemModID=4,visualID=visual}
+        newSources[alias]={itemID=carrier,itemModID=1+visual%128,visualID=visual}
+        equipTypes[900018],equipTypes[carrier]="INVTYPE_LEGS","INVTYPE_CHEST"
+        local card=frame("DressUpModel")
+        local info=ItemUtil.CreateItemTransmogInfo(original)
+        assert(ns.PreviewDisplaySlot(card,info,5,7) and card.look[5].appearanceID==alias)
+        newSources[alias]=nil
+        newSources[alternate]={itemID=900019,itemModID=1,visualID=visual}
+        equipTypes[900019]="INVTYPE_ROBE"
+        C_TransmogCollection.GetAllAppearanceSources=function() return {original,alternate} end
+        assert(ns.PreviewDisplaySlot(card,info,5,7) and card.look[5].appearanceID==alternate)
+        assert(info.appearanceID==original)
+        C_TransmogCollection.GetAllAppearanceSources=nil
+    end
     local card=frame("DressUpModel")
     local info=ItemUtil.CreateItemTransmogInfo(legsSource)
     card.tryOnOverride=function(self,attempt,slotID)
@@ -422,18 +446,21 @@ elseif SCENARIO=="robe" then
 elseif SCENARIO=="wear" then
     click("Каталог MogIt")
     edits[1]:TypeText("321:4")
-    ns.WearDisplayItem("chest",432,6)
+    local confirmed
+    ns.WearDisplayItem("chest",432,6,function(value) confirmed=value end)
     assert(command()=="display chest 432 v6", "one direct write to the item's native slot")
     finish()
     gear.chest="[432,6]"
+    assert(not confirmed,"wait for the actual equipment snapshot")
     snapshot(gear)
+    assert(confirmed=="432:6","the card gets the server-confirmed pair")
     assert(edits[1]:GetText()=="321:4","direct equip must preserve the unrelated draft")
     local before=#sent
     picked(322,5)
     assert(edits[1]:GetText()=="322:5" and #sent==before,"an open picker remains usable after equipping")
     slot(5); assert(edits[1]:GetText()=="432:6","server-confirmed native slot")
     edits[1]:TypeText("433:7")
-    ns.WearDisplayItem("chest",777,2)
+    ns.WearDisplayItem("chest",777,2,function() error("rejected item cannot replace the card") end)
     reply("a"); reply("m","Permission denied"); reply("f")
     snapshot(gear)
     assert(edits[1]:GetText()=="433:7","a rejected equip keeps the target draft")

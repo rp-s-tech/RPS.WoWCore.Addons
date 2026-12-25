@@ -67,7 +67,8 @@ class ExtensionPackagingStatic(unittest.TestCase):
             "CommandDefinitions/Pet.lua", "CommandDefinitions/Npccontrol.lua", "CommandDefinitions/RpPhase.lua",
             "CommandDefinitions/Waypoints.lua", "GM/Waypoints/Editor.lua",
             "GM/Army/Init.lua", "GM/Master/Init.lua", "GM/Pet/Init.lua",
-            "GM/Phase/Panel.lua", "GM/Phase/Init.lua", "GM/Battle/RPS.lua", "GM/Items/Init.lua"})
+            "GM/Phase/Layers.lua", "GM/Phase/Panel.lua", "GM/Phase/Init.lua", "GM/Battle/RPS.lua", "GM/Items/Init.lua"})
+        self.assertLess(dm.index("GM/Phase/Layers.lua"), dm.index("GM/Phase/Panel.lua"))
         self.assertNotIn("Core/CommandDefinitions.lua", gm)
         self.assertIn("Core/CommandDefinitions.lua", files("NobleNextLib"))
         self.assertNotIn("CommandDefinitions/Pet.lua", gm)

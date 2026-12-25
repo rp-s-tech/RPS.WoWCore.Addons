@@ -82,10 +82,13 @@ end
 local levelHooked = false
 function R.UpdateCharacterHeaderLevelText()
     if not CharacterLevelText or not R.profile then return end
-    local arch = archetypes[R.profile.archetype] or R.profile.archetype or "Боец"
-    if not ChoiceConfirmed() then arch = "Архетип не выбран," end
     local lvl = tonumber(R.profile.level) or 1
-    CharacterLevelText:SetText(string.format("|cffffd100%s|r %d-го уровня", arch, lvl))
+    if ChoiceConfirmed() then
+        local arch = archetypes[R.profile.archetype] or R.profile.archetype or "Боец"
+        CharacterLevelText:SetText(string.format("|cffffd100%s|r %d-го уровня", arch, lvl))
+    else
+        CharacterLevelText:SetText(string.format("|cffffd100Архетип не выбран|r, ур. %d", lvl))
+    end
     if not levelHooked and PaperDollFrame_SetLevel and hooksecurefunc then
         levelHooked = true
         hooksecurefunc("PaperDollFrame_SetLevel", function()

@@ -113,6 +113,34 @@ named.ChatBox:SetHeight(10);assert(chatHost.height==60,'empty edit cannot shrink
 chatScroll.scripts.OnSizeChanged(chatScroll,320);assert(named.ChatBox.width==320)
 chatHost.scripts.OnMouseDown();assert(named.ChatBox.focused)
 named.ChatBox.scripts.OnUpdate(named.ChatBox,0.1);assert(scrollingUpdate.scroll==chatScroll)
+-- The same panel is reparented between its normal and compact hosts.
+do
+    local speech=chatHost.parent.parent
+    local time=named.NobleNextMasterTimeDropdown.parent
+    local weather=named.NobleNextMasterWeatherDropdown.parent
+    local page=time.parent
+    local function resize(body,width)
+        body:SetWidth(width)
+        body.scripts.OnSizeChanged(body,width,body.height)
+    end
+    named.ChatBox:SetText('Draft')
+    for _,width in ipairs({780,580,420,780}) do
+        resize(speech,width)
+        resize(page,width)
+        assert(named.ChatBox:GetText()=='Draft' and #commands==0 and #aio==0)
+        local last=find('Диалог').points[1]
+        assert((last[5]==find('Реплика').points[1][5])==(width>=740))
+        if width==580 then assert(speech.height<=386,'empty history should fit in the mini window') end
+        local anchor=weather.points[1]
+        if width==420 then
+            assert(anchor[3]=='BOTTOMLEFT' and page.height>=time.height+weather.height)
+        else
+            assert(anchor[3]=='TOPRIGHT' and time.width+weather.width+anchor[4]<=width)
+        end
+        assert(anchor[2]==time and named.WeatherStrengthBox:GetText()=='5')
+    end
+    named.ChatBox:SetText('')
+end
 -- Existing missing aliases must use registered selected-unit commands.
 named.AuraBox:SetText('123');click('Добавить');assert(commands[#commands]=='.aura 123')
 click('Снять');assert(commands[#commands]=='.unaura 123')
@@ -123,6 +151,14 @@ assert(not find('Визуал').enabled and not find('Стоп').enabled,'unsupp
 named.ScaleBox:SetText('1,5');click('Применить');assert(commands[#commands]=='.npc set scale 1.5')
 named.ScaleBox:SetText('20');before=#commands;click('Применить');assert(#commands==before)
 named.PhaseBox:SetText('123');click('Переключить');assert(commands[#commands]=='.modify phase 123')
+do
+    local opened
+    ns.Util={Trim=function(value) return value:match('^%s*(.-)%s*$') end}
+    ns.PhaseLayers={Open=function(kind,id) opened={kind,id} end}
+    click('Слои НИП');assert(opened[1]=='creature' and opened[2]=='target')
+    named.SummonBox:SetText(' Player ');click('Слои игрока')
+    assert(opened[1]=='player' and opened[2]=='Player' and commands[#commands]=='.modify phase 123')
+end
 -- Group summon must really target the named player's group, with explicit confirmation.
 named.SummonBox:SetText('Player');before=#commands;click('Призвать группу');assert(#commands==before and confirm)
 confirm.onAccept();assert(commands[#commands]=='.group summon Player')

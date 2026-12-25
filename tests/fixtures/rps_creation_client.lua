@@ -305,7 +305,9 @@ function cases.confirm_flow()
 end
 function cases.character_frame_states()
     local parent=Frame("Frame")
+    CharacterLevelText=Frame("FontString")
     assert(R.RenderSheet(parent))
+    assert(CharacterLevelText.text=="|cffffd100Архетип не выбран|r, ур. 1")
     assert(R.sheet.rows[1].Value.text=="Раса не выбрана" and R.sheet.rows[2].Value.text=="Архетип не выбран")
     local box=R.creationBox
     assert(box and box.shown and box.Label.text:find("Старый профиль",1,true))
@@ -316,6 +318,7 @@ function cases.character_frame_states()
     assert(box.shown and box.Label.text=="RP-персонаж не настроен" and R.sheet.rows[1].Value.text=="Раса не выбрана")
     H.SyncProfile(nil,Profile("reconfigure",6)); R.RenderSheet(parent)
     assert(box.shown and box.Label.text=="Разрешена перенастройка" and R.sheet.rows[1].Value.text=="Человек")
+    assert(CharacterLevelText.text=="|cffffd100Боец|r 1-го уровня")
     H.SyncProfile(nil,Profile("complete",7)); R.RenderSheet(parent)
     assert(not box.shown and R.sheet.rows[2].Value.text=="Боец" and R.sheet.point[5]==6)
     -- Without creationState the sheet keeps the old display and asks the server once for the state.
