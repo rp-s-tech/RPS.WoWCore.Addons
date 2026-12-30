@@ -16,6 +16,7 @@ local function frame(kind,parent)
     end
     function f:GetText() return self.text end
     function f:SetScript(event,fn) assert(self.kind~="FontString","FontStrings do not have frame scripts");self.scripts[event]=fn end
+    function f:RegisterEvent(event) self.event=event end
     function f:GetScript(event) return self.scripts[event] end
     function f:HookScript(event,fn)
         local prior=self.scripts[event]
@@ -177,6 +178,17 @@ function cases.collection_grant()
     assert(#commands==0,"a grant without a selected template must not send a command")
     row(300).scripts.OnClick()
     assert(grant.enabled)
+    local serverStorage=true
+    _G.NobleNextCollection={UsesServerStorage=function() return serverStorage end}
+    grant.scripts.OnClick(grant)
+    assert(#commands==0,"a stale grant must recheck the current storage mode")
+    row(300).scripts.OnClick()
+    assert(not grant:IsShown(),"the old grant must be hidden in server storage mode")
+    grant.scripts.OnClick(grant)
+    assert(#commands==0,"directly invoking a hidden grant must not send a command")
+    serverStorage=false
+    row(300).scripts.OnClick()
+    assert(grant:IsShown() and grant.enabled)
     click("В коллекцию цели")
     assert(#commands==1 and commands[1]==".collection add 300 1","the grant must use the selected entry only")
     commandOK=false
@@ -317,5 +329,94 @@ function cases.radar_cancels_old_lookup()
     rowPacket(999,"old",old);packet("o","",old)
     packet("a");packet("o")
     assert(not button("Поставить здесь").enabled)
+end
+function cases.radar_wmo_conversion()
+    local guid="9007199254740993"
+    local enabled,state,checks=true,{serial=3,mode="service"},{}
+    ns.WorldSettingsActive=function() return enabled end
+    ns.Properties={
+        WorldWorkshopState=function() return state end,
+        WorldDecorCommand=function(command,confirm,valid)
+            assert(command=="fromgo "..guid and confirm and type(valid)=="function")
+            checks[#checks+1]=valid
+        end,
+    }
+    open()
+    local convert=button("В декор")
+    local function refresh() win.frame.scripts.OnUpdate(win.frame,.3) end
+    assert(not convert.shown)
+    click("Радар")
+    assert(convert.shown and not convert.enabled)
+    local box=bounds(convert)
+    assert(box[1]+box[3]<bounds(button("Слои"))[1])
+    packet("a")
+    packet("m",guid.." (Entry: 9154068) - |Hgameobject:"..guid.."|h[wall.wmo X:1 Y:2 Z:3 MapId:0]|h [RP phase: 7]")
+    packet("o")
+    local function pick()
+        for _,b in ipairs(buttons) do
+            if b.shown and b.meta and b.meta:GetText():find(guid,1,true) then b.scripts.OnClick();break end
+        end
+        local token=tonumber(commands[#commands]:match("^%.movego "..guid.." (%d+)$"))
+        assert(token and not convert.enabled)
+        assert(NobleNextGobMover.SetTarget(guid,"wall.wmo","7",9154068,token))
+        refresh()
+        assert(convert.enabled)
+    end
+    pick()
+    click("Как декор")
+    assert(commands[2]==".gdecor match 9154068" and #checks==0)
+    click("В декор")
+    assert(#checks==1 and #commands==2)
+    state.serial=4
+    assert(not checks[1]())
+    click("В декор")
+    NobleNextGobMover.SetTarget("19","wall.wmo","7",9154068)
+    assert(not checks[2]())
+    convert.scripts.OnClick()
+    assert(not convert.enabled and #checks==2)
+    pick()
+    enabled=false;refresh()
+    assert(not convert.shown)
+    enabled=true;state.mode="personal";refresh()
+    assert(not convert.shown)
+    state.mode="service";state.active=true;refresh()
+    assert(convert.shown and not convert.enabled)
+    state.active=false;refresh()
+    click("В декор")
+    assert(checks[3]() and not checks[3]() and not convert.enabled)
+    pick()
+    click("В декор")
+    click("Обновить")
+    assert(not checks[4]() and not convert.enabled)
+end
+function cases.radar_conversion_receipts()
+    local function receipt(msg)
+        for _,f in ipairs(frames) do
+            if f.event=="CHAT_MSG_SYSTEM" then return f.scripts.OnEvent(f,f.event,msg) end
+        end
+        error("system event missing")
+    end
+    local function spawn(id)
+        packet("m",id.." (Entry: 9154068) - |Hgameobject:"..id.."|h[wall.wmo X:1 Y:2 Z:3 MapId:0]|h [RP phase: 7]")
+    end
+    local msg="GO 50004913 переведён в декор ID 60374, ревизия 5. Проверить "..string.char(226,128,148).." .gdecor info 60374."
+    assert(ns.GobObjectSearch.OpenNearby());reflow()
+    packet("a");spawn(50004913);spawn(50004914);packet("o")
+    local context={guid=50004913}
+    ns.SelectionContext={GetGo=function() return context end,ClearGo=function() context=nil end}
+    NobleNextGobMover.SetTarget(50004913,"wall.wmo","7",9154068)
+    receipt(msg.." extra");receipt(msg:gsub("info 60374","info 60375"));receipt(msg:gsub("ревизия 5","ревизия 0"))
+    assert(context and NobleNextGobMover.GetTarget()==50004913 and hasText("Найдено: 2"))
+    receipt(msg)
+    assert(not context and NobleNextGobMover.GetTarget()==0 and hasText("Найдено: 1"))
+    NobleNextGobMover.SetTarget(50004914,"wall.wmo","7",9154068)
+    receipt(msg)
+    assert(NobleNextGobMover.GetTarget()==50004914 and hasText("Найдено: 1"))
+    click("Обновить");packet("a");receipt(msg);spawn(50004913);spawn(50004914);packet("o")
+    assert(hasText("Найдено: 1") and #commands==0)
+    NobleNextGobMover.RequestTarget(50004913)
+    local token=tonumber(commands[#commands]:match(" (%d+)$"))
+    receipt(msg)
+    assert(not NobleNextGobMover.SetTarget(50004913,"wall.wmo","7",9154068,token))
 end
 return cases

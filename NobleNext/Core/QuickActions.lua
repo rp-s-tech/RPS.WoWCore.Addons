@@ -283,6 +283,10 @@ ns.RegisterQuickAction({id="collection", title="Коллекция объект�
             or (type(SendChatMessage) == "function" and type(UnitName) == "function")
     end,
     onClick=function()
+        local api = _G.NobleNextCollection
+        if api and api.UsesServerStorage and api.UsesServerStorage() and ns.OpenWorldWorkshop then
+            return ns.OpenWorldWorkshop()
+        end
         if collectionCommand() then
             SlashCmdList["NNCOLLECTION"]()
             return

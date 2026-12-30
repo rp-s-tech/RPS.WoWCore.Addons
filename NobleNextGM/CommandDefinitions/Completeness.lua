@@ -10,7 +10,7 @@ local _, ns = ...
 ---------------------------------------------------------------------------
 
 ns.CommandDefinitionExpectedCounts = {
-    gobject    = 63,
+    gobject    = 62,
     npc        = 46,
     go         = 18,
     tele       = 8,
@@ -29,16 +29,19 @@ ns.CommandDefinitionExpectedCounts = {
     pet        = 8,
     npccontrol = 1,
     deleteselected = 1,
-    rps        = 26,
-    total      = 244,
+    rps        = 53,
+    collection = 5,
+    worldsettings = 1,
+    gdecor     = 24,
+    total      = 300,
 }
 
 ---------------------------------------------------------------------------
--- Canonical user command paths (244)
+-- Canonical user command paths (300)
 ---------------------------------------------------------------------------
 
 ns.CommandDefinitionExpectedPaths = {
-    -- gobject vanilla (20) - cs_gobject.cpp
+    -- gobject vanilla (17) - cs_gobject.cpp
     "gobject activate",
     "gobject delete",
     "gobject info",
@@ -46,7 +49,6 @@ ns.CommandDefinitionExpectedPaths = {
     "gobject near",
     "gobject list",
     "gobject check",
-    "gobject pick",
     "gobject target",
     "gobject turn",
     "gobject spawngroup",
@@ -56,9 +58,10 @@ ns.CommandDefinitionExpectedPaths = {
     "gobject set phase",
     "gobject set state",
     "gobject set scale",
-    "gobject replace radius",
-    "gobject replace",
     "gobject visibility",
+    -- RP-фаза и слои (2) - custom_rpphase_commands.cpp, RpPhase.lua
+    "gobject set rps phase",
+    "gobject set rps layer",
     -- GobTele (2) - custom_gobtele_commands.cpp
     "gobject tele",
     "gobject teleport",
@@ -285,8 +288,9 @@ ns.CommandDefinitionExpectedPaths = {
     "npccontrol",
     "deleteselected",
 
-    -- RP World Maps / logical phases (26) - CommandDefinitions/RpPhase.lua
+    -- RP World Maps / logical phases (22) - CommandDefinitions/RpPhase.lua
     "rps phase help",
+    "rps phase layer",
     "rps phase create",
     "rps phase list",
     "rps phase info",
@@ -307,6 +311,69 @@ ns.CommandDefinitionExpectedPaths = {
     "rps phase set spawn",
     "rps phase set enter-spawn",
     "rps phase goto",
+
+    -- Properties, home collection and market (27)
+    "rps home help",
+    "rps home create",
+    "rps home list",
+    "rps home enter",
+    "rps home info",
+    "rps home stock",
+    "rps home items",
+    "rps home place",
+    "rps home return",
+    "rps home allowmove",
+    "rps home denymove",
+    "rps home moves",
+    "rps home move",
+    "rps home edit",
+    "rps home leave",
+    "rps home setentry",
+    "rps home unwmo",
+    "rps home routes",
+    "rps home bind",
+    "rps home unbind",
+    "rps home draft",
+    "rps home open",
+    "rps home close",
+    "rps home offer",
+    "rps home flat",
+    "rps home starter",
+    "rps home grant",
+
+    -- Коллекция - custom_collection_commands.cpp
+    "collection",
+    "collection list",
+    "collection add",
+    "collection remove",
+    "collection meshprobe",
+
+    -- Настройка мира и мировой декор - custom_worldsettings_commands.cpp
+    "worldsettings",
+    "gdecor",
+    "gdecor help",
+    "gdecor edit",
+    "gdecor editgo",
+    "gdecor endgo",
+    "gdecor near",
+    "gdecor target",
+    "gdecor info",
+    "gdecor match",
+    "gdecor stock",
+    "gdecor add",
+    "gdecor duplicate",
+    "gdecor move",
+    "gdecor turn",
+    "gdecor scale",
+    "gdecor store",
+    "gdecor convert",
+    "gdecor fromgo",
+    "gdecor return",
+    "gdecor bring",
+    "gdecor group",
+    "gdecor attach",
+    "gdecor detach",
+    "gdecor transfer",
 
     -- Persistence helpers (4) - .rps persist *
     "rps persist npc-bake",

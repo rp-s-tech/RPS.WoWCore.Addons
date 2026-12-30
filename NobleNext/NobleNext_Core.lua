@@ -586,7 +586,7 @@ function ns.PopoutModule(nameOrId)
     elseif module.frame and module.frame.OnContentSizeChanged then
         SafeCall("frame.OnContentSizeChanged " .. id, module.frame.OnContentSizeChanged, module.frame, w, h, bp)
     end
-    return true
+    return true, pop
 end
 
 local function PersistWindow()
@@ -935,29 +935,39 @@ end
 local CHAT_CHUNK_BYTES = 255
 ns.CHAT_CHUNK_BYTES = CHAT_CHUNK_BYTES
 
+-- The legacy global is optional. A denied send may already have reached the
+-- client, so never retry it through another API or replace Blizzard globals.
+local function SendWhisperPart(send, ...)
+    local ok, result = pcall(send, ...)
+    return ok and not (issecretvalue and issecretvalue(result)) and result ~= false
+end
+
 -- Long speech commands are split client-side so every part keeps its command
 -- prefix; ChatThrottleLib (shipped with UnlimitedChatMessage) paces them out
 -- when present. Without it the parts are sent directly with a small delay.
-local function SendSpeechChunks(chunks, target)
+local function SendSpeechChunks(chunks, target, send)
     local throttle = _G.ChatThrottleLib
     if throttle and type(throttle.SendChatMessage) == "function" then
         for _, chunk in ipairs(chunks) do
-            throttle:SendChatMessage("ALERT", "NobleNext", chunk, "WHISPER", nil, target)
+            if not SendWhisperPart(throttle.SendChatMessage, throttle, "ALERT", "NobleNext", chunk, "WHISPER", nil, target) then
+                return false
+            end
         end
-        return
+        return true
     end
-    SendChatMessage(chunks[1], "WHISPER", nil, target)
+    if not SendWhisperPart(send, chunks[1], "WHISPER", nil, target) then return false end
     if type(C_Timer) == "table" and type(C_Timer.After) == "function" then
         for i = 2, #chunks do
             C_Timer.After(0.15 * (i - 1), function()
-                SendChatMessage(chunks[i], "WHISPER", nil, target)
+                SendWhisperPart(send, chunks[i], "WHISPER", nil, target)
             end)
         end
-        return
+        return true
     end
     for i = 2, #chunks do
-        SendChatMessage(chunks[i], "WHISPER", nil, target)
+        if not SendWhisperPart(send, chunks[i], "WHISPER", nil, target) then return false end
     end
+    return true
 end
 
 local persistenceRoutes = {
@@ -968,7 +978,7 @@ local persistenceRoutes = {
 }
 
 local function normalizeGmCommand(cmd)
-    if cmd == nil then return nil end
+    if (issecretvalue and issecretvalue(cmd)) or cmd == nil then return nil end
     cmd = tostring(cmd):match("^%s*(.-)%s*$")
     if cmd == "" then return nil end
     cmd = cmd:gsub("^[%./]+", "")
@@ -989,16 +999,19 @@ function ns.SendGmWhisper(cmd)
     if not text then return false end
     -- Only these read-only requests have structured replies. An RBAC denial
     -- must never turn a background query into a normal chat whisper.
-    if text == ".poi sync" or text == ".gobject group capabilities" then
+    if text == ".poi sync" or text == ".gobject group capabilities" or text == ".gdecor filter" then
         local name = UnitName and UnitName("player")
         if (issecretvalue and issecretvalue(name)) or type(name) ~= "string" or name == ""
             or not C_ChatInfo or not C_ChatInfo.SendAddonMessage then return false end
-        local echo = text == ".poi sync" and "NPOI" or "NGCP"
+        local echo = text == ".poi sync" and "NPOI" or text == ".gdecor filter" and "NWPK" or "NGCP"
         local ok, result = pcall(C_ChatInfo.SendAddonMessage, "TrinityCore", "i" .. echo .. text:sub(2), "WHISPER", name)
         local codes = Enum and Enum.SendAddonMessageResult
-        return ok and result ~= false and (not codes or type(result) ~= "number" or result == codes.Success)
+        return ok and not (issecretvalue and issecretvalue(result)) and result ~= false
+            and (not codes or type(result) ~= "number" or result == codes.Success)
     end
-    if not SendChatMessage or not UnitName then
+    local send = C_ChatInfo and C_ChatInfo.SendChatMessage
+    if type(send) ~= "function" then send = SendChatMessage end
+    if type(send) ~= "function" or type(UnitName) ~= "function" then
         ns.PrintError("SendChatMessage недоступен.")
         return false
     end
@@ -1017,13 +1030,11 @@ function ns.SendGmWhisper(cmd)
         if prefix then
             local chunks = util.SplitPrefixedMessage(prefix, body, ns.CHAT_CHUNK_BYTES)
             if type(chunks) == "table" and #chunks > 1 then
-                SendSpeechChunks(chunks, target)
-                return true
+                return SendSpeechChunks(chunks, target, send)
             end
         end
     end
-    SendChatMessage(text, "WHISPER", nil, target)
-    return true
+    return SendWhisperPart(send, text, "WHISPER", nil, target)
 end
 
 function ns.RunGmCommand(cmd)

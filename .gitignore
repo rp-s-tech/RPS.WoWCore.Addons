@@ -19,6 +19,7 @@
 !/tests/test_extension_packaging.py
 !/tests/test_flyout_active_runtime.py
 !/tests/test_gm_ux_runtime.py
+!/tests/test_home_runtime.py
 !/tests/test_launcher_edit_mode_runtime.py
 !/tests/test_master_ux_runtime.py
 !/tests/test_mogit_context_stability.py
@@ -30,6 +31,7 @@
 !/tests/test_permanent_appearance_runtime.py
 !/tests/test_phase_ux_runtime.py
 !/tests/test_projection_stability.py
+!/tests/test_property_admin_runtime.py
 !/tests/test_quick_actions_runtime.py
 !/tests/test_retail_compat_runtime.py
 !/tests/test_rps_native_item_tooltip.py
@@ -40,6 +42,7 @@
 !/tests/test_talent_alerts_runtime.py
 !/tests/test_ucm_integration_runtime.py
 !/tests/test_ui_controls_runtime.py
+!/tests/test_world_stock_view.py
 !/tests/fixtures/
 /tests/fixtures/*
 !/tests/fixtures/addon_access.lua
@@ -63,6 +66,7 @@
 !/tests/fixtures/phase_ux.lua
 !/tests/fixtures/player_ux.lua
 !/tests/fixtures/quick_actions.lua
+!/tests/fixtures/property_admin.lua
 !/tests/fixtures/retail_compat.lua
 !/tests/test_reputation_runtime.py
 !/tests/test_reputation_gm_runtime.py

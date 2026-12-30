@@ -86,6 +86,92 @@ elseif MODE=="completion" then
     level=2
     assert(has(gm.Complete(".rps phase "),"rps phase reload"))
     assert(has(gm.GetRoots(),"secret") and has(gm.GetRoots(),"hidden"))
+elseif MODE=="home_moves" then
+    assert(loadfile(ROOT.."/Addons/NobleNextGM/CommandDefinitions/Home.lua"))("NobleNextGM",{CommandDefinitions=gm})
+    local item,guest="9007199254740993","140737488355327"
+    local allow,deny="rps home allowmove","rps home denymove"
+    for _,topic in ipairs({"allowmove","denymove","moves","move","edit"}) do
+        local path="rps home "..topic
+        local def=assert(gm.Find(path),path)
+        assert(def.executable and not def.console and def.requiredLevel==2)
+        assert(gm.Validate("rps home help",{topic}))
+        assert(not gm.CanRun(def,{}) and gm.CanRun(def,{[path]=true}))
+        if topic=="moves" then
+            assert(def.destructive==false and gm.Validate(def,{}))
+            assert(gm.Format(def,{})==".rps home moves" and gm.Format(def,{page=2})==".rps home moves 2")
+        elseif topic=="edit" then
+            assert(def.destructive==false and gm.Validate(def,{}))
+            assert(gm.Format(def,{})==".rps home edit")
+            assert(gm.Format(def,{requestId="4294967295"})==".rps home edit 4294967295")
+            assert(not gm.Validate(def,{requestId="invalid"}))
+        else
+            assert(def.destructive=="db" and not gm.Validate(def,{}))
+        end
+    end
+    for _,path in ipairs({allow,deny}) do
+        assert(not gm.Validate(path,{item}) and not gm.Validate(path,{item,"invalid"}))
+        assert(gm.Validate(path,{item,guest}))
+    end
+    local prefix=".rps home allowmove "..item.." "..guest.." "
+    assert(gm.Format(allow,{item,guest})==prefix.."60")
+    for _,minutes in ipairs({1,10080}) do
+        assert(gm.Format(allow,{itemId=item,characterGuid=guest,minutes=minutes})==prefix..minutes)
+    end
+    assert(not gm.Validate(allow,{itemId=item,characterGuid=guest,minutes="invalid"}))
+    assert(gm.Format(deny,{item,guest})==".rps home denymove "..item.." "..guest)
+    assert(gm.Format("rps home move",{itemId=item})==".rps home move "..item)
+    level=1
+    assert(not CD.Find(allow) and not CD.Find(deny) and not CD.Find("rps home move") and not CD.Find("rps home moves"))
+    assert(not CD.Find("rps home edit"))
+elseif MODE=="gdecor" then
+    assert(loadfile(ROOT.."/Addons/NobleNextGM/CommandDefinitions/GObject.lua"))("NobleNextGM",{CommandDefinitions=gm})
+    assert(has(gm.GetRoots(),"gdecor") and not has(gm.GetRoots(),"worlddecor"))
+    local help=assert(gm.Find("gdecor help"))
+    assert(help.executable and not help.console and help.destructive==false and help.description:find("3067"))
+    assert(gm.Format(help,{})==".gdecor help" and gm.Validate(help,{}))
+    for _,topic in ipairs({"editgo","duplicate","fromgo"}) do
+        assert(gm.Validate(help,{topic}) and gm.Format(help,{subcommand=topic})==".gdecor help "..topic)
+    end
+    local path="gdecor duplicate"
+    local def=assert(gm.Find(path))
+    assert(def.executable and not def.console and def.requiredLevel==2 and def.destructive=="db")
+    assert(def.description:find("3112") and #def.examples==0)
+    assert(not gm.CanRun(def,{}) and gm.CanRun(def,{[path]=true}))
+    local id,revision="9007199254740993","9007199254740995"
+    local command=".gdecor duplicate "..id.." "..revision
+    assert(gm.Validate(def,{id,revision}) and gm.Format(def,{id,revision})==command)
+    assert(gm.Format(def,{decorId=id,revision=revision})==command)
+    assert(not gm.Validate(def,{id}) and not gm.Validate(def,{revision=revision}))
+    assert(not gm.Validate(def,{"invalid",revision}) and not gm.Validate(def,{id,"invalid"}))
+    level=1
+    assert(not CD.Find("gdecor help") and not CD.Find(path))
+elseif MODE=="gdecor_spawn" then
+    assert(loadfile(ROOT.."/Addons/NobleNextGM/CommandDefinitions/GObject.lua"))("NobleNextGM",{CommandDefinitions=gm})
+    local path="gdecor fromgo"
+    local def=assert(gm.Find(path))
+    assert(def.executable and not def.console and def.requiredLevel==2 and def.destructive=="db")
+    assert(#def.args==2 and def.args[1].type=="spawnId" and def.args[1].required)
+    assert(not gm.CanRun(def,{}) and gm.CanRun(def,{[path]=true}))
+    assert(not gm.Validate(def,{}) and not gm.Validate(def,{"invalid"}))
+    for _,id in ipairs({"50004903","18446744073709551615"}) do
+        assert(gm.Validate(def,{id}) and gm.Format(def,{id})==".gdecor fromgo "..id)
+        assert(gm.Format(def,{spawnId=id})==".gdecor fromgo "..id)
+        assert(gm.Validate(def,{id,"group"}) and gm.Format(def,{id,"group"})==".gdecor fromgo "..id.." group")
+        assert(gm.Format(def,{spawnId=id,scope="group"})==".gdecor fromgo "..id.." group")
+        assert(has(gm.Complete(".gdecor fromgo "..id.." gr"),"gdecor fromgo "..id.." group"))
+        assert(not gm.Validate(def,{spawnId=id,scope="all"}))
+    end
+    local convert=assert(gm.Find("gdecor convert"))
+    assert(convert.description:find("3010") and convert.description:find("3012"))
+    assert(convert.description:find(".gobject add",1,true) and def.description:find(".gobject delete",1,true))
+    for _,action in ipairs({convert,def}) do
+        local scope=action.args[#action.args]
+        assert(action.syntax:find("[group]",1,true) and scope.name=="scope" and scope.required==false)
+        assert(scope.type=="choice" and #scope.choices==1 and scope.choices[1]=="group" and not scope.default)
+        for _,id in ipairs({"3067","3114","3115","3116","3017"}) do assert(action.description:find(id)) end
+    end
+    level=1
+    assert(not CD.Find(path) and not CD.Find("gdecor convert"))
 elseif MODE=="catalogs" then
     local function loadCatalogs(addon,facade)
         local ns={CommandDefinitions=facade}
@@ -117,6 +203,84 @@ elseif MODE=="catalogs" then
     local worldsettings=gm.Find("worldsettings")
     assert(worldsettings and worldsettings.syntax==".worldsettings" and worldsettings.executable
         and worldsettings.destructive==false)
+    local catalog={CommandDefinitions=gm}
+    CreateFrame=function() return {RegisterEvent=function() end,SetScript=function() end} end
+    level=3 -- The complete ledger includes administrator-only commands.
+    assert(loadfile(ROOT.."/Addons/NobleNextGM/CommandDefinitions/Completeness.lua"))("NobleNextGM",catalog)
+    local result=catalog.CommandDefinitionCompletenessResult
+    level=2
+    assert(result.ok,table.concat(result.missing,", ").." "..table.concat(result.countMismatches,", "))
+    assert(result.familyCounts.gobject==62 and result.familyCounts.collection==5)
+    assert(result.familyCounts.gdecor==24 and result.familyCounts.rps==53)
+    for _,path in ipairs({"gobject pick","gob pick","gobject replace","gob replace radius"}) do
+        assert(not gm.Find(path),path)
+    end
+    assert(#gm.Find("gobject near").args==1)
+    assert(gm.Find("gobject set state").destructive=="db")
+    assert(gm.Format("gobject delete",{42})==".gobject delete 42")
+    assert(gm.Format("gobject move",{42,1,2,3,"--all-phases"})==".gobject move 42 1 2 3 --all-phases")
+    assert(gm.Format("gobject group cleanup")==".gobject group cleanup")
+    assert(gm.Format("gobject group cleanup",{"confirm"})==".gobject group cleanup confirm")
+    assert(has(gm.Complete(".gobject blueprint member setcenter 1-42 "),"gobject blueprint member setcenter 1-42 root"))
+    assert(gm.Find("collection").executable and not gm.Find("collection meshprobe").executable)
+    assert(gm.Format("collection list",{"Bob"})==".collection list Bob")
+    assert(gm.Format("collection remove",{123,2,"Bob"})==".collection remove 123 2 Bob")
+    for _,path in ipairs({"gdecor","gdecor target","gdecor info","gdecor stock","gdecor match",
+        "gdecor editgo","gdecor endgo","rps home stock","rps home items"}) do
+        local def=gm.Find(path)
+        assert(def and def.executable and def.requiredLevel==2 and def.destructive==false and not def.console,path)
+    end
+    local id="9007199254740993"
+    assert(gm.Format("gdecor editgo",{spawnId=id})==".gdecor editgo "..id)
+    assert(not gm.Validate("gdecor editgo",{}) and not gm.Validate("gdecor editgo",{"invalid"}))
+    assert(gm.Format("gdecor endgo",{})==".gdecor endgo")
+    for _,topic in ipairs({"stock","items","place","return"}) do
+        local path="rps home "..topic
+        assert(gm.Validate("rps home help",{topic}))
+        assert(gm.Find(path).executable and not gm.Find(path).console)
+        if topic=="stock" or topic=="items" then
+            assert(gm.Format(path,{})=="."..path and gm.Format(path,{page=2})=="."..path.." 2")
+            assert(gm.Format(path,{2})=="."..path.." 2")
+            assert(not gm.Validate(path,{page="invalid"}))
+        else
+            assert(gm.Format(path,{itemId=id})=="."..path.." "..id)
+            assert(not gm.Validate(path,{"invalid"}))
+        end
+    end
+    assert(gm.Format("gdecor info",{id})==".gdecor info "..id)
+    assert(gm.Format("gdecor stock",{0,2})==".gdecor stock 0 2")
+    assert(not gm.Validate("gdecor match",{}) and gm.Validate("gdecor match",{185519}))
+    assert(gm.Format("gdecor match",{185519})==".gdecor match 185519")
+    assert(gm.Format("gdecor add",{123,id})==".gdecor add 123 "..id)
+    assert(gm.Format("gdecor move",{id})==".gdecor move "..id)
+    assert(gm.Format("gdecor move",{id,-12,5,0})==".gdecor move "..id.." -12 5 0")
+    assert(gm.Format("gdecor turn",{id,-45})==".gdecor turn "..id.." -45")
+    assert(gm.Format("gdecor scale",{id,"0.01"})==".gdecor scale "..id.." 0.01")
+    assert(gm.Format("gdecor store",{id})==".gdecor store "..id)
+    local revision="9007199254740995"
+    for _,form in ipairs({"go","decor"}) do
+        assert(gm.Format("gdecor convert",{id,form,revision})==".gdecor convert "..id.." "..form.." "..revision)
+        local request={decorId=id,form=form,revision=revision,scope="group"}
+        assert(gm.Validate("gdecor convert",request))
+        assert(gm.Format("gdecor convert",request)==".gdecor convert "..id.." "..form.." "..revision.." group")
+        local full="gdecor convert "..id.." "..form.." "..revision
+        assert(has(gm.Complete(full.." "),full.." group"))
+        request.scope="all"
+        assert(not gm.Validate("gdecor convert",request))
+    end
+    assert(not gm.Validate("gdecor convert",{id,"other",revision}))
+    assert(not gm.Validate("gdecor convert",{id,"go"}))
+    for _,path in ipairs({"gdecor return","gdecor bring"}) do
+        assert(gm.Format(path,{id,revision})=="."..path.." "..id.." "..revision)
+        assert(not gm.Validate(path,{id}))
+    end
+    for _,path in ipairs({"collection add","collection remove","gdecor add","gdecor move",
+        "gdecor turn","gdecor scale","gdecor store","gdecor convert","gdecor fromgo","gdecor return","gdecor bring",
+        "rps home place","rps home return"}) do
+        local def=gm.Find(path)
+        assert(def and def.requiredLevel==2 and def.destructive=="db" and #def.examples==0,path)
+        assert(not gm.Validate(path,{}) and not gm.CanRun(def,{}),path)
+    end
     assert(gm.Find("gob check") and gm.Find("gob check").key=="gobject check")
     assert(gm.Find("pet say").owner==basic.owner and gm.Find("pet say").requiredLevel==1)
     loadCatalogs("NobleNextDM",dm);loadCatalogs("NobleNextGM",gm)
@@ -124,4 +288,6 @@ elseif MODE=="catalogs" then
     assert(has(gm.GetRoots(),"rps") and not has(gm.GetRoots(),"nnhousing"))
     level=1
     assert(CD.Count()==34 and CD.Find("pet say") and not CD.Find("gobject add"))
+    assert(not CD.Find("collection") and not CD.Find("gdecor") and not CD.Find("gdecor move"))
+    assert(not CD.Find("gdecor match") and not CD.Find("gdecor editgo") and not CD.Find("rps home place"))
 else error("unknown mode "..tostring(MODE)) end

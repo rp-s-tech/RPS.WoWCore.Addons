@@ -9,19 +9,31 @@ if not R or not R.RegisterKind then
 end
 
 local BTN = {
-    sel      = { action = "sel",      label = "Sel",  color = "ff00ccff", tip = "Выбрать GO (GobMover)" },
-    add      = { action = "add",      label = "Add",  color = "ff629404", tip = "Добавить такой же GO" },
-    del      = { action = "del",      label = "Del",  color = "ffff4444", tip = "Удалить GO" },
-    move     = { action = "move",     label = "Move", color = "ffff9900", tip = "Открыть GobMover" },
-    go       = { action = "go",       label = "Go",   color = "ff629404", tip = "Телепорт к GO" },
-    activate = { action = "activate", label = "Act",  color = "ffffd100", tip = "Активировать GO" },
-    info     = { action = "info",     label = "Info", color = "ff66ccff", tip = "Проверить GO (.gobject check)" },
-    layers   = { action = "layers",   label = "Слои", color = "ffc8a2ff", tip = "Проверить и изменить слои объекта" },
+    sel      = { label = "Выбрать", color = "info", path = "movego", tip = "Выбрать объект для правки, не открывая пульт." },
+    move     = { label = "Пульт GO", color = "editor", path = "movego", tip = "Открыть пульт для перемещения, поворота и изменения размера этого объекта." },
+    info     = { label = "Сведения", color = "info", path = "gobject.check", tip = "Показать координаты, фазу и ограничения на удаление." },
+    layers   = { label = "Слои", color = "editor", path = "rps.phase.layer", tip = "Открыть редактор слоёв видимости объекта." },
+    go       = { label = "Телепорт", color = "move", path = "go.gameobject", tip = "Перенести вашего персонажа к объекту." },
+    add      = { label = "Создать", color = "create", path = "gobject.add", tip = "После подтверждения создать постоянный объект по этому шаблону на месте персонажа." },
+    activate = { label = "Активировать", color = "danger", path = "gobject.activate", tip = "Привести в действие дверь или кнопку после подтверждения." },
+    del      = { label = "Удалить", color = "danger", path = "gobject.delete", tip = "После подтверждения навсегда удалить этот объект из мира." },
+    group    = { label = "Группа GO", color = "convert", path = "gobject.group.use", tip = "Проверить и выбрать группу в панели групп GO." },
 }
+local BUTTON_ORDER = { "sel", "move", "info", "layers", "go", "add", "activate", "del" }
+local LOOKUP_ORDER, GROUP_ORDER = { "add" }, { "group" }
 
-local ACTION_TIP = {}
-for _, def in pairs(BTN) do
-    ACTION_TIP[def.action] = def.tip
+-- Older servers do not include single-object permissions in NN_GOBGROUP CAPS.
+-- An explicit denial applies to existing links and open prompts as well.
+local function Available(action)
+    local packets = ns.GobGroupPackets
+    local caps = packets and packets.GetCapsMap and packets.GetCapsMap()
+    return BTN[action] and (not caps or (caps[BTN[action].path] ~= false
+        and (action ~= "group" or caps["gobject.group.info"] ~= false)))
+end
+
+local function TemplateId(entry)
+    local id = ns.Util.SpawnId(entry)
+    if type(id) == "number" and id <= 4294967295 then return tostring(id) end
 end
 
 -- Server commands are canonical GM commands: .gobject add, .gobject delete,
@@ -41,7 +53,7 @@ local function SendCmd(cmd)
     cmd = CanonicalCommand(cmd)
     if not cmd then return end
     if ns.EnqueueCommand then
-        ns.EnqueueCommand(cmd, { tag = "gobchat" })
+        ns.EnqueueCommand(cmd, { tag = "gobchat", requiredLevel = 2 })
     elseif ns.RunGmCommand then
         ns.RunGmCommand(cmd)
     else
@@ -78,89 +90,129 @@ local function MakeGobLink(action, guid, entry, label, color)
     return R.MakeLink("gob", action, guid, entry, label, color)
 end
 
-local function BuildGobButtons(guid, entry)
-    guid = tostring(guid or "")
-    if not guid:match("^%d+$") or guid == "0" then
-        return ""
-    end
-    entry = tostring(entry or "")
-    if not entry:match("^%d+$") then
-        entry = nil
-    end
+-- Bind chat actions to a recent system reply without changing the existing
+-- wire format. Keep lookup entries, group roots and spawns in separate spaces.
+local CONFIRM_AGE = 30
+local function RowKey(group, guid, entry)
+    if group then return "group:" .. guid end
+    return guid == "0" and "entry:" .. entry or guid
+end
 
-    local parts = {}
-    for _, key in ipairs({ "sel", "add", "move", "go", "del", "activate", "info", "layers" }) do
-        if key ~= "add" or entry then
+local function Current(row, action)
+    return row and R.RecentRow("gob", row.key) == row and row.actions[action] and Available(action)
+end
+
+local function BuildButtons(order, guid, entry)
+    local parts, actions = {}, {}
+    for _, key in ipairs(order) do
+        if (key ~= "add" or entry) and Available(key) then
             local def = BTN[key]
-            parts[#parts + 1] = MakeGobLink(def.action, guid, entry, def.label, def.color)
+            parts[#parts + 1] = MakeGobLink(key, guid, entry, def.label, ns.ActionColors[def.color])
+            actions[key] = true
         end
     end
+    local key = RowKey(order == GROUP_ORDER, guid, entry)
+    R.RememberRow("gob", key, #parts > 0 and { entry = entry, actions = actions } or nil)
+    if #parts == 0 then return "" end
     return " " .. table.concat(parts, " ")
 end
 
-local function BuildEntrySpawnButtons(entry)
-    entry = tostring(entry or "")
-    if not entry:match("^%d+$") or entry == "0" then
-        return ""
-    end
-    local def = BTN.add
-    return " " .. MakeGobLink(def.action, "0", entry, def.label, def.color)
+local function BuildGobButtons(guid, entry)
+    guid = ns.Util.SpawnId(guid)
+    if not guid then return "" end
+    return BuildButtons(BUTTON_ORDER, tostring(guid), TemplateId(entry))
 end
 
-local function ConfirmGobDelete(guid)
-    StaticPopupDialogs["NOBLENEXT_GOBCHAT_DELETE"] = {
-        text = string.format("Удалить GameObject с GUID %s?", guid),
-        button1 = DELETE or YES,
-        button2 = CANCEL or NO,
+local function BuildEntrySpawnButtons(entry)
+    entry = TemplateId(entry)
+    if not entry then return "" end
+    return BuildButtons(LOOKUP_ORDER, "0", entry)
+end
+
+-- A newer prompt or access change must invalidate the previous callback, even
+-- when the same GUID is clicked again or access is subsequently restored.
+local pendingConfirmation
+local function CancelConfirmation()
+    local request = pendingConfirmation
+    pendingConfirmation = nil
+    if request and StaticPopup_Hide then StaticPopup_Hide(request.key) end
+end
+
+local CONFIRM = {
+    add = { key = "NOBLENEXT_GOBCHAT_ADD", command = "gobject add ",
+        text = "Создать постоянный объект по шаблону %s на месте персонажа?" },
+    del = { key = "NOBLENEXT_GOBCHAT_DELETE", command = "gobject delete ",
+        text = "Навсегда удалить объект с GUID %s из мира?" },
+    activate = { key = "NOBLENEXT_GOBCHAT_ACTIVATE", command = "gobject activate ",
+        text = "Активировать объект с GUID %s?" },
+}
+
+local function ConfirmAction(action, id, row, guid)
+    CancelConfirmation()
+    local def = CONFIRM[action]
+    local request = { key = def.key, expires = GetTime() + CONFIRM_AGE }
+    pendingConfirmation = request
+    local function clear()
+        if pendingConfirmation == request then pendingConfirmation = nil end
+    end
+    local text = string.format(def.text, id)
+    if action == "add" and guid ~= "0" then
+        text = text .. "\nИсходный объект (GUID " .. guid .. ") останется на месте."
+    end
+    StaticPopupDialogs[def.key] = {
+        text = text,
+        button1 = BTN[action].label,
+        button2 = "Отмена",
         OnAccept = function()
-            SendCmd("gobject delete " .. guid)
+            if pendingConfirmation ~= request then return end
+            clear()
+            if GetTime() >= request.expires or not Current(row, action) then
+                ns.PrintError("Действие устарело или недоступно. Запросите сведения ещё раз.")
+                return
+            end
+            SendCmd(def.command .. id)
         end,
-        timeout = 0,
+        OnCancel = clear,
+        OnHide = clear,
+        timeout = CONFIRM_AGE,
         whileDead = true,
         hideOnEscape = true,
         preferredIndex = 3,
     }
-    StaticPopup_Show("NOBLENEXT_GOBCHAT_DELETE")
+    StaticPopup_Show(def.key)
 end
 
+if ns.Subscribe then ns.Subscribe("SELECTION_GO_CHANGED", "gob-chat-confirm", CancelConfirmation) end
+
 local function ExtractStandaloneTemplateId(msg)
-    -- Strip GUID tokens first: bare "ID:" otherwise matches the suffix of "GUID:".
-    local cleaned = tostring(msg or ""):gsub("GUID:%s*%d+", "")
-    return cleaned:match("ID:%s*(%d+)")
+    -- Never take the suffix of GUID:, MapID: or PhaseID: for a template.
+    return msg:match("%f[%a]ID:%s*(%d+)")
 end
 
 local function ExtractGoIdentity(msg)
-    -- Prefer the GUID/ID pair so template entry stays separate from spawn GUID.
-    local guid, entry = msg:match("GUID:%s*(%d+).-ID:%s*(%d+)")
-    if guid then
-        return guid, entry
+    -- Names are display text, even when they contain literal ID: or GUID: tokens.
+    msg = msg:gsub("%[[^%]\r\n]+%]", "")
+    local link = msg:match("|Hgameobject:(%d+)|h")
+    local listed = msg:match("(%d+)%s*%(Entry:") or msg:match("^%s*(%d+)%s*%-")
+    local guid = msg:match("GUID:%s*(%d+)") or link or listed
+    local template = msg:match("Add%s+Game%s+Object%s+'?(%d+)'?") or msg:match("%(Entry:%s*(%d+)%)")
+    local entry = ExtractStandaloneTemplateId(msg) or template
+    -- Never offer a world action if the visible row disagrees with its link.
+    if (link and link ~= guid) or (listed and listed ~= guid) or (template and template ~= entry) then
+        return nil
     end
-
-    entry = msg:match("Add%s+Game%s+Object%s+'?(%d+)'?")
-        or msg:match("%(Entry:%s*(%d+)%)")
-        or msg:match("|Hgameobject_entry:(%d+)|h")
-        or ExtractStandaloneTemplateId(msg)
-
-    guid = msg:match("|Hgameobject:(%d+)|h")
-    if guid then
-        return guid, entry
-    end
-
-    guid = msg:match("GUID:%s*(%d+)")
-    if guid then
-        return guid, entry
-    end
-    guid = msg:match("^%s*(%d+)%s*%(Entry:")
-    if guid then
-        return guid, entry
-    end
-    guid = msg:match("(%d+)%s*%(Entry:")
+    for value in msg:gmatch("GUID:%s*(%d+)") do if value ~= guid then return nil end end
+    for value in msg:gmatch("%f[%a]ID:%s*(%d+)") do if value ~= entry then return nil end end
+    for value in msg:gmatch("|Hgameobject:(%d+)|h") do if value ~= guid then return nil end end
     return guid, entry
 end
 
 local function ExtractGoTemplateEntry(msg)
     local entry = msg:match("|Hgameobject_entry:(%d+)|h")
     if entry then
+        local listed = msg:match("^%s*(%d+)%s*%-")
+        if (listed and listed ~= entry) or msg:find("|Hgameobject:", 1, true) then return nil end
+        for value in msg:gmatch("|Hgameobject_entry:(%d+)|h") do if value ~= entry then return nil end end
         return entry
     end
     if not msg:find("|Hgameobject:", 1, true) and not msg:find("(Entry:", 1, true) then
@@ -189,7 +241,7 @@ local function IsActionableGoMessage(msg)
     -- .gobject check / target detail lines also carry GUID:/ID:
     if msg:find("|Hgameobject:", 1, true)
         and msg:match("GUID:%s*%d+")
-        and (msg:match("GUID:%s*%d+.-ID:%s*%d+") or ExtractStandaloneTemplateId(msg))
+        and ExtractStandaloneTemplateId(msg)
     then
         return true
     end
@@ -206,25 +258,38 @@ local function IsActionableGoMessage(msg)
     return false
 end
 
-local function HandleGobAction(action, guid, entry)
-    if not R.IsAllowed or not R.IsAllowed() then return end
-    guid = tostring(guid or "")
-    if not guid:match("^%d+$") then
-        return
+local function HandleGobAction(action, guid, entry, context)
+    if not R.IsAllowed or not R.IsAllowed() or not Available(action) then return end
+    if context then
+        local button = context.button
+        if (issecretvalue and issecretvalue(button)) or button ~= "LeftButton"
+            or (IsModifiedClick and IsModifiedClick("CHATLINK")) then return end
     end
-    entry = tostring(entry or "")
-    if not entry:match("^%d+$") then
-        entry = nil
-    end
-
-    if action == "add" then
-        if entry then
-            SendCmd("gobject add " .. entry)
+    if issecretvalue and (issecretvalue(guid) or issecretvalue(entry)) then return end
+    local spawn = ns.Util.SpawnId(guid)
+    if not spawn and not (action == "add" and (guid == "0" or guid == 0)) then return end
+    guid = tostring(spawn or 0)
+    local requiresEntry = entry ~= nil or action == "add"
+    entry = TemplateId(entry)
+    if requiresEntry and not entry then return end
+    local row
+    -- Keep direct selection available to the mapper. Chat clicks and every
+    -- mutation require the exact GUID/entry pair that produced the link.
+    if context or action ~= "sel" then
+        row = R.RecentRow("gob", RowKey(action == "group", guid, entry))
+        if not Current(row, action) or row.entry ~= entry then
+            ns.PrintError("Ссылка устарела. Запросите сведения ещё раз.")
+            return
         end
+    end
+    if CONFIRM[action] then
+        ConfirmAction(action, action == "add" and entry or guid, row, guid)
         return
     end
-
-    if guid == "0" then
+    if action == "group" then
+        local panel = ns.GobGroupPanel
+        if panel and panel.OpenForGuid then return panel.OpenForGuid(guid) end
+        ns.PrintError("Панель групп GO недоступна.")
         return
     end
 
@@ -233,25 +298,32 @@ local function HandleGobAction(action, guid, entry)
         return
     end
     if action == "sel" or action == "move" then
+        -- Both paths clear the current target before requesting a new one.
+        -- Ordinary mapper use outside a plot does not require a service shelf.
+        if InCombatLockdown and InCombatLockdown() then return ns.PrintError("Дождитесь окончания боя.") end
+        local editor = ns.Properties
+        local state = editor and editor.WorldWorkshopState and editor.WorldWorkshopState()
+        if state and state.active then
+            return ns.PrintError("Перед выбором GO закройте редактор через /nnplot off.")
+        end
+        if state and (state.busy or state.pending) then
+            return ns.PrintError("Дождитесь подтверждения сервера.")
+        end
         local mover = _G.NobleNextGobMover
-        if mover and mover.RequestTarget then mover.RequestTarget(guid) end
-        if action == "move" then OpenGobMover() end
+        if action == "move" and mover and mover.OpenForGuid then
+            mover.OpenForGuid(guid)
+            return
+        end
+        if not mover or not mover.RequestTarget then
+            ns.PrintError("Пульт маппера недоступен.")
+            return
+        end
+        if mover.RequestTarget(guid) and action == "move" then OpenGobMover() end
         return
     end
-
-    if action == "del" then
-        ConfirmGobDelete(guid)
-        return
-    end
-
 
     if action == "go" then
         SendCmd("go gameobject " .. guid)
-        return
-    end
-
-    if action == "activate" then
-        SendCmd("gobject activate " .. guid)
         return
     end
 
@@ -286,13 +358,28 @@ local function isSelectedRecord(msg)
 end
 local function isOtherEntity(msg)
     return msg:find("|Hcreature:", 1, true) or msg:find("|Hcreature_entry:", 1, true)
+        or msg:match("^Creature name:")
         or msg:find("|Hunit:", 1, true) or msg:match("^%s*Selected creature")
         or msg:match("^%s*Selected unit")
 end
+
+-- A blueprint receipt repeats the same root in text, link, label and command.
+-- Do not infer the root from arbitrary gameobject hyperlinks or blueprint names.
+local function GroupRoot(msg)
+    return msg:match("^%.gobject group create: root (%d+) активен%.$")
+        or msg:match("^Активная группа: root (%d+)%.$")
+        or msg:match("^Поставлен шаблон «[^|\r\n]+» как группа (%d+) " .. string.char(226, 128, 148) .. " |Hgameobject:%1|h%[%1%]|h%. Возьмите группу: %.gobject group use %1$")
+end
+
 local function Match(msg)
     msg = parseText(msg)
     local now = GetTime and GetTime() or 0
     if pendingTargetSelect and now >= pendingTargetSelect.expires then pendingTargetSelect = nil end
+    -- Blueprint names are arbitrary display text, never a fallback GO record.
+    if msg:match("^Поставлен шаблон") then
+        pendingTargetSelect = nil
+        return GroupRoot(msg)
+    end
     if isOtherEntity(msg) then pendingTargetSelect = nil; return false end
     if isSelectedHeader(msg) then return true end
     if pendingTargetSelect then
@@ -305,7 +392,7 @@ local function Match(msg)
     end
     -- Near/list/add output still gets its own buttons, but cannot consume a
     -- preceding target header as permission to select a different object.
-    return IsGoEntryLookupMessage(msg) or IsActionableGoMessage(msg)
+    return GroupRoot(msg) or IsGoEntryLookupMessage(msg) or IsActionableGoMessage(msg)
 end
 
 local function NotifyChatRecord(record)
@@ -318,6 +405,12 @@ end
 local function Rewrite(msg)
     local original = msg
     msg = parseText(msg)
+    local root = GroupRoot(msg)
+    if root then
+        pendingTargetSelect = nil
+        if not ns.Util.SpawnId(root) then return original end
+        return original .. BuildButtons(GROUP_ORDER, root)
+    end
     local selectedBody = msg:match("^%s*Selected object%s*:%s*(.-)%s*$")
     if selectedBody then
         pendingTargetSelect = { expires=(GetTime and GetTime() or 0) + 1 }
@@ -325,11 +418,14 @@ local function Rewrite(msg)
             pendingTargetSelect.name = selectedBody:match("^%[([^%]\r\n]+)%]$")
             if not pendingTargetSelect.name then pendingTargetSelect = nil end
         end
+        if pendingTargetSelect and (selectedBody == "" or pendingTargetSelect.name) then
+            return original
+        end
     end
 
     if IsGoEntryLookupMessage(msg) then
         pendingTargetSelect = nil
-        local entry = ExtractGoTemplateEntry(msg)
+        local entry = TemplateId(ExtractGoTemplateEntry(msg))
         if entry then
             local name = msg:match("|Hgameobject_entry:%d+|h%[(.-)%]|h") or msg:match("%[([^%]]+)%]")
             NotifyChatRecord({ entry = tonumber(entry), name = name, kind = "lookup" })
@@ -339,53 +435,64 @@ local function Rewrite(msg)
     end
     if IsActionableGoMessage(msg) or (pendingTargetSelect and isPlainSelectedRecord(msg)) then
         local guid, entry = ExtractGoIdentity(msg)
-        if not guid and ns.GO_ADD_PATTERN then
-            local _, addGuid = msg:match(ns.GO_ADD_PATTERN)
-            guid = addGuid
+        entry = TemplateId(entry)
+        local spawn = ns.Util.SpawnId(guid)
+        if not spawn then
+            pendingTargetSelect = nil
+            return original
         end
-        if guid then
-            local goName = ExtractGoName(msg) or (pendingTargetSelect and pendingTargetSelect.name)
-            NotifyChatRecord({ guid = ns.Util.SpawnId(guid), entry = tonumber(entry), name = goName, kind = "world" })
-            -- .gobject target -> сразу цель GobMover / SelectionContext
-            -- (кнопка «Выбрать ближайший GO» = тот же путь).
-            if pendingTargetSelect and (isSelectedRecord(msg) or (selectedBody and isSelectedRecord(selectedBody))) then
-                SetGobMoverTarget(guid, goName, entry)
-                pendingTargetSelect = nil
-            end
-            return original .. BuildGobButtons(guid, entry)
+        local goName = ExtractGoName(msg) or (pendingTargetSelect and pendingTargetSelect.name)
+        NotifyChatRecord({ guid = spawn, entry = tonumber(entry), name = goName, kind = "world" })
+        if pendingTargetSelect and (isSelectedRecord(msg) or (selectedBody and isSelectedRecord(selectedBody))) then
+            SetGobMoverTarget(guid, goName, entry)
+            pendingTargetSelect = nil
         end
+        return original .. BuildGobButtons(guid, entry)
     end
     return original
+end
+
+local function GobTooltip(action, guid, entry)
+    local def = BTN[action]
+    if not def then return end
+    local target
+    if action == "add" then
+        if not TemplateId(entry) then return end
+        target = "Шаблон " .. entry
+    else
+        if not ns.Util.SpawnId(guid) then return end
+        target = "GUID " .. guid
+    end
+    local row = R.RecentRow("gob", RowKey(action == "group", guid, entry))
+    return def.label .. " (" .. target .. ")", Current(row, action) and row.entry == entry and def.tip
 end
 
 R.RegisterKind("gob", {
     match = Match,
     rewrite = Rewrite,
     handle = HandleGobAction,
-    reset = function() pendingTargetSelect = nil end,
+    tooltip = GobTooltip,
+    reset = function()
+        pendingTargetSelect = nil
+        CancelConfirmation()
+    end,
 })
 
--- Tooltips for short Sel/Add/Move/Go/Del/Act/Info labels in chat.
--- 12.1.5 removed the ChatFrame_OnHyperlinkEnter/Leave globals. ChatFrameMixin
--- now triggers EventRegistry "ChatFrame.OnHyperlinkEnter" (chatFrame, link,
--- text, region, ...) and "ChatFrame.OnHyperlinkLeave" (chatFrame); see
--- Blizzard_ChatFrameBase/Shared/ChatFrame.lua:27-33. EventRegistry function
--- callbacks receive the registered owner as their first argument.
+-- Share the existing hover hook across kinds. On 12.1.5 ChatFrameMixin
+-- triggers EventRegistry callbacks with the registered owner first.
 local TOOLTIP_OWNER = "NobleNextChatActionsGob"
 
 local function showTip(link)
-    if not R.IsAllowed or not R.IsAllowed() then return end
-    if type(link) ~= "string" or not link:find("addon:NobleNext:gob:", 1, true) then
-        return
-    end
-    local action = link:match("addon:NobleNext:gob:([^:]+):")
-    local tip = action and ACTION_TIP[action]
-    if not tip or not GameTooltip then
-        return
-    end
+    if not GameTooltip or not R.IsAllowed or not R.IsAllowed() then return end
+    local kind, action, guid, entry = R.Parse(link)
+    local tooltip = R.kinds[kind] and R.kinds[kind].tooltip
+    if not tooltip then return end
+    local title, tip = tooltip(action, guid, entry)
+    if not title then return end
     GameTooltip:SetOwner(UIParent, "ANCHOR_CURSOR")
     GameTooltip:ClearLines()
-    GameTooltip:AddLine(tip, 1, 0.82, 0)
+    GameTooltip:AddLine(title, 1, 0.82, 0)
+    GameTooltip:AddLine(tip or "Действие устарело или недоступно. Запросите сведения ещё раз.", 1, 1, 1, true)
     R._gobTooltipShown = true
     GameTooltip:Show()
 end

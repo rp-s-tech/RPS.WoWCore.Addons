@@ -19,12 +19,44 @@ local function readableString(value)
     return type(value) == "string" and not (issecretvalue and issecretvalue(value))
 end
 
-if ns.Subscribe then
-    ns.Subscribe("ACCESS_CHANGED", "chat-actions", function()
-        R._rewriteCache = {}
-        R._lastActionKey, R._lastActionAt = nil, nil
-        for _, def in pairs(R.kinds) do if def.reset then def.reset() end end
-    end)
+-- Retain only recent system replies. Replacing a row invalidates any prompt
+-- that still refers to its old table, even when the visible payload is equal.
+local recent = {}
+function R.RememberRow(kind, key, row)
+    local cache = recent[kind]
+    if not cache then
+        cache = { slots = {}, rows = {}, cursor = 0 }
+        recent[kind] = cache
+    end
+    cache.rows[key] = nil
+    if not row then return end
+    cache.cursor = cache.cursor % 512 + 1
+    local old = cache.slots[cache.cursor]
+    if old and cache.rows[old.key] == old then cache.rows[old.key] = nil end
+    row.key, row.expires = key, GetTime() + 120
+    cache.rows[key], cache.slots[cache.cursor] = row, row
+end
+
+function R.RecentRow(kind, key)
+    local row = recent[kind] and recent[kind].rows[key]
+    if row and row.expires > GetTime() then return row end
+end
+
+local function ResetContext()
+    recent = {}
+    R._rewriteCache = {}
+    R._lastActionKey, R._lastActionAt = nil, nil
+    for _, def in pairs(R.kinds) do if def.reset then def.reset() end end
+end
+if ns.Subscribe then ns.Subscribe("ACCESS_CHANGED", "chat-actions", ResetContext) end
+if ns.Phases and ns.Phases.On and not R._phaseReset then
+    R._phaseReset = ns.Phases.On("NOBLENEXT_PHASE_CHANGED", ResetContext)
+end
+if type(CreateFrame) == "function" and not R._worldEvents then
+    local frame = CreateFrame("Frame")
+    frame:RegisterEvent("PLAYER_LEAVING_WORLD")
+    frame:SetScript("OnEvent", ResetContext)
+    R._worldEvents = frame
 end
 
 function R.RegisterKind(kind, def)
@@ -106,7 +138,8 @@ function R.Rewrite(msg, lineID)
 end
 
 function R.OnSetItemRef(link, text, button, frame)
-    if not R.IsAllowed() then return end
+    -- SetItemRef supplies only the payload, never the rendered chat line.
+    if not R.IsAllowed() or not readableString(link) or link:find("|", 1, true) then return end
     local kind, action, id, entry = R.Parse(link)
     if not kind then
         return

@@ -64,3 +64,5 @@ class ObjectSearch(runtime.LuaRuntimeCase):
 
     def test_nearby_spawns_select_guid_and_entry(self): self.run_case("nearby_selection")
     def test_radar_ignores_previous_lookup_reply(self): self.run_case("radar_cancels_old_lookup")
+    def test_radar_replaces_only_the_confirmed_service_spawn(self): self.run_case("radar_wmo_conversion")
+    def test_confirmed_conversion_retires_only_the_original_spawn(self): self.run_case("radar_conversion_receipts")

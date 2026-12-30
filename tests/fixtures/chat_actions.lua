@@ -55,6 +55,7 @@ local function access(value) local old=level;level=value;ns.Emit("ACCESS_CHANGED
 LibStub=function(name) assert(name=="NobleNextLib-1.0");return {Runtime=ns} end
 local function load(path) assert(loadfile(ROOT.."/Addons/"..path))("NobleNextGM",ns) end
 load("NobleNextLib/Core/Util.lua")
+load("NobleNext/Core/ActionColors.lua")
 load("NobleNextLib/Core/SelectionContext.lua")
 load("NobleNextGM/GM/GobGroup/Init.lua")
 load("NobleNextGM/GM/GobMover/Init.lua")
@@ -170,6 +171,31 @@ elseif SCENARIO=="context_bounds" then
     assert(actions(hiddenIDResult) and #updates==1)
     assert(message(whole,777)==hiddenIDResult and #updates==1,"opaque lineID falls back to a bounded message cache")
 elseif SCENARIO=="npc_info" then
+    local raw="Creature name: Stormwind Citizen [GUID: 17001]"
+    local created=message(raw,100)
+    assert(created:sub(1,#raw)==raw and message(raw,100)==created)
+    local original=ns.SelectionContext.GetNearNpcs()[1]
+    assert(original.name=="Stormwind Citizen" and original.guid==17001)
+    local labels={sel="ff57d8ff[Выбрать]",move="ffffd166[К себе]",go="ffffd166[Телепорт]",
+        del="ffff6565[Удалить]",info="ff57d8ff[Сведения]",layers="ff78afff[Слои]"}
+    for action,label in pairs(labels) do
+        assert(created:find("|Haddon:NobleNext:npc:"..action..":17001|h|c"..label.."|r|h",1,true), action)
+    end
+    enterHyperlink("addon:NobleNext:npc:info:17001")
+    assert(GameTooltip.shown)
+    leaveHyperlink()
+    assert(not GameTooltip.shown)
+    local other="Creature name: "..string.rep("Горожанин ",15).."[GUID: 18446744073709551615, variation: 2]"
+    local wide=message(other,101)
+    assert(wide:sub(1,#other)==other and wide:find("npc:info:18446744073709551615|h",1,true))
+    local go="Add Game Object '12' |Hgameobject:41|h[Creature name: Guard]|h [GUID: 41]"
+    local object=message(go,102)
+    assert(object:find("gob:info:41:12|h|cff57d8ff[Сведения]",1,true) and not object:find("npc:",1,true))
+    assert(#commands==0)
+    local targetGUID
+    UnitExists=function(unit) assert(unit=="target");return targetGUID~=nil end
+    UnitGUID=function() return targetGUID end
+    UnitName=function() return "Стражник" end
     local near=message("11801075 (Entry: 9360394) - |Hcreature:11801075|h[Guard]|h [RP phase: 7] [RP Layers: 1+2]",1)
     local cached=ns.SelectionContext.GetNearNpcs()[1]
     assert(ns.SelectionContext.GetNearNpcLayers(cached)=="1+2" and not cached.layers)
@@ -180,7 +206,8 @@ elseif SCENARIO=="npc_info" then
     click(assert(near:match("|H(addon:NobleNext:npc:info:[^|]+)|h")))
     assert(commands[1]==".npc info 11801075")
     local info=message("NN_NPC_INFO:9360394:12345:11801075",2)
-    assert(info:find("[Спавн]",1,true) and info:find("[Морф]",1,true))
+    assert(info:find("|cff66e58b[Создать]",1,true) and info:find("|cffc59aff[Морф]",1,true)
+        and info:find("|cff78afff[Слои]",1,true))
     local spawn=assert(info:match("|H(addon:NobleNext:npc:spawn:[^|]+)|h"))
     local morph=assert(info:match("|H(addon:NobleNext:npc:morph:[^|]+)|h"))
     local temporary=message("NN_NPC_INFO:1:2:0",3)
@@ -191,16 +218,56 @@ elseif SCENARIO=="npc_info" then
     assert(layers[1]=="creature" and layers[2]=="11801075")
     assert(temporary:find("[Морф]",1,true))
     click(morph)
+    assert(#commands==1)
+    targetGUID="Creature-1"
+    StaticPopupDialogs.NOBLENEXT_NPCCHAT_MORPH.OnAccept()
+    assert(#commands==1,"changing the target must invalidate the pending morph")
+    clock=clock+1
+    ns.CommandQueue={GetPendingCount=function() return 1 end}
+    click(morph)
+    StaticPopupDialogs.NOBLENEXT_NPCCHAT_MORPH.OnAccept()
+    assert(#commands==1,"do not send a target-dependent command behind an outstanding request")
+    ns.CommandQueue=nil
+    clock=clock+1
+    click(morph)
+    StaticPopupDialogs.NOBLENEXT_NPCCHAT_MORPH.OnAccept()
     assert(commands[2]==".morph 12345")
     click(spawn)
     assert(#commands==2)
     local accept=StaticPopupDialogs.NOBLENEXT_NPCCHAT_SPAWN.OnAccept
-    accept()
-    assert(commands[3]==".npc add 9360394")
+    accept();accept()
+    assert(#commands==3 and commands[3]==".npc add 9360394")
     assert(message("NN_NPC_INFO:1:0:2",4)=="NN_NPC_INFO:1:0:2")
+    local lookup=message("1723 - |Hcreature_entry:1723|h[Citizen]|h",5)
+    local create=assert(lookup:match("|H(addon:NobleNext:npc:add:[^|]+)|h"))
+    click(create)
+    assert(#commands==3 and lookup:find("|cff66e58b[Создать]",1,true))
+    StaticPopupDialogs.NOBLENEXT_NPCCHAT_SPAWN.OnCancel()
+    StaticPopupDialogs.NOBLENEXT_NPCCHAT_SPAWN.OnAccept()
+    local delete=assert(created:match("|H(addon:NobleNext:npc:del:[^|]+)|h"))
+    click(delete)
+    local remove=StaticPopupDialogs.NOBLENEXT_NPCCHAT_DELETE.OnAccept
     access(1)
     accept();click(morph)
+    access(2)
+    remove();click(create)
     assert(#commands==3)
+    local fresh=message(raw,6)
+    click(assert(fresh:match("|H(addon:NobleNext:npc:info:[^|]+)|h")))
+    assert(commands[4]==".npc info 17001")
+    click("addon:NobleNext:npc:sel:17001")
+    assert(ns.SelectionContext.GetNpc().guid==17001)
+    click("addon:NobleNext:npc:move:17001")
+    click("addon:NobleNext:npc:go:17001")
+    assert(commands[5]==".npc move 17001" and commands[6]==".go creature 17001")
+    click("addon:NobleNext:npc:del:17001")
+    local confirmed=StaticPopupDialogs.NOBLENEXT_NPCCHAT_DELETE.OnAccept
+    confirmed();confirmed()
+    assert(commands[7]==".npc delete 17001")
+    clock=clock+121
+    click("addon:NobleNext:npc:move:17001")
+    click("addon:NobleNext:npc:go:17999")
+    assert(#commands==7)
 elseif SCENARIO=="unrelated_go_rows" then
     local rows={
         "11801075 (Entry: 9360394) - |Hgameobject:11801075|h[Near object]|h",
@@ -218,10 +285,15 @@ elseif SCENARIO=="unrelated_go_rows" then
     message("Selected object:",100)
     assert(actions(message(row,101)) and #updates==1,"the actual target record remains selectable")
 elseif SCENARIO=="access_and_clicks" then
-    local link="addon:NobleNext:gob:add:11801075:9360394"
-    click(link);click(link);assert(#commands==1 and commands[1]==".gobject add 9360394",
+    local link=assert(message(linked,10):match("|H(addon:NobleNext:gob:add:[^|]+)|h"))
+    click(link)
+    local create=assert(StaticPopupDialogs.NOBLENEXT_GOBCHAT_ADD)
+    click(link);assert(#commands==0 and StaticPopupDialogs.NOBLENEXT_GOBCHAT_ADD==create)
+    create.OnAccept();create.OnAccept()
+    assert(#commands==1 and commands[1]==".gobject add 9360394",
         "chat actions must send the canonical dotted server command")
-    clock=clock+0.1;click(link);assert(#commands==2)
+    clock=clock+0.1;click(link);assert(#commands==1)
+    StaticPopupDialogs.NOBLENEXT_GOBCHAT_ADD.OnAccept();assert(#commands==2)
     clock=clock+0.1;click("addon:NobleNext:gob:del:11801075:9360394")
     local accept=StaticPopupDialogs.NOBLENEXT_GOBCHAT_DELETE.OnAccept
     enterHyperlink(link);assert(GameTooltip.shown,"12.1.5 EventRegistry hover must show the GO tooltip")
@@ -232,8 +304,18 @@ elseif SCENARIO=="access_and_clicks" then
     assert(#commands==2 and #updates==0 and not GameTooltip.shown,"revocation fences stale buttons, delete confirmation and direct legacy handlers")
     access(nil);assert(message(whole,3)==whole)
     access(2);assert(message(row,4)==row,"a pre-revocation split header is not revived")
-    click(link);assert(#commands==3)
+    local old=StaticPopupDialogs.NOBLENEXT_GOBCHAT_ADD
+    click(link);assert(#commands==2 and StaticPopupDialogs.NOBLENEXT_GOBCHAT_ADD==old)
     assert(actions(message(whole,5)) and #updates==1)
+    click("addon:NobleNext:gob:del:11801075:9360394")
+    local stale=StaticPopupDialogs.NOBLENEXT_GOBCHAT_DELETE
+    ns.SelectionContext.SetGo("42","123","Другой объект")
+    stale.OnAccept();assert(#commands==2,"selection changes invalidate an open confirmation")
+    for _,frame in ipairs(frames) do
+        if frame.events.PLAYER_LEAVING_WORLD then frame.OnEvent(frame,"PLAYER_LEAVING_WORLD") end
+    end
+    clock=clock+0.1;click(link)
+    assert(StaticPopupDialogs.NOBLENEXT_GOBCHAT_ADD==old,"old links cannot cross world transitions")
     GameTooltip.shown=true;leaveHyperlink()
     assert(GameTooltip.shown,"leaving an unrelated hyperlink must not hide another tooltip")
 elseif SCENARIO=="registration" then
@@ -243,7 +325,8 @@ elseif SCENARIO=="registration" then
     for _ in pairs(linkCallbacks["ChatFrame.OnHyperlinkEnter"]) do owners=owners+1 end
     assert(owners==1 and next(linkCallbacks["ChatFrame.OnHyperlinkLeave"]),"one tooltip callback per EventRegistry event")
     message(whole,1);assert(#updates==1)
-    click("addon:NobleNext:gob:add:11801075:9360394");assert(#commands==1)
+    click("addon:NobleNext:gob:add:11801075:9360394");assert(#commands==0)
+    StaticPopupDialogs.NOBLENEXT_GOBCHAT_ADD.OnAccept();assert(#commands==1)
     enterHyperlink("addon:NobleNext:gob:sel:11801075:9360394");assert(GameTooltip.shown)
     leaveHyperlink();assert(not GameTooltip.shown)
 elseif SCENARIO=="late_registration" then

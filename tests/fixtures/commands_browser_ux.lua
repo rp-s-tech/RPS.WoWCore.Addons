@@ -52,7 +52,7 @@ local registry=ns.CommandDefinitions
 local definitions=registry.ForOwner("NobleNextGM",2)
 -- Use the shipping catalog, including its optional argument defaults. Limit
 -- the view to two commands so the actual rendered rows are easy to exercise.
-assert(loadfile(ROOT.."/Addons/NobleNextGM/CommandDefinitions/Gobject.lua"))("NobleNextGM",{
+assert(loadfile(ROOT.."/Addons/NobleNextGM/CommandDefinitions/GObject.lua"))("NobleNextGM",{
     CommandDefinitions={RegisterMany=function(entries)
         for _,entry in ipairs(entries) do
             local path=table.concat(entry.path," ")
@@ -143,13 +143,13 @@ if MODE=="presentation" then
     assert(fullDetail,"full description must remain available in command details")
 elseif MODE=="insert" then
     click(near);click(button("Вставить в чат"))
-    assert(inserted[1]==".gobject near [distance] [entry]" and #sent==0)
+    assert(inserted[1]==".gobject near [distance]" and #sent==0)
     click(button("Вставить шаблон"))
     assert(inserted[2]==inserted[1] and #sent==0)
     shift=true;click(near)
     assert(inserted[3]==inserted[1] and #sent==0,"Shift+click must never execute even a safe command")
     click(destructive)
-    assert(inserted[4]==".gobject delete <guid>" and #sent==0)
+    assert(inserted[4]==".gobject delete <guid> [--all-phases]" and #sent==0)
     chatAvailable=false
     local beforeErrors,beforePrints=#errors,#prints
     click(button("Вставить шаблон"))

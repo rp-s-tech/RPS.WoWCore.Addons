@@ -30,7 +30,7 @@ local ClearCollectionTarget -- assigned with the rest of the collection API belo
 local stepValueText = "1"
 local rotValueText = "15"
 local scaleValueText = "1"
-local entryValueText = ""
+local entryValueText, entryName = "", nil
 local searchValueText = ""
 
 local Ui = {
@@ -43,14 +43,21 @@ local Ui = {
     scaleLabels = {},
     targetLabels = {},
     subTargetLabels = {},
+    worldGuidButtons = {},
+    worldActions = {},
+    transformButtons = {},
+    resetButtons = {},
+    templateActions = {},
+    decorGroupButtons = {},
+    duplicateButtons = {},
     historyRows = {},
     mineRows = {},
     historyMode = "recent", -- "recent" | "mine"
     selectedHistoryRow = nil,
 }
 
-local SyncTargetPresentation
-local RefreshHistoryView
+local SyncTargetPresentation, RefreshTemplateActions
+local RefreshHistoryView, RefreshHistoryActions
 
 -- Defined before its first caller: every use resolves this local upvalue, and the
 -- file must never create a _G.SetGobIcon global.
@@ -113,6 +120,7 @@ function _G.NobleNextGobMover.SetTarget(guid, name, serverPhaseId, entry, reques
     end
     -- A normal world object replaces whatever the collection panel was editing.
     if collectionTarget then ClearCollectionTarget() end
+    Ui.worldConfirmation = nil
     activeGuid = guid
     activeName = name or "?"
     activeServerPhaseId = SpawnId(serverPhaseId) or 0
@@ -148,6 +156,15 @@ function _G.NobleNextGobMover.GetTarget()
     return activeGuid, activeName, activeServerPhaseId, activeEntry
 end
 
+function _G.NobleNextGobMover.ForgetSpawn(guid)
+    if pendingSelection and pendingSelection.guid == guid then pendingSelection = nil
+    elseif activeGuid ~= guid then return end
+    activeGuid, activeName, activeEntry, activeServerPhaseId = 0, "?", nil, 0
+    local selected = ns.SelectionContext and ns.SelectionContext.GetGo()
+    if selected and selected.guid == guid then ns.SelectionContext.ClearGo() end
+    SyncTargetPresentation()
+end
+
 function _G.NobleNextGobMover.OnChatRecord(record)
     PushRecentRecord(record)
 end
@@ -156,7 +173,8 @@ end
 -- NobleNextLua GM/GobMover/NNGobMoverClient.lua.
 
 local function RequireTarget()
-    if activeGuid == 0 then
+    if not (ns.Access and ns.Access.Allows(2)) then return false end
+    if activeGuid == 0 or collectionTarget then
         ns.PrintError("Сначала выберите объект кнопкой «Ближайший» или из списка личных объектов.")
         return false
     end
@@ -215,15 +233,21 @@ local function SetScaleText(val, sourceBox)
     SyncBoxGroup(Ui.scaleBoxes, scaleValueText, sourceBox)
 end
 
-local function SetEntryText(val, sourceBox)
-    entryValueText = tostring(val or "")
+local function SetEntryText(val, sourceBox, name)
+    entryValueText, entryName = tostring(val or ""), name
     SyncBoxGroup(Ui.entryBoxes, entryValueText, sourceBox)
+    RefreshTemplateActions()
+end
+
+local function TemplateEntry(value)
+    local entry = tonumber(value)
+    if entry and entry > 0 and entry <= 4294967295 and entry == math.floor(entry) then return entry end
 end
 
 function _G.NobleNextGobMover.SelectTemplate(entry, name)
-    entry = tonumber(entry)
-    if not entry or entry <= 0 or entry > 4294967295 or entry ~= math.floor(entry) then return false end
-    SetEntryText(tostring(entry))
+    entry = TemplateEntry(entry)
+    if not entry then return false end
+    SetEntryText(tostring(entry), nil, name)
     PushRecentRecord({ entry = entry, name = name, kind = "lookup" })
     return true
 end
@@ -312,24 +336,45 @@ local function PickNearbyGo()
     return ns.GobObjectSearch.OpenNearby()
 end
 
-local function ResolveDesiredEntry(box)
-    if not box then return activeGuid ~= 0 and activeEntry or nil end
-    local raw = box:GetText() or ""
-    raw = tostring(raw):match("^%s*(.-)%s*$") or ""
-    local num = tonumber(raw)
-    if num and num > 0 and num == math.floor(num) then
-        return num
-    end
-    if activeEntry and activeEntry > 0 then
-        return activeEntry
-    end
-    return nil
+_G.NobleNextGobMover.OpenNearby = PickNearbyGo
+
+local function SelectedWorldGuid(allowGroup)
+    if collectionTarget or pendingSelection or (editMode ~= "object" and not allowGroup) then return nil end
+    return SpawnId(activeGuid)
 end
 
-local function SpawnEntryGo(box, isTemp)
-    local entry = ResolveDesiredEntry(box)
+local function ResolveDesiredEntry(box)
+    local raw = box and (box:GetText() or "") or ""
+    local entry = activeEntry
+    if raw:find("%S") then
+        if not raw:match("^%s*%d+%s*$") then return nil end
+        entry = tonumber(raw)
+    elseif not SelectedWorldGuid() then
+        return nil
+    end
+    return TemplateEntry(entry)
+end
+
+RefreshTemplateActions = function()
+    for _, row in ipairs(Ui.templateActions) do
+        local entry = ResolveDesiredEntry(row.box)
+        local enabled = entry ~= nil
+        row.spawn:SetEnabled(enabled)
+        row.temp:SetEnabled(enabled)
+        row.match:SetEnabled(enabled)
+        if (row.box:GetText() or ""):find("%S") then
+            local name = entryName and entryName ~= "" and entryName ~= "?" and entryName
+            row.hint:SetText(entry and (name or "Поставить по указанному Entry") or "Нужен целый Entry от 1 до 4294967295")
+        else
+            row.hint:SetText(entry and ("Из цели - Entry " .. entry) or "Введите Entry или найдите шаблон")
+        end
+    end
+end
+
+local function SpawnEntryGo(entry, isTemp)
+    if not (ns.Access and ns.Access.Allows(2)) then return end
     if not entry then
-        ns.PrintError("Укажите числовой Entry объекта для спавна или выберите GO с известным Entry.")
+        ns.PrintError("Введите целый Entry GO от 1 до 4294967295 или очистите поле и выберите объект с известным Entry.")
         return
     end
     if isTemp then
@@ -339,15 +384,14 @@ local function SpawnEntryGo(box, isTemp)
     end
 end
 
-local function ReplaceTargetEntry(box)
-    if not RequireTarget() then return end
-    local raw = box and box.GetText and box:GetText() or entryValueText or ""
-    local entry = tonumber((tostring(raw):match("^%s*(.-)%s*$")))
-    if not entry or entry <= 0 or entry ~= math.floor(entry) then
-        ns.PrintError("Для замены укажите новый числовой Entry в поле Entry.")
+local function MatchDecorModel(box)
+    if not (ns.Access and ns.Access.Allows(2)) then return end
+    local entry = ResolveDesiredEntry(box)
+    if not entry then
+        ns.PrintError("Введите целый Entry GO от 1 до 4294967295 или очистите поле и выберите объект с известным Entry.")
         return
     end
-    SendWorldCommand(string.format(".gobject replace %s %d", tostring(activeGuid), entry), "gobmover:replace")
+    SendWorldCommand(string.format(".gdecor match %.0f", entry), "gobmover:match")
 end
 
 local function LookupObjectsByQuery(box)
@@ -356,25 +400,49 @@ local function LookupObjectsByQuery(box)
     return ns.GobObjectSearch.Open(raw)
 end
 
-local function ConfirmDeleteGuid(guid, name)
+local function ConfirmWorldAction(action, guid)
     guid = SpawnId(guid)
-    if not guid then
-        ns.PrintError("Сначала выберите объект для удаления.")
+    local function available()
+        local packets = ns.GobGroupPackets
+        local caps = packets and packets.GetCapsMap and packets.GetCapsMap()
+        return ns.Access and ns.Access.Allows(2) and (not caps or caps["gobject." .. action] ~= false)
+    end
+    if not available() then return ns.PrintError("Нет доступа к действию с объектом.") end
+    if not guid or SelectedWorldGuid(true) ~= guid then
+        ns.PrintError("Сначала выберите объект в мире.")
         return
     end
-    StaticPopupDialogs["NOBLENEXT_GOBMOVER_DELETE"] = {
-        text = string.format("Удалить GameObject %s [GUID %s] из мира и БД?", tostring(name or activeName or "?"), tostring(guid)),
-        button1 = DELETE or YES,
+    local deleting = action == "delete"
+    local popup = deleting and "NOBLENEXT_GOBMOVER_DELETE" or "NOBLENEXT_GOBMOVER_ACTIVATE"
+    if StaticPopup_Visible and (StaticPopup_Visible("NOBLENEXT_GOBMOVER_DELETE") or StaticPopup_Visible("NOBLENEXT_GOBMOVER_ACTIVATE")) then
+        return ns.PrintError("Завершите предыдущее подтверждение.")
+    end
+    local request = { mode = editMode }
+    Ui.worldConfirmation = request
+    local function clear()
+        if Ui.worldConfirmation == request then Ui.worldConfirmation = nil end
+    end
+    StaticPopupDialogs[popup] = {
+        text = "%s",
+        button1 = deleting and (DELETE or "Удалить") or "Активировать",
         button2 = CANCEL or NO,
         OnAccept = function()
-            SendWorldCommand(".gobject delete " .. tostring(guid), "gobmover:delete")
+            if Ui.worldConfirmation ~= request then return end
+            clear()
+            if not available() or SelectedWorldGuid(true) ~= guid or editMode ~= request.mode then
+                return ns.PrintError("Цель, режим или права изменились. Проверьте выбор.")
+            end
+            SendWorldCommand(".gobject " .. action .. " " .. tostring(guid), "gobmover:" .. action)
         end,
-        timeout = 0,
+        OnCancel = clear,
+        OnHide = clear,
+        timeout = 30,
         whileDead = true,
         hideOnEscape = true,
         preferredIndex = 3,
     }
-    StaticPopup_Show("NOBLENEXT_GOBMOVER_DELETE")
+    local question = deleting and "Навсегда удалить объект %s (GUID %s) из мира?" or "Активировать объект %s (GUID %s)?"
+    StaticPopup_Show(popup, question:format(activeName, tostring(guid)))
 end
 
 local function OpenInGobGroup()
@@ -401,7 +469,7 @@ local function SetEditMode(mode)
         if pair.toggleBtn then
             pair.toggleBtn:SetText(editMode == "group" and "Режим: Группа" or "Режим: Объект")
             SetGobIcon(pair.toggleBtn, editMode == "group" and "Group" or "Object",
-                editMode == "group" and "Режим: группа" or "Режим: объект", CompactMapper() and 24 or 28,
+                editMode == "group" and "Режим: группа" or "Режим: объект", pair.toggleBtn.actionIconSize,
                 "Переключить редактирование одиночного объекта или всей группы.")
             if pair.toggleBtn.SetActiveState then
                 pair.toggleBtn:SetActiveState(true)
@@ -409,9 +477,9 @@ local function SetEditMode(mode)
         end
         if pair.hint then
             if editMode == "object" then
-                pair.hint:SetText("Двигается выбранный объект относительно взгляда персонажа. Масштаб задаётся целиком.")
+                pair.hint:SetText("Шаг зависит от направления взгляда персонажа. Размер 1 - исходный.")
             else
-                pair.hint:SetText("Двигается вся группа объекта (.gob group). Масштаб умножается (1.1 = +10%).")
+                pair.hint:SetText("Сдвиг и поворот всей группы. Размер 1,1 увеличит группу на 10%.")
             end
         end
     end
@@ -423,9 +491,46 @@ local function SetEditMode(mode)
     end
 end
 
+-- A member GUID is enough. Never substitute the typed entry, the previous
+-- selection or an object from the legacy collection for a world spawn.
+local function DecorGroupTarget()
+    local editor = ns.Properties
+    if not editor or type(editor.OpenGroupTools) ~= "function" or not editor.GroupToolsContext
+        or not ns.Access or not ns.Access.Allows(2) then return end
+    local serial, _, busy, groups = editor.GroupToolsContext()
+    if not serial or not groups then return end
+    if busy then return editor end
+    return editor, SelectedWorldGuid(true)
+end
+
+local function RefreshDecorGroupButtons()
+    local editor, guid = DecorGroupTarget()
+    for _, button in ipairs(Ui.decorGroupButtons) do
+        button:SetShown(editor ~= nil)
+        button:SetEnabled(guid ~= nil)
+    end
+end
+
 SyncTargetPresentation = function()
-    if Ui.layers then
-        Ui.layers:SetEnabled(not collectionTarget and not pendingSelection and editMode == "object" and SpawnId(activeGuid) ~= nil)
+    local world = SelectedWorldGuid(true) ~= nil
+    local editable = world or collectionTarget ~= nil
+    for _, button in ipairs(Ui.worldGuidButtons) do
+        button:SetEnabled(world and editMode == "object")
+    end
+    for _, button in ipairs(Ui.worldActions) do
+        button:SetEnabled(world)
+    end
+    for _, button in ipairs(Ui.transformButtons) do
+        button:SetEnabled(editable)
+    end
+    for _, button in ipairs(Ui.resetButtons) do
+        button:SetEnabled(editable and editMode == "object")
+    end
+    RefreshDecorGroupButtons()
+    RefreshTemplateActions()
+    RefreshHistoryActions()
+    for _, button in ipairs(Ui.duplicateButtons) do
+        button:SetEnabled(world and ResolveDesiredEntry(nil) ~= nil)
     end
     -- Collection mode uses the same header slot: "Коллекция: <name>" plus the
     -- current rotation, because a collection object is not a world GO yet.
@@ -441,7 +546,8 @@ SyncTargetPresentation = function()
             cleanDeg(collectionTarget.roll))
         local shortTitle = "Коллекция: " .. name
         if _G.NobleNextGobMover._nameLabel then
-            _G.NobleNextGobMover._nameLabel:SetText(shortTitle .. "\n" .. subInfo)
+            _G.NobleNextGobMover._nameLabel:SetText(shortTitle)
+            if _G.NobleNextGobMover._detailLabel then _G.NobleNextGobMover._detailLabel:SetText(subInfo) end
             if _G.NobleNextGobMover._nameLabel.SetTextColor then
                 _G.NobleNextGobMover._nameLabel:SetTextColor(0.55, 0.85, 1)
             end
@@ -456,8 +562,9 @@ SyncTargetPresentation = function()
     end
 
     local hasTarget = tonumber(activeGuid) and tonumber(activeGuid) > 0
+    local model = tostring(activeName or "?")
     local shortTitle = hasTarget
-        and string.format("%s", tostring(activeName or "?"))
+        and (model:match("([^/\\]+)$") or model)
         or (pendingSelection and "Выбор объекта..." or "Цель не выбрана")
     local subInfo = hasTarget
         and string.format("GUID: %s%s  |  Фаза: %s  |  %s",
@@ -465,12 +572,15 @@ SyncTargetPresentation = function()
             activeEntry and ("  |  Entry: " .. tostring(activeEntry)) or "",
             tostring(activeServerPhaseId or 0),
             editMode == "group" and "ГРУППА" or "ОБЪЕКТ")
-        or "Нажмите «Ближайший», «Радар» или выберите строку в истории / чате."
+        or (pendingSelection and "Ждём подтверждения от сервера." or "Выберите ближайший объект или найдите его на радаре.")
 
     if _G.NobleNextGobMover._nameLabel then
-        local text = hasTarget and ("Цель: " .. shortTitle .. "\n" .. subInfo)
-            or (shortTitle .. ". Нажмите «Ближайший» или «Радар».")
+        local text = hasTarget and ("GUID " .. activeGuid .. "   /   " .. shortTitle)
+            or shortTitle
         _G.NobleNextGobMover._nameLabel:SetText(text)
+        if _G.NobleNextGobMover._detailLabel then
+            _G.NobleNextGobMover._detailLabel:SetText(hasTarget and model or subInfo)
+        end
         if _G.NobleNextGobMover._nameLabel.SetTextColor then
             _G.NobleNextGobMover._nameLabel:SetTextColor(hasTarget and 0.72 or 1, hasTarget and 0.88 or 0.68, hasTarget and 0.67 or 0.30)
         end
@@ -595,6 +705,12 @@ local directionHints = {
     FL = "От себя влево", FR = "От себя вправо", BL = "К себе влево", BR = "К себе вправо",
 }
 
+local captionTones = {
+    Select = "info", Info = "info", Inspect = "info", Search = "info", Radar = "editor",
+    Spawn = "create", SpawnTemporary = "create", Duplicate = "create",
+    Teleport = "move", Pull = "move", ObjectGroup = "convert", Delete = "danger", Activate = "danger",
+}
+
 local function GobCaption(button, text, width, envelope, shortText)
     local caption = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     caption:SetPoint("TOP", button, "BOTTOM", 0, -2)
@@ -603,10 +719,18 @@ local function GobCaption(button, text, width, envelope, shortText)
     caption:SetWordWrap(false)
     caption:SetJustifyH("CENTER")
     caption:SetText(text)
-    if button.actionIconKey == "Delete" then
-        caption:SetTextColor(1, 0.48, 0.40)
-    elseif button.actionIconKey == "Replace" then
-        caption:SetTextColor(1, 0.75, 0.32)
+    local tone = captionTones[button.actionIconKey]
+    if tone and ns.SetActionTone then
+        local function paint()
+            if button:IsEnabled() then
+                ns.SetActionTone(caption, tone)
+            else
+                caption:SetTextColor(0.6, 0.6, 0.6)
+            end
+        end
+        button:HookScript("OnEnable", paint)
+        button:HookScript("OnDisable", paint)
+        paint()
     end
     if envelope then
         local frame = CreateFrame("Frame", nil, button:GetParent())
@@ -643,7 +767,7 @@ local function CreateScaleIcon(parent, scaleBox, direction, size)
     return button
 end
 
-local function MakeGobBtn(parent, text, width, height, style, onClick, tooltip)
+local function MakeGobBtn(parent, text, width, height, style, onClick, tooltip, tone)
     local btn = NNL.Widgets.CreateButton(parent, {
         text = text,
         width = width or 90,
@@ -652,10 +776,121 @@ local function MakeGobBtn(parent, text, width, height, style, onClick, tooltip)
         tooltip = tooltip,
         onClick = onClick,
     })
+    if tone and ns.SetActionTone then ns.SetActionTone(btn, tone) end
     if onClick and btn and btn.SetScript then
         btn:SetScript("OnClick", onClick)
     end
     return btn
+end
+
+local function MakeWorkshopButton(parent)
+    return MakeGobBtn(parent, "Декорации", 126, 26, "primary", function()
+        if type(ns.OpenWorldWorkshop) == "function" then
+            return ns.OpenWorldWorkshop()
+        end
+        ns.PrintError("Раздел «Декорации» недоступен. Обновите NobleNext и перезагрузите интерфейс.")
+    end, "Открыть инструменты декора без замены выбранного объекта.", "editor")
+end
+
+local function MakeLayersButton(parent, compact)
+    local button = MakeGobBtn(parent, compact and "Слои" or "Слои объекта", compact and 76 or 116, 24, nil, function()
+        local guid = SelectedWorldGuid()
+        if not guid or not (ns.Access and ns.Access.Allows(2)) then return end
+        if ns.PhaseLayers and ns.PhaseLayers.Open then return ns.PhaseLayers.Open("gameobject", guid) end
+        ns.PrintError("Окно слоёв недоступно.")
+    end, "Выберите объект в мире и откройте его слои видимости в режиме «Объект».", "editor")
+    table.insert(Ui.worldGuidButtons, button)
+    return button
+end
+
+local function MakeFillEntryButton(parent)
+    local button = MakeGobBtn(parent, "Из цели", 72, 24, nil, function()
+        local entry = ResolveDesiredEntry(nil)
+        if entry then SetEntryText(tostring(entry), nil, activeName) end
+    end, "Скопировать Entry выбранного объекта в поле шаблона без установки.", "info")
+    table.insert(Ui.duplicateButtons, button)
+    return button
+end
+
+local function MakeDecorMatchButton(parent, box, size)
+    local button = MakeGobBtn(parent, "Декор", size, size, nil, function()
+        MatchDecorModel(box)
+    end)
+    SetGobIcon(button, "Inspect", "Проверить модель GO в каталоге декора", size,
+        "Поиск по файлу модели указанного Entry или выбранного GO. Для замены нажмите «В декор». У объектов .collection свой редактор.")
+    return button
+end
+
+local function MakeEditGoButton(parent)
+    local button = MakeGobBtn(parent, "Правка GO", 90, 20, nil, function()
+        local guid = SelectedWorldGuid()
+        if guid and ns.Access and ns.Access.Allows(2) then
+            SendWorldCommand(".gdecor editgo " .. tostring(guid), "gobmover:editgo")
+        end
+    end)
+    if ns.SetActionTone then ns.SetActionTone(button, "move") end
+    NNL.Widgets.SetTooltip(button, "Правка своего постоянного GO", {
+        "Включите .gm on и .worldsettings. Если редактор открыт, закройте его через /nnplot off.",
+        "После подтверждения откройте «Декорации» и нажмите «Редактор декора» для одной правки.",
+        "GO сохранит свой GUID. Отмена через .gdecor endgo.",
+    })
+    table.insert(Ui.worldGuidButtons, button)
+    return button
+end
+
+local function MakeFromGoButton(parent)
+    local button = MakeGobBtn(parent, "В декор", 84, 20, nil, function()
+        local guid = SelectedWorldGuid(true)
+        if not guid or not ns.Access or not ns.Access.Allows(2) then return end
+        local editor = ns.Properties
+        if not editor or type(editor.WorldDecorCommand) ~= "function" then
+            ns.PrintError("Обновите NobleNext для перевода GO в декор.")
+            return
+        end
+        -- Freeze the selected GUID and scope before opening the plot confirmation.
+        local scope = editMode == "group" and " group" or ""
+        editor.WorldDecorCommand("fromgo " .. tostring(guid) .. scope, true)
+    end)
+    if ns.SetActionTone then ns.SetActionTone(button, "convert") end
+    NNL.Widgets.SetTooltip(button, "Заменить свои объекты декором", {
+        "«Объект» заменит одиночный GO. «Группа» заменит всю группу выбранного GO.",
+        "Включите .worldsettings и закройте редактор через /nnplot off.",
+        "Для служебного GO включите .gm on. Для возврата личного декора используйте .gm off.",
+        "Подходят модели M2 без действий. В режиме ГМ также доступны пассивные WMO.",
+        "Перед подтверждением проверьте GUID и режим.",
+        "Спавны будут удалены. Положение, поворот и размер сохранятся.",
+        "У декора восстановятся прежние связи. В обычной группе GO предметы прикрепятся к корню.",
+    })
+    table.insert(Ui.worldActions, button)
+    return button
+end
+
+local function MakeDecorGroupButton(parent, compact)
+    local button = MakeGobBtn(parent, compact and "Связи" or "Группы декора", compact and 58 or 126, 22, nil, function()
+        local editor, guid = DecorGroupTarget()
+        if guid then editor.OpenGroupTools("go", tostring(guid)) end
+    end)
+    if ns.SetActionTone then ns.SetActionTone(button, "convert") end
+    NNL.Widgets.SetTooltip(button, "Группы и шаблоны декора", {
+        "Открыть инструменты всей группы выбранного GO по GUID спавна.",
+        "Проверьте состав и связи перед преобразованием или созданием шаблона.",
+    })
+    table.insert(Ui.decorGroupButtons, button)
+    if #Ui.decorGroupButtons == 1 and ns.Properties and ns.Properties.OnGroupToolsContextChanged then
+        ns.Properties.OnGroupToolsContextChanged(RefreshDecorGroupButtons)
+    end
+    RefreshDecorGroupButtons()
+    return button
+end
+
+local function MakeDuplicateGoButton(parent, size)
+    local button = MakeGobBtn(parent, "Дубль", size, size, nil, function()
+        SpawnEntryGo(ResolveDesiredEntry(nil), false)
+    end)
+    SetGobIcon(button, "Duplicate", "Поставить ещё один GO у ног", size,
+        "Используется шаблон выбранного объекта. Поле Entry, поворот и масштаб исходного GO не учитываются.")
+    table.insert(Ui.duplicateButtons, button)
+    return button
 end
 
 local function BuildPresetChips(parent, presets, x, y, chipW, chipH, onSelect)
@@ -700,7 +935,7 @@ local function MiniRow(parent, controls, y, inset)
     end
     for _, control in ipairs(controls) do
         if control.captionFrame then
-            local size = compact and 24 or control.captionIconSize
+            local size = compact and (cellWidth >= 43 and 32 or 24) or control.captionIconSize
             NNL.Widgets.SetActionIcon(control, control.actionIconKey,
                 {size=size, title=control.actionIconTitle, detail=control.actionIconDetail})
             local width = cellWidth and math.min(cellWidth, control.captionWidth) or control.captionWidth
@@ -764,6 +999,7 @@ end
 local function RefreshCollectionBar()
     local tb = MiniSuite.toolbox
     if not tb or not tb.collectionStatusLabel then return end
+    tb.collectionBar.collectionPickUp:SetShown(collectionTarget ~= nil and type(collectionTarget.onPickUp) == "function")
     tb.collectionStatusLabel:SetText(collectionStatusText)
     if tb.collectionStatusLabel.SetTextColor then
         if collectionStatusText == "" then
@@ -859,6 +1095,23 @@ local function EnsureCollectionBar()
     return section
 end
 
+local function ConfirmedHistoryGuid()
+    local row = Ui.selectedHistoryRow
+    local guid = SelectedWorldGuid(true)
+    if guid and row and guid == SpawnId(row.guid) then return guid end
+end
+
+RefreshHistoryActions = function()
+    local history = MiniSuite.history
+    if not history then return end
+    local row = Ui.selectedHistoryRow
+    local hasGuid = SpawnId(row and row.guid) ~= nil
+    history.selectButton:SetEnabled(hasGuid)
+    history.spawnButton:SetEnabled(TemplateEntry(row and row.entry) ~= nil)
+    history.goButton:SetEnabled(hasGuid)
+    history.deleteButton:SetEnabled(ConfirmedHistoryGuid() ~= nil)
+end
+
 RefreshHistoryView = function()
     if not MiniSuite.history or not MiniSuite.history.list then
         return
@@ -868,7 +1121,9 @@ RefreshHistoryView = function()
     if MiniSuite.history.filterBox and MiniSuite.history.filterBox.GetText then
         filter = (MiniSuite.history.filterBox:GetText() or ""):lower():match("^%s*(.-)%s*$") or ""
     end
-    local out = {}
+    local out, visibleSelection = {}, nil
+    local selected = Ui.selectedHistoryRow
+    local selectedGuid = SpawnId(selected and selected.guid)
     for _, row in ipairs(rows or {}) do
         local name = tostring(row.name or "?")
         local guidStr = tostring(row.guid or 0)
@@ -879,15 +1134,20 @@ RefreshHistoryView = function()
             or entryStr:find(filter, 1, true)
         then
             out[#out + 1] = row
+            if selected == row or (selectedGuid and selectedGuid == SpawnId(row.guid)) then
+                visibleSelection = row
+            end
         end
     end
+    Ui.selectedHistoryRow = visibleSelection
+    RefreshHistoryActions()
     MiniSuite.history.list:SetRows(out)
     if MiniSuite.history.emptyText then
         if #out == 0 then
             MiniSuite.history.emptyText:SetText(
                 Ui.historyMode == "mine"
-                    and "Личных объектов не найдено. Нажмите «Мои БД» для запроса с сервера."
-                    or "История пуста. Нажмите «Рядом», «.lo ob» или выберите объект в мире."
+                    and "Личных объектов не найдено. Нажмите «Мои» для обновления."
+                    or "История пуста. Нажмите «Рядом» или выберите объект в мире."
             )
             MiniSuite.history.emptyText:Show()
         else
@@ -902,6 +1162,13 @@ RefreshHistoryView = function()
     end
 end
 
+-- The floating editor can receive this reply before the main module is built.
+function _G.NobleNextGobMover.OnMineList(rows)
+    Ui.mineRows = rows or {}
+    if Ui.renderMine then Ui.renderMine(Ui.mineRows) end
+    RefreshHistoryView()
+end
+
 local function EnsureMiniInspector()
     if MiniSuite.inspector then
         return MiniSuite.inspector
@@ -913,7 +1180,7 @@ local function EnsureMiniInspector()
     local win = NNL.Window.CreateMini({
         name = "NobleNextGobMiniInspector",
         mapper = true,
-        title = "Инспектор и спавн GO",
+        title = "Объект и шаблон",
         icon = "Interface\\Icons\\inv_misc_enggizmos_swissarmy",
         width = 300,
         height = 318,
@@ -921,11 +1188,16 @@ local function EnsureMiniInspector()
     })
     local body = win:GetContent()
 
-    local infoCard = NNL.Widgets.CreateSection(body, { height = 64, divider = false })
+    local infoCard = NNL.Widgets.CreateSection(body, { height = 84, divider = false })
     infoCard:SetPoint("TOPLEFT", body, "TOPLEFT", 6, -6)
     infoCard:SetPoint("TOPRIGHT", body, "TOPRIGHT", -6, -6)
     NNL.Theme.Apply(infoCard, "card")
 
+    local editGo = MakeEditGoButton(infoCard)
+    local fromGo = MakeFromGoButton(infoCard)
+    local groups = MakeDecorGroupButton(infoCard, true)
+    local layers = MakeLayersButton(infoCard, true)
+    local workshop = MakeWorkshopButton(infoCard)
     local nameLbl = infoCard:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     nameLbl:SetPoint("TOPLEFT", infoCard, "TOPLEFT", 8, -7)
     nameLbl:SetPoint("TOPRIGHT", infoCard, "TOPRIGHT", -8, -7)
@@ -971,50 +1243,42 @@ local function EnsureMiniInspector()
         SetScaleText(v)
     end)
 
-    -- Spawn & Replace Card
-    local spawnSec = NNL.Widgets.CreateSection(body, { title = "Спавн и замена (Entry)", height = 76 })
+    local spawnSec = NNL.Widgets.CreateSection(body, { title = "Установка по шаблону", height = 76 })
     spawnSec:SetPoint("TOPLEFT", scaleSec, "BOTTOMLEFT", 0, -6)
     spawnSec:SetPoint("TOPRIGHT", scaleSec, "BOTTOMRIGHT", 0, -6)
 
     local enLbl = ns.CreateNGLabel(spawnSec, "Entry:")
     enLbl:SetSize(40, 20)
     enLbl:SetPoint("TOPLEFT", spawnSec, "TOPLEFT", 8, -30)
-    local enBox = ns.CreateNGEditBox(spawnSec, "GobMover_MiniEntry", 76, 20)
+    local enBox = ns.CreateNGEditBox(spawnSec, "GobMover_MiniEntry", 92, 22)
     enBox:SetPoint("LEFT", enLbl, "RIGHT", 6, 0)
     BindSyncedBox(Ui.entryBoxes, enBox, entryValueText, SetEntryText)
 
-    local fillActiveBtn = MakeGobBtn(spawnSec, "Из цели", 62, 20, "ghost", function()
-        local e = ResolveDesiredEntry(nil)
-        if e then
-            SetEntryText(tostring(e))
-        else
-            ns.PrintError("У текущей цели Entry не определён. Нажмите «Инфо» (.gob check).")
-        end
-    end, "Взять Entry текущего выбранного объекта")
-    fillActiveBtn:SetPoint("LEFT", enBox, "RIGHT", 4, 0)
+    local fillActiveBtn = MakeFillEntryButton(spawnSec)
+    local hint = spawnSec:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    hint:SetPoint("BOTTOMLEFT", spawnSec, "BOTTOMLEFT", 8, 6)
+    hint:SetPoint("BOTTOMRIGHT", spawnSec, "BOTTOMRIGHT", -8, 6)
+    hint:SetJustifyH("LEFT")
+    hint:SetWordWrap(false)
 
-    local spBtn = MakeGobBtn(spawnSec, "Спавн", 60, 20, "primary", function()
-        SpawnEntryGo(enBox, false)
+    local spBtn = MakeGobBtn(spawnSec, "Поставить", 60, 20, "primary", function()
+        SpawnEntryGo(ResolveDesiredEntry(enBox), false)
     end, "Создать постоянный объект (.gobject add)")
     spBtn:SetPoint("TOPLEFT", spawnSec, "TOPLEFT", 8, -52)
 
     local tmpBtn = MakeGobBtn(spawnSec, "Врем.", 52, 20, nil, function()
-        SpawnEntryGo(enBox, true)
+        SpawnEntryGo(ResolveDesiredEntry(enBox), true)
     end, "Временный спавн на 5 мин (.gobject add temp)")
     tmpBtn:SetPoint("LEFT", spBtn, "RIGHT", 4, 0)
 
-    local dupBtn = MakeGobBtn(spawnSec, "Дубль", 54, 20, nil, function()
-        SpawnEntryGo(nil, false)
-    end, "Создать копию выбранного GO (.gobject add <activeEntry>)")
+    local dupBtn = MakeDuplicateGoButton(spawnSec, 40)
     dupBtn:SetPoint("LEFT", tmpBtn, "RIGHT", 4, 0)
 
-    local repBtn = MakeGobBtn(spawnSec, "Заменить", 68, 20, nil, function()
-        ReplaceTargetEntry(enBox)
-    end, "Заменить модель/Entry выбранного объекта с сохранением GUID и позы (.gobject replace)")
-    repBtn:SetPoint("LEFT", dupBtn, "RIGHT", 4, 0)
+    local decorBtn = MakeDecorMatchButton(spawnSec, enBox, 40)
+    decorBtn:SetPoint("LEFT", dupBtn, "RIGHT", 4, 0)
 
     -- Quick World Operations
-    local actSec = NNL.Widgets.CreateSection(body, { title = "Операции в мире", height = 74 })
+    local actSec = NNL.Widgets.CreateSection(body, { title = "Только выбранный объект", height = 74 })
     actSec:SetPoint("TOPLEFT", spawnSec, "BOTTOMLEFT", 0, -6)
     actSec:SetPoint("TOPRIGHT", spawnSec, "BOTTOMRIGHT", 0, -6)
 
@@ -1029,8 +1293,8 @@ local function EnsureMiniInspector()
     pullBtn:SetPoint("LEFT", goToBtn, "RIGHT", 4, 0)
 
     local useBtn = MakeGobBtn(actSec, "Актив.", 80, 20, nil, function()
-        if RequireTarget() then SendWorldCommand(".gobject activate " .. tostring(activeGuid), "gobmover:activate") end
-    end, "Активировать дверь/объект (.gobject activate)")
+        if RequireTarget() then ConfirmWorldAction("activate", activeGuid) end
+    end, "После подтверждения активировать выбранную дверь или кнопку.")
     useBtn:SetPoint("LEFT", pullBtn, "RIGHT", 4, 0)
 
     local chkBtn = MakeGobBtn(actSec, "Инфо", 76, 20, nil, function()
@@ -1042,20 +1306,22 @@ local function EnsureMiniInspector()
     grpBtn:SetPoint("LEFT", chkBtn, "RIGHT", 4, 0)
 
     local delBtn = MakeGobBtn(actSec, "Удалить", 80, 20, "danger", function()
-        ConfirmDeleteGuid(activeGuid, activeName)
+        ConfirmWorldAction("delete", activeGuid)
     end)
     delBtn:SetPoint("LEFT", grpBtn, "RIGHT", 4, 0)
 
-    SetGobIcon(fillActiveBtn, "ReadEntry", "Взять Entry выбранного объекта", 28)
-    SetGobIcon(dupBtn, "Duplicate", "Дублировать выбранный объект", 40)
-    SetGobIcon(repBtn, "Replace", "Заменить Entry выбранного объекта", 40, "Сохраняет GUID и положение объекта.")
-    SetGobIcon(spBtn, "Spawn", "Создать постоянный объект", 40)
-    SetGobIcon(tmpBtn, "SpawnTemporary", "Создать временный объект", 40, "Для сохранения после перезапуска объект нужно запечь.")
+    table.insert(Ui.templateActions, { box = enBox, spawn = spBtn, temp = tmpBtn, match = decorBtn, hint = hint })
+    table.insert(Ui.transformButtons, scBtn)
+    for _, button in ipairs({ goToBtn, pullBtn, useBtn, chkBtn, grpBtn, delBtn }) do
+        table.insert(Ui.worldActions, button)
+    end
+    SetGobIcon(spBtn, "Spawn", "Поставить постоянный GO", 40, "Введите Entry или оставьте поле пустым для шаблона выбранного объекта.")
+    SetGobIcon(tmpBtn, "SpawnTemporary", "Поставить временно у ног", 40, "Шаблон из поля Entry или выбранного объекта. Временный объект исчезнет.")
     SetGobIcon(goToBtn, "Teleport", "Телепортироваться к объекту", 40)
     SetGobIcon(pullBtn, "Pull", "Перенести объект к персонажу", 40)
-    SetGobIcon(useBtn, "Activate", "Активировать объект", 40)
+    SetGobIcon(useBtn, "Activate", "Активировать объект", 40, "Проверьте GUID и подтвердите действие.")
     SetGobIcon(chkBtn, "Info", "Информация об объекте в чат", 40)
-    SetGobIcon(grpBtn, "Group", "Добавить объект в группу", 40)
+    SetGobIcon(grpBtn, "Group", "Открыть управление группами", 40, "Подставить GUID выбранного объекта в окно групп.")
     SetGobIcon(delBtn, "Delete", "Удалить объект", 40, "Потребуется подтверждение.")
 
     local lookupBtn = MakeGobBtn(spawnSec, "Поиск шаблонов", 40, 40, nil, function()
@@ -1066,22 +1332,30 @@ local function EnsureMiniInspector()
     local radarBtn = MakeGobBtn(spawnSec, "Радар объектов", 40, 40, nil, PickNearbyGo)
     SetGobIcon(radarBtn, "Radar", "Радар объектов рядом", 40,
         "Объекты текущей фазы в радиусе 50 метров. Выбор меняет текущую цель.")
-    for _, entry in ipairs({{spBtn,"Спавн"}, {tmpBtn,"Врем."}, {dupBtn,"Копия"},
-        {repBtn,"Замена","Смена"}, {lookupBtn,"Поиск"}, {radarBtn,"Радар"},
+    for _, entry in ipairs({{spBtn,"Поставить","Спавн"}, {tmpBtn,"Временно","Врем."}, {dupBtn,"Дубль"},
+        {decorBtn,"Декор"}, {lookupBtn,"Поиск"}, {radarBtn,"Радар"},
         {goToBtn,"К объекту","К GO"}, {pullBtn,"К себе"}, {useBtn,"Активир.","Акт."},
         {chkBtn,"Инфо"}, {grpBtn,"В группу","Груп."}, {delBtn,"Удалить","Удал."}}) do
         GobCaption(entry[1], entry[2], 70, true, entry[3])
     end
 
     FitMiniSections(win, {
-        {frame = infoCard},
-        {frame = scaleSec, layout = function(section)
-            local y = MiniRow(section, {scLbl, scBox, scaleDown, scaleUp, scBtn}, 32)
-            return MiniRow(section, scaleChips, y) + 2
+        {frame = infoCard, layout = function(section)
+            local width = section:GetWidth() - 24
+            editGo:SetWidth(math.floor(width * 0.37))
+            fromGo:SetWidth(math.floor(width * 0.34))
+            groups:SetWidth(math.floor(width * 0.29))
+            local y = MiniRow(section, {editGo, fromGo, groups}, 56)
+            layers:SetWidth(width - workshop:GetWidth() + 4)
+            return MiniRow(section, {layers, workshop}, y)
         end},
         {frame = spawnSec, layout = function(section)
             local y = MiniRow(section, {enLbl, enBox, fillActiveBtn}, 32)
-            return MiniRow(section, {spBtn, tmpBtn, dupBtn, repBtn, lookupBtn, radarBtn}, y) + 18
+            return MiniRow(section, {spBtn, tmpBtn, dupBtn, decorBtn, lookupBtn, radarBtn}, y) + 18
+        end},
+        {frame = scaleSec, layout = function(section)
+            local y = MiniRow(section, {scLbl, scBox, scaleDown, scaleUp, scBtn}, 32)
+            return MiniRow(section, scaleChips, y) + 2
         end},
         {frame = actSec, layout = function(section)
             return MiniRow(section, {goToBtn, pullBtn, useBtn, chkBtn, grpBtn, delBtn}, 32) + 2
@@ -1164,11 +1438,11 @@ local function EnsureMiniHistory()
     end, "Показать объекты в радиусе 25 ярдов (.gobject near 25)")
     nearBtn:SetPoint("LEFT", loBtn, "RIGHT", 4, 0)
 
-    local mineFetchBtn = MakeGobBtn(toolbar, "Мои БД", 56, 20, nil, function()
+    local mineFetchBtn = MakeGobBtn(toolbar, "Мои", 56, 20, nil, function()
         Ui.historyMode = "mine"
         ns.AIOHandle(AIO_HANDLER, "GetMineList", false, 0, 200)
         RefreshHistoryView()
-    end, "Загрузить список ваших объектов из БД (AIO GetMineList)")
+    end, "Обновить список ваших объектов в текущей фазе")
     mineFetchBtn:SetPoint("LEFT", nearBtn, "RIGHT", 4, 0)
 
     local modeRecentBtn = MakeGobBtn(toolbar, "Недавние / Чат", 148, 20, nil, function()
@@ -1217,9 +1491,10 @@ local function EnsureMiniHistory()
             if not row then return end
             Ui.selectedHistoryRow = row
             if row.entry and tonumber(row.entry) and tonumber(row.entry) > 0 then
-                SetEntryText(tostring(row.entry))
+                SetEntryText(tostring(row.entry), nil, row.name)
             end
             if SpawnId(row.guid) then _G.NobleNextGobMover.RequestTarget(row.guid) end
+            RefreshHistoryActions()
             win.list:Refresh()
         end,
         renderRow = function(btn, row)
@@ -1251,21 +1526,20 @@ local function EnsureMiniHistory()
     selActionBtn:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", 6, 6)
 
     local gotoActionBtn = MakeGobBtn(body, "Тп к GO", 70, 20, nil, function()
-        local r = Ui.selectedHistoryRow
-        local guid = SpawnId(r and r.guid or activeGuid)
-        if not guid then
-            ns.PrintError("Выберите объект с GUID.")
-            return
-        end
+        -- The object may be on another map and out of range for .movego.
+        local row = Ui.selectedHistoryRow
+        local guid = SpawnId(row and row.guid)
+        if not guid or not (ns.Access and ns.Access.Allows(2)) then return end
         SendWorldCommand(".go gameobject " .. tostring(guid), "gobmover:hist-go")
     end)
     gotoActionBtn:SetPoint("LEFT", selActionBtn, "RIGHT", 4, 0)
 
     local spawnActionBtn = MakeGobBtn(body, "Спавн", 70, 20, nil, function()
         local r = Ui.selectedHistoryRow
-        if r and r.entry and tonumber(r.entry) > 0 then
-            SetEntryText(tostring(r.entry))
-            SendWorldCommand(".gobject add " .. tostring(r.entry), "gobmover:add")
+        local entry = TemplateEntry(r and r.entry)
+        if entry then
+            SetEntryText(tostring(entry), nil, r.name)
+            SpawnEntryGo(entry, false)
         else
             ns.PrintError("Выберите строку с Entry для спавна.")
         end
@@ -1273,12 +1547,12 @@ local function EnsureMiniHistory()
     spawnActionBtn:SetPoint("LEFT", gotoActionBtn, "RIGHT", 4, 0)
 
     local delActionBtn = MakeGobBtn(body, "Удалить", 74, 20, "danger", function()
-        local r = Ui.selectedHistoryRow
-        local guid = SpawnId(r and r.guid or activeGuid)
-        local name = (r and r.name) or activeName
-        ConfirmDeleteGuid(guid, name)
+        local guid = ConfirmedHistoryGuid()
+        if guid then ConfirmWorldAction("delete", guid) end
     end)
     delActionBtn:SetPoint("LEFT", spawnActionBtn, "RIGHT", 4, 0)
+    win.selectButton, win.goButton = selActionBtn, gotoActionBtn
+    win.spawnButton, win.deleteButton = spawnActionBtn, delActionBtn
 
     SetGobIcon(selActionBtn, "Select", "Выбрать объект из истории", 28)
     SetGobIcon(gotoActionBtn, "Teleport", "Телепортироваться к объекту из истории", 28)
@@ -1320,7 +1594,7 @@ local function EnsureMiniToolbox()
     local win = NNL.Window.CreateMini({
         name = "NobleNextGobMiniToolbox",
         mapper = true,
-        title = "Пульт маппера",
+        title = "Пульт GO",
         icon = "Interface\\Icons\\garrison_building_workshop",
         width = 300,
         height = 352,
@@ -1366,10 +1640,10 @@ local function EnsureMiniToolbox()
     if tgtSub.SetWordWrap then tgtSub:SetWordWrap(true) end
     table.insert(Ui.subTargetLabels, tgtSub)
 
-    local nearTargetBtn = MakeGobBtn(targetCard, "Ближайший", 84, 18, "primary", TargetNearestGo, "Выбрать ближайший объект (.gobject target)")
+    local nearTargetBtn = MakeGobBtn(targetCard, "Ближайший", 84, 18, "primary", TargetNearestGo, "Выбрать ближайший объект в своей фазе")
     nearTargetBtn:SetPoint("BOTTOMLEFT", targetCard, "BOTTOMLEFT", 6, 4)
 
-    local pickBtn = MakeGobBtn(targetCard, "Радар", 58, 18, nil, PickNearbyGo, "Список ближайших объектов из БД (.gobject near 50)")
+    local pickBtn = MakeGobBtn(targetCard, "Радар", 58, 18, nil, PickNearbyGo, "Выбрать объект из списка рядом")
     pickBtn:SetPoint("LEFT", nearTargetBtn, "RIGHT", 4, 0)
 
     local modeToggleBtn = MakeGobBtn(targetCard, "Режим: Объект", 108, 18, nil, function()
@@ -1377,7 +1651,7 @@ local function EnsureMiniToolbox()
     end, "Переключить: одиночный объект или вся группа (.gobject group)")
     modeToggleBtn:SetPoint("LEFT", pickBtn, "RIGHT", 4, 0)
     SetGobIcon(nearTargetBtn, "Nearest", "Выбрать ближайший объект", 28)
-    SetGobIcon(pickBtn, "Radar", "Радар ближайших объектов", 28)
+    SetGobIcon(pickBtn, "Radar", "Радар ближайших объектов", 28, "Выберите объект текущей фазы из списка рядом.")
     SetGobIcon(modeToggleBtn, "Object", "Режим: объект", 28)
     GobCaption(nearTargetBtn, "Ближайший", 82, true, "Ближ.")
     GobCaption(pickBtn, "Радар", 64, true)
@@ -1425,6 +1699,7 @@ local function EnsureMiniToolbox()
                     function() TriggerNudge(dir, miniStepBox) end)
                 b:SetPoint("TOPLEFT", moveSec, "TOPLEFT", x, y)
                 SetGobIcon(b, directionIcons[dir], directionHints[dir], cellH, "Переместить на заданный шаг относительно взгляда персонажа.")
+                table.insert(Ui.transformButtons, b)
                 dpadButtons[r][c] = b
             else
                 local centerBtn = MakeGobBtn(moveSec, "Цель", cellW, cellH, nil, TargetNearestGo, "Выбрать ближайший объект (.gobject target)")
@@ -1499,6 +1774,10 @@ local function EnsureMiniToolbox()
     SetGobIcon(rL, "RollLeft", "Крен влево", 44)
     SetGobIcon(rR, "RollRight", "Крен вправо", 44)
 
+    for _, button in ipairs({ upBtn, downBtn, cwBtn, ccwBtn, pUp, pDn, rL, rR }) do
+        table.insert(Ui.transformButtons, button)
+    end
+    table.insert(Ui.resetButtons, rstRotBtn)
     local pitchLabel = ns.CreateNGLabel(rotSec, "Наклон")
     local rollLabel = ns.CreateNGLabel(rotSec, "Крен")
     pitchLabel:SetSize(92, 18)
@@ -1507,15 +1786,15 @@ local function EnsureMiniToolbox()
     -- Bottom Companion Windows Bar (like Epsilon Launcher / ObjectMover popouts)
     local openInspBtn = MakeGobBtn(body, "Инспектор", 78, 20, nil, function()
         _G.NobleNextGobMover.ToggleMiniInspector()
-    end, "Показать/скрыть мини-окно инспектора, масштаба и спавна")
+    end, "Показать/скрыть мини-окно инспектора, масштаба и спавна", "editor")
     openInspBtn:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", 6, 6)
 
     local openHistBtn = MakeGobBtn(body, "История", 62, 20, nil, function()
         _G.NobleNextGobMover.ToggleMiniHistory()
-    end, "Показать/скрыть мини-окно истории объектов и поиска .lo ob")
+    end, "Показать/скрыть мини-окно истории объектов и поиска .lo ob", "editor")
     local openSearchBtn = MakeGobBtn(body, "Поиск", 48, 20, nil, function()
         _G.NobleNextGobMover.ToggleMiniSearch()
-    end, "Открыть или скрыть отдельное окно поиска и радара")
+    end, "Открыть или скрыть отдельное окно поиска и радара", "info")
     openSearchBtn:SetPoint("LEFT", openInspBtn, "RIGHT", 4, 0)
     openHistBtn:SetPoint("LEFT", openSearchBtn, "RIGHT", 4, 0)
 
@@ -1528,7 +1807,7 @@ local function EnsureMiniToolbox()
         else
             OpenInGobGroup()
         end
-    end, "Открыть управление группами объектов (GobGroup)")
+    end, "Открыть управление группами объектов (GobGroup)", "convert")
     openGrpBtn:SetPoint("LEFT", openHistBtn, "RIGHT", 4, 0)
 
     -- The collection strip is registered last: it only joins the layout while a
@@ -1555,7 +1834,7 @@ local function EnsureMiniToolbox()
             local controls = {stepLbl, miniStepBox}
             for _, chip in ipairs(stepChips) do controls[#controls + 1] = chip end
             local y = MiniRow(section, controls, 10) + 18
-            local column = CompactMapper() and 28 or cellH
+            local column = CompactMapper() and 36 or cellH
             local rowGap = CompactMapper() and 4 or gap
             local left = math.floor((section:GetWidth() - 4 * column - 3 * rowGap - 18) / 2)
             for r, row in ipairs(dpadButtons) do
@@ -1581,7 +1860,7 @@ local function EnsureMiniToolbox()
             local controls = {rotLbl, miniRotBox}
             for _, chip in ipairs(rotChips) do controls[#controls + 1] = chip end
             local y = MiniRow(section, controls, 10)
-            local btnSize = CompactMapper() and 28 or 44
+            local btnSize = CompactMapper() and 36 or 44
             local btnGap = 4
             for _, button in ipairs({cwBtn, ccwBtn, rstRotBtn, pUp, pDn, rL, rR}) do
                 NNL.Widgets.SetActionIcon(button, button.actionIconKey,
@@ -1839,6 +2118,8 @@ function _G.NobleNextGobMover.OpenMiniSuite()
     local tb = EnsureMiniToolbox()
     local insp = EnsureMiniInspector()
     if not tb then return false end
+    tb:SetMinimized(false)
+    if insp then insp:SetMinimized(false) end
     tb:Show()
     if insp then
         insp:DockTo(tb, "RIGHT", 6, 0)
@@ -1848,6 +2129,14 @@ function _G.NobleNextGobMover.OpenMiniSuite()
         ns._shell:Hide()
     end
     return true
+end
+
+function _G.NobleNextGobMover.OpenForGuid(guid)
+    guid = SpawnId(guid)
+    if not guid or not (ns.Access and ns.Access.Allows(2)) then return false end
+    if not _G.NobleNextGobMover.RequestTarget(guid) then return false end
+    SetEditMode("object")
+    return _G.NobleNextGobMover.OpenMiniSuite()
 end
 
 function _G.NobleNextGobMover.CloseMiniSuite()
@@ -1902,7 +2191,7 @@ local function InitGobMoverModule(parent)
         scroll:SetScrollChild(body)
         host:HookScript("OnSizeChanged", function(_, w)
             if w and w > 60 then
-                body:SetWidth(math.max(580, w - 28))
+                body:SetWidth(math.max(558, w - 28))
             end
         end)
 
@@ -1915,7 +2204,7 @@ local function InitGobMoverModule(parent)
 
     local MiniModeTopBtn = MakeGobBtn(f, "Окна маппера (Мини-режим)", 196, 24, "primary", function()
         _G.NobleNextGobMover.OpenMiniSuite()
-    end, "Свернуть большое окно и открыть лёгкие плавающие мини-окна маппера (Пульт + Инспектор + История)")
+    end, "Открыть пульт и инспектор. Поиск и история открываются отдельно с пульта.")
     MiniModeTopBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -12, -8)
 
     -- -----------------------------------------------------------------------
@@ -1923,66 +2212,80 @@ local function InitGobMoverModule(parent)
     -- -----------------------------------------------------------------------
     local Manage = CreateTabFrame("manage")
 
-    Manage:SetHeight(680)
+    Manage:SetHeight(710)
     local HeaderCard = ns.CreateNGSection(Manage, nil, nil, 164)
     HeaderCard:SetPoint("TOPLEFT", Manage, "TOPLEFT", 0, 0)
     HeaderCard:SetPoint("TOPRIGHT", Manage, "TOPRIGHT", 0, 0)
 
     local Title = HeaderCard:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    Title:SetText("Редактор объектов")
-    Ui.layers = ns.CreateNGButton(HeaderCard, "Слои объекта", 124, 22)
-    Ui.layers:SetPoint("TOPRIGHT", HeaderCard, "TOPRIGHT", -12, -5)
-    Ui.layers:SetScript("OnClick", function()
-        if not collectionTarget and not pendingSelection and editMode == "object" and SpawnId(activeGuid) then
-            ns.PhaseLayers.Open("gameobject", activeGuid)
-        end
-    end)
+    Title:SetText("Объекты")
+    local workshop = MakeWorkshopButton(HeaderCard)
+    workshop:SetPoint("TOPRIGHT", HeaderCard, "TOPRIGHT", -10, -5)
+    local layers = MakeLayersButton(HeaderCard)
+    layers:SetPoint("RIGHT", workshop, "LEFT", -6, 0)
+    local editGo = MakeEditGoButton(HeaderCard)
+    editGo:SetPoint("RIGHT", layers, "LEFT", -6, 0)
+    local fromGo = MakeFromGoButton(HeaderCard)
+    fromGo:SetPoint("RIGHT", editGo, "LEFT", -6, 0)
     Title:SetTextColor(ns.COLORS.goldRaw.r, ns.COLORS.goldRaw.g, ns.COLORS.goldRaw.b)
     Title:SetPoint("TOPLEFT", HeaderCard, "TOPLEFT", 12, -8)
+    Title:SetPoint("TOPRIGHT", fromGo, "TOPLEFT", -6, -2)
+    Title:SetJustifyH("LEFT")
+    Title:SetWordWrap(false)
 
     local targetBanner = NNL.Widgets.CreateTargetBanner(HeaderCard,
         {height=38, padding=8, titleY=5, subtitle=false, style="input", font="GameFontHighlightSmall"})
-    targetBanner:SetPoint("TOPLEFT", 12, -32)
-    targetBanner:SetPoint("TOPRIGHT", -12, -32)
+    targetBanner:SetPoint("TOPLEFT", HeaderCard, "TOPLEFT", 12, -36)
+    targetBanner:SetPoint("TOPRIGHT", HeaderCard, "TOPRIGHT", -12, -36)
     targetBanner:SetHeight(38)
     local NameLabel = targetBanner.Title
     NameLabel:ClearAllPoints()
     NameLabel:SetText("Цель не выбрана. Нажмите «Ближайший» или «Радар».")
-    NameLabel:SetPoint("TOPLEFT", 8, -5)
-    NameLabel:SetPoint("BOTTOMRIGHT", -8, 5)
+    NameLabel:SetPoint("TOPLEFT", targetBanner, "TOPLEFT", 8, -5)
+    NameLabel:SetPoint("TOPRIGHT", targetBanner, "TOPRIGHT", -8, -5)
+    NameLabel:SetHeight(14)
     -- Long model paths must not push the GUID line out of the fixed banner.
     NameLabel:SetWordWrap(false)
     NameLabel:SetJustifyH("LEFT")
     _G.NobleNextGobMover._nameLabel = NameLabel
+    local modelPath = targetBanner:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    modelPath:SetPoint("TOPLEFT", targetBanner, "TOPLEFT", 8, -20)
+    modelPath:SetPoint("TOPRIGHT", targetBanner, "TOPRIGHT", -8, -20)
+    modelPath:SetHeight(14)
+    modelPath:SetJustifyH("LEFT")
+    modelPath:SetWordWrap(false)
+    _G.NobleNextGobMover._detailLabel = modelPath
     SyncTargetPresentation()
 
     local TargetBtn = MakeGobBtn(HeaderCard, "Ближайший объект", 150, 24, "primary", TargetNearestGo)
-    TargetBtn:SetPoint("TOPLEFT", HeaderCard, "TOPLEFT", 32, -78)
+    TargetBtn:SetPoint("TOPLEFT", HeaderCard, "TOPLEFT", 38, -80)
 
     local PickRadarBtn = MakeGobBtn(HeaderCard, "Радар рядом", 110, 24, nil, PickNearbyGo, "Показать список ближайших объектов текущей фазы (.gobject near 50)")
-    PickRadarBtn:SetPoint("LEFT", TargetBtn, "RIGHT", 60, 0)
+    PickRadarBtn:SetPoint("LEFT", TargetBtn, "RIGHT", 50, 0)
 
-    SetGobIcon(TargetBtn, "Nearest", "Выбрать ближайший объект", 28)
-    SetGobIcon(PickRadarBtn, "Radar", "Радар ближайших объектов", 28)
+    SetGobIcon(TargetBtn, "Nearest", "Выбрать ближайший объект", 36, "Дождитесь имени и GUID объекта вверху.")
+    SetGobIcon(PickRadarBtn, "Radar", "Радар ближайших объектов", 36, "Выберите объект текущей фазы из списка рядом.")
     GobCaption(TargetBtn, "Ближайший", 80)
     GobCaption(PickRadarBtn, "Радар", 64)
     -- Mode toggle Object | Group
     local ModeLabel = ns.CreateNGLabel(HeaderCard, "Режим:")
-    ModeLabel:SetPoint("LEFT", PickRadarBtn, "RIGHT", 14, 0)
+    ModeLabel:SetSize(58, 20)
+    ModeLabel:SetPoint("LEFT", PickRadarBtn, "RIGHT", 32, 0)
 
     local ModeObjectBtn = ns.CreateNGButton(HeaderCard, "Объект", 84, 22)
     ModeObjectBtn:SetPoint("LEFT", ModeLabel, "RIGHT", 6, 0)
     local ModeGroupBtn = ns.CreateNGButton(HeaderCard, "Группа", 84, 22)
     ModeGroupBtn:SetPoint("LEFT", ModeObjectBtn, "RIGHT", 30, 0)
 
-    SetGobIcon(ModeObjectBtn, "Object", "Редактировать одиночный объект", 28)
-    SetGobIcon(ModeGroupBtn, "Group", "Редактировать группу объектов", 28)
+    SetGobIcon(ModeObjectBtn, "Object", "Редактировать одиночный объект", 36)
+    SetGobIcon(ModeGroupBtn, "Group", "Редактировать группу объектов", 36, "Перемещение, поворот, масштаб и замена декором затронут всю группу.")
     GobCaption(ModeObjectBtn, "Объект", 54)
     GobCaption(ModeGroupBtn, "Группа", 54)
+    MakeDecorGroupButton(HeaderCard):SetPoint("RIGHT", HeaderCard, "TOPRIGHT", -12, -94)
 
     local ModeHint = HeaderCard:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     ModeHint:SetTextColor(0.72, 0.75, 0.80, 1)
-    ModeHint:SetPoint("TOPLEFT", HeaderCard, "TOPLEFT", 12, -132)
+    ModeHint:SetPoint("TOPLEFT", HeaderCard, "TOPLEFT", 12, -139)
     ModeHint:SetPoint("RIGHT", HeaderCard, "RIGHT", -12, 0)
     ModeHint:SetJustifyH("LEFT")
     ModeHint:SetWordWrap(true)
@@ -1996,10 +2299,53 @@ local function InitGobMoverModule(parent)
     ModeObjectBtn:SetScript("OnClick", function() SetEditMode("object") end)
     ModeGroupBtn:SetScript("OnClick", function() SetEditMode("group") end)
 
+    local templates = ns.CreateNGSection(Manage, "Новый объект у ног персонажа", nil, 120)
+    templates:SetPoint("TOPLEFT", HeaderCard, "BOTTOMLEFT", 0, -8)
+    templates:SetPoint("TOPRIGHT", HeaderCard, "BOTTOMRIGHT", 0, -8)
+
+    local searchLabel = ns.CreateNGLabel(templates, "Название")
+    searchLabel:SetPoint("TOPLEFT", templates, "TOPLEFT", 12, -34)
+    local search = ns.CreateNGEditBox(templates, "GobMover_Search", 200, 24, { clearable = true })
+    local lookup = MakeGobBtn(templates, "Поиск объектов", 134, 26, "primary", function()
+        LookupObjectsByQuery(search)
+    end, "Найти шаблон по словам названия. Выбор заполнит Entry без установки.")
+    lookup:SetPoint("TOPRIGHT", templates, "TOPRIGHT", -12, -28)
+    search:SetPoint("TOPLEFT", templates, "TOPLEFT", 86, -29)
+    search:SetPoint("RIGHT", lookup, "LEFT", -8, 0)
+    BindSyncedBox(Ui.searchBoxes, search, searchValueText, SetSearchText)
+    search:SetScript("OnEnterPressed", function(self) self:ClearFocus(); LookupObjectsByQuery(self) end)
+
+    local entryLabel = ns.CreateNGLabel(templates, "Entry")
+    entryLabel:SetPoint("TOPLEFT", templates, "TOPLEFT", 12, -70)
+    local entry = ns.CreateNGEditBox(templates, "GobMover_Entry", 94, 24)
+    entry:SetPoint("TOPLEFT", templates, "TOPLEFT", 86, -65)
+    BindSyncedBox(Ui.entryBoxes, entry, entryValueText, SetEntryText)
+    MakeFillEntryButton(templates):SetPoint("LEFT", entry, "RIGHT", 6, 0)
+    local hint = templates:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    hint:SetPoint("TOPLEFT", templates, "TOPLEFT", 12, -96)
+    hint:SetWidth(248)
+    hint:SetJustifyH("LEFT")
+    hint:SetWordWrap(false)
+
+    local spawn = MakeGobBtn(templates, "Поставить", 40, 40, "primary", function()
+        SpawnEntryGo(ResolveDesiredEntry(entry), false)
+    end)
+    local temp = MakeGobBtn(templates, "Врем. спавн", 40, 40, nil, function()
+        SpawnEntryGo(ResolveDesiredEntry(entry), true)
+    end)
+    SetGobIcon(spawn, "Spawn", "Поставить постоянный объект", 40, "Используется введённый Entry. Если поле пустое, берётся шаблон выбранного объекта.")
+    SetGobIcon(temp, "SpawnTemporary", "Поставить временно у ног", 40, "Шаблон из поля Entry или выбранного объекта. Временный объект исчезнет.")
+    local duplicate = MakeDuplicateGoButton(templates, 40)
+    local match = MakeDecorMatchButton(templates, entry, 40)
+    table.insert(Ui.templateActions, { box = entry, spawn = spawn, temp = temp, match = match, hint = hint })
+    for index, item in ipairs({ {spawn, "Поставить"}, {temp, "Временно"}, {duplicate, "Дубль"}, {match, "Декор"} }) do
+        item[1]:SetPoint("TOP", templates, "TOPRIGHT", -252 + (index - 1) * 70, -59)
+        GobCaption(item[1], item[2], 70)
+    end
+
     -- Left Column: Move Section
-    local MoveSection = ns.CreateNGSection(Manage, "Перемещение", 300, 294)
-    MoveSection:SetPoint("TOPLEFT", HeaderCard, "BOTTOMLEFT", 0, -8)
-    MoveSection:SetWidth(300)
+    local MoveSection = ns.CreateNGSection(Manage, "Перемещение", 288, 294)
+    MoveSection:SetPoint("TOPLEFT", templates, "BOTTOMLEFT", 0, -8)
 
     local StepLbl = ns.CreateNGLabel(MoveSection, "Шаг:")
     StepLbl:SetPoint("TOPLEFT", MoveSection, "TOPLEFT", 12, -30)
@@ -2035,6 +2381,7 @@ local function InitGobMoverModule(parent)
             local y = padOriginY - (row - 1) * (PAD + PAD_GAP)
             if dir ~= "" then
                 local btn = ns.CreateNGButton(MoveSection, dirLabels[dir], PAD, 32)
+                table.insert(Ui.transformButtons, btn)
                 SetGobIcon(btn, directionIcons[dir], directionHints[dir], PAD, "Переместить на заданный шаг относительно взгляда персонажа.")
                 btn:SetPoint("TOPLEFT", MoveSection, "TOPLEFT", x, y)
                 btn:SetScript("OnClick", function()
@@ -2073,7 +2420,7 @@ local function InitGobMoverModule(parent)
     -- Right Column: Rotation + Scale Sections
     local RotSection = ns.CreateNGSection(Manage, "Поворот (курс) / наклон", nil, 208)
     RotSection:SetPoint("TOPLEFT", MoveSection, "TOPRIGHT", 8, 0)
-    RotSection:SetPoint("TOPRIGHT", HeaderCard, "BOTTOMRIGHT", 0, -8)
+    RotSection:SetPoint("TOPRIGHT", templates, "BOTTOMRIGHT", 0, -8)
 
     local RotLbl = ns.CreateNGLabel(RotSection, "Угол (град):")
     RotLbl:SetPoint("TOPLEFT", RotSection, "TOPLEFT", 12, -30)
@@ -2146,7 +2493,7 @@ local function InitGobMoverModule(parent)
 
     local ScaleLbl = ns.CreateNGLabel(ScaleSection, "Размер:")
     ScaleLbl:SetSize(72, 22)
-    ScaleLbl:SetPoint("TOPLEFT", ScaleSection, "TOPLEFT", 12, -32)
+    ScaleLbl:SetPoint("TOPLEFT", ScaleSection, "TOPLEFT", 8, -36)
     table.insert(Ui.scaleLabels, ScaleLbl)
 
     local ScaleBox = ns.CreateNGEditBox(ScaleSection, "GobMover_Scale", 50, 22)
@@ -2159,54 +2506,23 @@ local function InitGobMoverModule(parent)
         TriggerScale(ScaleBox)
     end)
 
-    local ScaleDownBtn = CreateScaleIcon(ScaleSection, ScaleBox, -1, 36)
+    local ScaleDownBtn = CreateScaleIcon(ScaleSection, ScaleBox, -1, 32)
     ScaleDownBtn:SetPoint("LEFT", ScaleBox, "RIGHT", 4, 0)
-    local ScaleUpBtn = CreateScaleIcon(ScaleSection, ScaleBox, 1, 36)
+    local ScaleUpBtn = CreateScaleIcon(ScaleSection, ScaleBox, 1, 32)
     ScaleUpBtn:SetPoint("LEFT", ScaleDownBtn, "RIGHT", 4, 0)
     ScaleBtn:ClearAllPoints()
     ScaleBtn:SetPoint("LEFT", ScaleUpBtn, "RIGHT", 4, 0)
     ScaleBtn:SetText("Применить")
-    SetGobIcon(ScaleBtn, "Apply", "Применить масштаб", 36, "Применить указанное значение к объекту или группе.")
+    SetGobIcon(ScaleBtn, "Apply", "Применить масштаб", 32, "Применить указанное значение к объекту или группе.")
+    for _, button in ipairs({ UpBtn, DownBtn, CwBtn, CcwBtn, PitchUpBtn, PitchDnBtn, RollLBtn, RollRBtn, ScaleBtn }) do
+        table.insert(Ui.transformButtons, button)
+    end
+    table.insert(Ui.resetButtons, ResetBtn)
 
-    -- Bottom Full-Width Section: Spawn, Replace & World Operations
-    local WorldSection = ns.CreateNGSection(Manage, "Спавн, замена и операции с объектом", nil, 150)
+    local WorldSection = ns.CreateNGSection(Manage, "Действия только с выбранным объектом", nil, 98)
     WorldSection:SetPoint("TOPLEFT", MoveSection, "BOTTOMLEFT", 0, -8)
     WorldSection:SetPoint("TOPRIGHT", ScaleSection, "BOTTOMRIGHT", 0, -8)
 
-    local EntryLbl = ns.CreateNGLabel(WorldSection, "Entry:")
-    EntryLbl:SetPoint("TOPLEFT", WorldSection, "TOPLEFT", 12, -30)
-    local EntryBox = ns.CreateNGEditBox(WorldSection, "GobMover_Entry", 110, 22)
-    EntryBox:SetPoint("LEFT", EntryLbl, "RIGHT", 6, 0)
-    BindSyncedBox(Ui.entryBoxes, EntryBox, entryValueText, SetEntryText)
-
-    local SpawnBtn = MakeGobBtn(WorldSection, "Спавн (.add)", 96, 22, "primary", function()
-        SpawnEntryGo(EntryBox, false)
-    end, "Создать постоянный GO по указанному Entry (или дублировать текущий)")
-    SpawnBtn:SetPoint("LEFT", EntryBox, "RIGHT", 6, 0)
-
-    local SpawnTempBtn = MakeGobBtn(WorldSection, "Врем. спавн", 92, 22, nil, function()
-        SpawnEntryGo(EntryBox, true)
-    end, "Временно призвать GO (.gobject add temp)")
-    SpawnTempBtn:SetPoint("LEFT", SpawnBtn, "RIGHT", 6, 0)
-
-    local ReplaceBtn = MakeGobBtn(WorldSection, "Заменить Entry", 110, 22, nil, function()
-        ReplaceTargetEntry(EntryBox)
-    end, "Заменить шаблон выбранного объекта, сохранив его GUID и позицию (.gobject replace)")
-    ReplaceBtn:SetPoint("LEFT", SpawnTempBtn, "RIGHT", 6, 0)
-
-    local SearchLabel = ns.CreateNGLabel(WorldSection, "Поиск:")
-    SearchLabel:SetPoint("LEFT", ReplaceBtn, "RIGHT", 12, 0)
-    local SearchBox = ns.CreateNGEditBox(WorldSection, "GobMover_Search", 142, 22)
-    SearchBox:SetPoint("LEFT", SearchLabel, "RIGHT", 6, 0)
-    BindSyncedBox(Ui.searchBoxes, SearchBox, searchValueText, SetSearchText)
-    SearchBox:SetScript("OnEnterPressed", function(self) self:ClearFocus(); LookupObjectsByQuery(self) end)
-
-    local LookupBtn = MakeGobBtn(WorldSection, "Поиск объектов", 104, 22, nil, function()
-        LookupObjectsByQuery(SearchBox)
-    end, "Открыть окно поиска по всем словам названия (.lo ob like)")
-    LookupBtn:SetPoint("LEFT", SearchBox, "RIGHT", 6, 0)
-
-    -- Row 2 of WorldSection: Actions on selected GO
     local GoToBtn = MakeGobBtn(WorldSection, "К объекту", 88, 22, nil, function()
         if RequireTarget() then SendWorldCommand(".go gameobject " .. tostring(activeGuid), "gobmover:go") end
     end)
@@ -2218,7 +2534,7 @@ local function InitGobMoverModule(parent)
     MoveHereBtn:SetPoint("LEFT", GoToBtn, "RIGHT", 6, 0)
 
     local ActivateBtn = MakeGobBtn(WorldSection, "Активировать", 100, 22, nil, function()
-        if RequireTarget() then SendWorldCommand(".gobject activate " .. tostring(activeGuid), "gobmover:activate") end
+        if RequireTarget() then ConfirmWorldAction("activate", activeGuid) end
     end)
     ActivateBtn:SetPoint("LEFT", MoveHereBtn, "RIGHT", 6, 0)
 
@@ -2231,33 +2547,26 @@ local function InitGobMoverModule(parent)
     ToGroupBtn:SetPoint("LEFT", CheckInfoBtn, "RIGHT", 6, 0)
 
     local DeleteGoBtn = MakeGobBtn(WorldSection, "Удалить GO", 96, 22, "danger", function()
-        ConfirmDeleteGuid(activeGuid, activeName)
+        ConfirmWorldAction("delete", activeGuid)
     end)
     DeleteGoBtn:SetPoint("LEFT", ToGroupBtn, "RIGHT", 6, 0)
 
-    SetGobIcon(ReplaceBtn, "Replace", "Заменить Entry выбранного объекта", 36, "Сохраняет GUID и положение объекта.")
-    SetGobIcon(LookupBtn, "Search", "Поиск объектов по названию", 36)
-    SetGobIcon(SpawnBtn, "Spawn", "Создать постоянный объект", 36)
-    SetGobIcon(SpawnTempBtn, "SpawnTemporary", "Создать временный объект", 36, "Для сохранения после перезапуска объект нужно запечь.")
     SetGobIcon(GoToBtn, "Teleport", "Телепортироваться к объекту", 36)
     SetGobIcon(MoveHereBtn, "Pull", "Перенести объект к персонажу", 36)
-    SetGobIcon(ActivateBtn, "Activate", "Активировать объект", 36)
+    SetGobIcon(ActivateBtn, "Activate", "Активировать объект", 36, "Проверьте GUID и подтвердите действие.")
     SetGobIcon(CheckInfoBtn, "Info", "Информация об объекте в чат", 36)
-    SetGobIcon(ToGroupBtn, "Group", "Добавить объект в группу", 36)
+    SetGobIcon(ToGroupBtn, "Group", "Открыть управление группами", 36, "Подставить GUID выбранного объекта в окно групп.")
     SetGobIcon(DeleteGoBtn, "Delete", "Удалить объект", 36, "Потребуется подтверждение.")
     local operations = {
-        {GoToBtn, "К объекту"}, {MoveHereBtn, "К себе"}, {ActivateBtn, "Активир."},
-        {CheckInfoBtn, "Инфо"}, {ToGroupBtn, "В группу"}, {DeleteGoBtn, "Удалить"},
+        {GoToBtn, "К объекту"}, {MoveHereBtn, "К себе"}, {ActivateBtn, "Активировать"},
+        {CheckInfoBtn, "Сведения"}, {ToGroupBtn, "В группу"}, {DeleteGoBtn, "Удалить"},
     }
     for i, operation in ipairs(operations) do
         local action, caption = operation[1], operation[2]
+        table.insert(Ui.worldActions, action)
         action:ClearAllPoints()
-        action:SetPoint("TOPLEFT", WorldSection, "TOPLEFT", 24 + (i - 1) * 68, -78)
-        local text = WorldSection:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        text:SetPoint("TOP", action, "BOTTOM", 0, -4)
-        text:SetWidth(64)
-        text:SetWordWrap(false)
-        text:SetText(caption)
+        action:SetPoint("TOP", WorldSection, "TOP", (i - 3.5) * 90, -32)
+        GobCaption(action, caption, 88)
     end
     local deleteOutline = CreateFrame("Frame", nil, DeleteGoBtn, "BackdropTemplate")
     deleteOutline:SetPoint("TOPLEFT", -1, 1)
@@ -2265,22 +2574,13 @@ local function InitGobMoverModule(parent)
     deleteOutline:SetBackdrop({edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1})
     deleteOutline:SetBackdropBorderColor(0.8, 0.25, 0.25, 0.9)
 
-    local HelpLabel = Manage:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    HelpLabel:SetText("Совет: нажмите «Окна маппера» справа вверху (или ПКМ по разделу «Объекты» в меню), чтобы переключиться на компактные плавающие окошки.")
-    HelpLabel:SetTextColor(0.58, 0.62, 0.68, 1)
-    HelpLabel:SetPoint("TOPLEFT", WorldSection, "BOTTOMLEFT", 4, -8)
-    HelpLabel:SetPoint("RIGHT", Manage, "RIGHT", -8, 0)
-    HelpLabel:SetJustifyH("LEFT")
-    HelpLabel:SetWordWrap(true)
-
-    SetEditMode("object")
+    SetEditMode(editMode)
 
     -- -----------------------------------------------------------------------
     -- Tab: Personal objects (AIO GetMineList -> VirtualList)
     -- -----------------------------------------------------------------------
     local Mine = CreateTabFrame("mine", true)
     local mineShowAllPhases = false
-    local mineRows = {}
 
     local MineTitle = Mine:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     MineTitle:SetText("Личные объекты")
@@ -2341,7 +2641,7 @@ local function InitGobMoverModule(parent)
         onClick = function(row)
             if not row or not row.guid then return end
             if row.entry then
-                SetEntryText(tostring(row.entry))
+                SetEntryText(tostring(row.entry), nil, row.name)
             end
             _G.NobleNextGobMover.RequestTarget(row.guid)
             ShowTab("manage")
@@ -2369,18 +2669,14 @@ local function InitGobMoverModule(parent)
         end,
     })
 
-    _G.NobleNextGobMover.OnMineList = function(rows)
-        mineRows = rows or {}
-        Ui.mineRows = mineRows
+    Ui.renderMine = function(mineRows)
         mineList:SetRows(mineRows)
         MineEmpty:SetText("Объектов в выбранных фазах пока нет.")
         MineEmpty:SetShown(#mineRows == 0)
         MineCount:SetText(string.format("Показано: %d%s", #mineRows,
             mineShowAllPhases and " (все фазы)" or " (текущая фаза)"))
-        if RefreshHistoryView then
-            RefreshHistoryView()
-        end
     end
+    if #Ui.mineRows > 0 then Ui.renderMine(Ui.mineRows) end
 
     ShowTab("manage")
     return f

@@ -13,13 +13,14 @@ local ADDON_PREFIX = Packets and Packets.PREFIX or "NN_GOBGROUP"
 local Ui = {
     buttons = {},
     verbButtons = {},
-    scanCandidates = {},
+    commandButtons = {},
 }
 
 local ActiveGroup = nil
 local CurrentObjectGuid = nil
 local PendingCreate = nil
 local PendingSelectionGuid = nil
+local MAX_BLUEPRINT_OBJECTS = 128
 local UpdateActionAvailability
 local UpdateContextHeader
 
@@ -71,6 +72,25 @@ local VERB_LABELS = {
 }
 
 local Trim = ns.Util.Trim
+
+local VERB_HINTS = {
+    info = "Показать состав группы выбранного объекта. Если он входит в группу, она станет активной.",
+    use = "Введите номер корня или любого объекта группы. Номер объекта в мире также называется GUID.",
+    target = "Сделать корень активной группы целью команд управления объектами.",
+    create = "Создать группу с выбранным объектом в качестве корня. Имя можно оставить пустым.",
+    add = "Присоединить указанный объект к активной группе. Объект останется на месте.",
+    remove = "Отсоединить указанный объект от группы и оставить его в мире.",
+    scan = "Показать в чате список кандидатов в указанном радиусе от корня группы.",
+    addnear = "После подтверждения добавить все объекты из последнего поиска. Список действует минуту.",
+    relocate = "Проверьте карту и координаты. После подтверждения переместится вся активная группа.",
+    dissolve = "После подтверждения распустить активную группу. Все объекты останутся в мире.",
+    delete = "После подтверждения навсегда удалить корень и все объекты активной группы.",
+    cleanup = "Проверить связи на всех картах. Для удаления записей без объектов потребуется подтверждение.",
+    reload = "После подтверждения перечитать группы на всех картах из базы данных.",
+    capture = "Сохранить изменение положения объекта из верхней строки относительно корня его группы.",
+    near = "Найти группы вокруг персонажа. Нажмите строку в списке, чтобы выбрать группу.",
+    list = "Укажите номер карты или оставьте поле пустым для поиска на всех картах.",
+}
 
 local function PositiveGuid(v)
     return ns.Util.SpawnId(type(v) == "string" and Trim(v) or v)
@@ -130,8 +150,47 @@ local function ResolveGroupGuid()
     return ActiveGroup and ActiveGroup.root or nil
 end
 
+local function CancelChatSelection()
+    local request = Ui.chatSelection
+    if not request then return end
+    if request.acknowledged then Ui.expiredChatRoot = request.root end
+    Ui.chatSelection, PendingSelectionGuid = nil, nil
+end
+
 local function ResolveTypedGroupGuid()
     return PositiveGuid(Ui.groupGuidBox and Ui.groupGuidBox:GetText())
+end
+
+-- The inspector may select a member of a different group. Keep its GUID
+-- separate from the confirmed source on the blueprints tab.
+local function DecorSource(fromGroup)
+    local editor = ns.Properties
+    if not editor or type(editor.OpenGroupTools) ~= "function" or not editor.GroupToolsContext
+        or not ns.Access or not ns.Access.Allows(2) then return end
+    local serial, _, busy, groups = editor.GroupToolsContext()
+    if not serial or not groups then return end
+    if busy or PendingSelectionGuid or Ui.blueprintPending then return editor end
+    if not fromGroup then return editor, CurrentObjectGuid end
+    if not ActiveGroup or ActiveGroup.busy or ActiveGroup.dirty then return editor end
+    return editor, ActiveGroup.root
+end
+
+local function RefreshDecorButtons()
+    local editor, guid = DecorSource(false)
+    if Ui.buttons.decor_object then
+        Ui.buttons.decor_object:SetShown(editor ~= nil)
+        Ui.buttons.decor_object:SetEnabled(guid ~= nil)
+    end
+    if Ui.buttons.decor_blueprint then
+        local _, root = DecorSource(true)
+        Ui.buttons.decor_blueprint:SetShown(editor ~= nil)
+        Ui.buttons.decor_blueprint:SetEnabled(root ~= nil)
+    end
+end
+
+local function OpenDecorTools(fromGroup)
+    local editor, guid = DecorSource(fromGroup)
+    if guid then editor.OpenGroupTools("go", tostring(guid)) end
 end
 
 local function RequireActiveGroup(action)
@@ -181,6 +240,11 @@ local function FormatBlueprintCmd(verb, argValues)
 end
 
 local function SendBlueprintCmd(verb, argValues, tag)
+    local writing = verb ~= "info" and verb ~= "list" and verb ~= "status"
+    if writing and Ui.blueprintPending then
+        SetStatus("Дождитесь результата предыдущей операции с шаблоном.", "warning")
+        return false
+    end
     -- Multi-argument handlers tokenize the key separately; a typed display name
     -- containing spaces could otherwise address a different template.
     if verb == "rename" or verb == "set-public" or verb:find("^member ") then
@@ -200,12 +264,29 @@ local function SendBlueprintCmd(verb, argValues, tag)
     if ns.PrintDebug then
         ns.PrintDebug("GobBlueprint -> " .. cmd)
     end
+    if writing and Ui.refreshBlueprintActions then
+        local pending = { verb = verb:gsub(" ", "-"), selected = Ui.selectedBlueprint }
+        Ui.blueprintPending = pending
+        Ui.refreshBlueprintActions()
+        C_Timer.After(30, function()
+            if Ui.blueprintPending ~= pending then return end
+            Ui.blueprintPending = nil
+            if verb == "spawn" then Ui.verifySpawn = true end
+            Ui.refreshBlueprintActions()
+            local reason = verb == "spawn" and "Проверьте группы через «Сервис» -> «Найти рядом»."
+                or "Обновите список и проверьте состав перед повтором."
+            SetStatus("Нет подтверждения. " .. reason, "warning")
+            ns.PrintError("Нет подтверждения. " .. reason)
+        end)
+    end
     SetStatus("Отправка...", "info")
     if ns.EnqueueCommand then
         ns.EnqueueCommand(cmd, { tag = tag or ("gobblueprint:" .. verb) })
     elseif ns.RunGmCommand then
         ns.RunGmCommand(cmd)
     else
+        Ui.blueprintPending = nil
+        if Ui.refreshBlueprintActions then Ui.refreshBlueprintActions() end
         ns.PrintError("Нет API отправки GM-команд.")
         return false
     end
@@ -213,6 +294,10 @@ local function SendBlueprintCmd(verb, argValues, tag)
 end
 
 local function FormatGroupCmd(verb, argValues)
+    -- Older command catalogs require confirm. Preview must never inherit it.
+    if verb == "cleanup" and not (argValues and argValues.confirm == "confirm") then
+        return ".gobject group cleanup"
+    end
     local path = "gobject group " .. verb
     local CD = ns.CommandDefinitions
     if CD and CD.Find and CD.Format then
@@ -261,13 +346,52 @@ end
 
 local MAX_SCAN_RADIUS = 100
 local MAX_NEAR_RADIUS = 1000
+local SCAN_LIFETIME = 60
+
+local function ClearScan(message)
+    Ui.scan = nil
+    if Ui.scanSummary then Ui.scanSummary:SetText(message or "Сначала нажмите «Найти рядом».") end
+    if UpdateActionAvailability then UpdateActionAvailability() end
+end
+
+local function ScanMatches(scan)
+    return scan and scan == Ui.scan and scan.root == ResolveGroupGuid()
+        and scan.radius == tonumber(Trim(Ui.radiusBox:GetText()))
+        and not ActiveGroup.busy
+end
+
+local function ReceiveScan(result)
+    local scan = Ui.scan
+    if result.status == "queued" then return end
+    if not ScanMatches(scan) or scan.count then return ClearScan() end
+    if result.status ~= "ok" then
+        ClearScan("Поиск не выполнен. Повторите поиск.")
+        return SetStatus(result.detail, "error")
+    end
+    -- A count alone from a legacy server cannot identify the confirmed search.
+    local count, guid, radius = result.detail:match("^(%d+):(%d+):([^:]+)$")
+    radius = tonumber(radius)
+    if not radius or not PositiveGuid(guid) then
+        return ClearScan("Поиск не подтверждён. Нажмите «Найти рядом».")
+    end
+    -- A late reply for another search must not consume the current request.
+    if PositiveGuid(guid) ~= scan.root or math.abs(radius - scan.radius) > scan.radius * 0.000001 then return end
+    scan.count = tonumber(count)
+    if scan.count == 0 then return ClearScan("Нет подходящих объектов. Измените радиус.") end
+    Ui.scanSummary:SetText(("Найдено объектов - %d. Сверьте список в чате."):format(scan.count))
+    UpdateActionAvailability()
+    SetStatus("Для добавления подтвердите список в течение минуты после поиска.", "info")
+end
 
 local function SendGroupCmd(verb, argValues, tag)
+    if verb == "info" and Ui.expiredChatRoot and argValues.objectGuid == Ui.expiredChatRoot then
+        Ui.expiredChatRoot = nil
+    end
     local cmd = FormatGroupCmd(verb, argValues)
     if ns.PrintDebug then
         ns.PrintDebug("GobGroup -> " .. cmd)
     end
-    SetStatus("Отправка: " .. cmd, "info")
+    SetStatus((VERB_LABELS[verb] or verb) .. "...", "info")
     if ns.EnqueueCommand then
         -- Fire-and-forget: structured replies arrive via Packets.On(NN_GOBGROUP).
         ns.EnqueueCommand(cmd, { tag = tag or ("gobgroup:" .. verb) })
@@ -302,30 +426,27 @@ UpdateContextHeader = function()
             stateParts[#stateParts + 1] = "сохранена"
         end
         Ui.contextGroupText:SetText(string.format(
-            "|cff7fe39aАКТИВНАЯ ГРУППА|r  |cffffd76aroot %s|r  |  %s  |  Объектов: %s  |  Карта: %s  | Фаза: %s |  %s",
+            "|cff7fe39aГруппа #%s|r  /  Объектов: %s  /  %s  /  %s",
             ActiveGroup.root,
-            GroupDisplayName(ActiveGroup),
-            tostring(ActiveGroup.members or "-"),
-            tostring(ActiveGroup.map or "-"),
-            tostring(ActiveGroup.serverPhaseId or 0),
-            table.concat(stateParts, ", ")
+            tostring(ActiveGroup.members and ActiveGroup.members + 1 or "-"),
+            table.concat(stateParts, ", "),
+            GroupDisplayName(ActiveGroup)
         ))
         if Ui.contextFrame and Ui.contextFrame.SetBackdrop then
             Ui.contextFrame:SetBackdropColor(0.06, 0.16, 0.09, 0.96)
             Ui.contextFrame:SetBackdropBorderColor(0.82, 0.66, 0.18, 0.95)
         end
     else
-        Ui.contextGroupText:SetText("|cffff6b6bГРУППА НЕ ВЫБРАНА|r  |cff9a9a9a- сначала выберите группу|r")
+        Ui.contextGroupText:SetText("Выберите группу рядом или создайте новую на вкладке «Состав».")
         if Ui.contextFrame and Ui.contextFrame.SetBackdrop then
-            Ui.contextFrame:SetBackdropColor(0.16, 0.07, 0.07, 0.96)
-            Ui.contextFrame:SetBackdropBorderColor(0.42, 0.32, 0.32, 0.9)
+            Ui.contextFrame:SetBackdropColor(0.07, 0.09, 0.12, 0.96)
+            Ui.contextFrame:SetBackdropBorderColor(0.4, 0.42, 0.46, 0.9)
         end
     end
 
-    Ui.contextObjectText:SetText(string.format(
-        "Текущий объект / GUID: |cffffffff%s|r",
-        CurrentObjectGuid and tostring(CurrentObjectGuid) or "не выбран"
-    ))
+    local object = CurrentObjectGuid and ("Объект |cffffffff#%s|r"):format(CurrentObjectGuid) or "Объект не выбран"
+    local location = ActiveGroup and ("   Карта %s   Фаза %s"):format(ActiveGroup.map or "-", ActiveGroup.serverPhaseId or "-") or ""
+    Ui.contextObjectText:SetText(object .. location)
 
     if Ui.refreshBlueprintSource then
         Ui.refreshBlueprintSource()
@@ -339,6 +460,7 @@ function Panel.SetActiveGroup(root, metadata)
         return false
     end
 
+    CancelChatSelection()
     metadata = type(metadata) == "table" and metadata or {}
     local previous = ActiveGroup and ActiveGroup.root == root and ActiveGroup or {}
     ActiveGroup = {
@@ -354,6 +476,10 @@ function Panel.SetActiveGroup(root, metadata)
     }
     if metadata.dirty == nil then ActiveGroup.dirty = previous.dirty end
     if metadata.busy == nil then ActiveGroup.busy = previous.busy end
+    if Ui.scan and (not ScanMatches(Ui.scan) or previous.members ~= ActiveGroup.members
+        or previous.map ~= ActiveGroup.map or previous.serverPhaseId ~= ActiveGroup.serverPhaseId) then
+        ClearScan()
+    end
     if Ui.groupGuidBox then
         Ui.groupGuidBox:SetText(tostring(root))
     end
@@ -375,6 +501,7 @@ end
 
 function Panel.ClearActiveGroup()
     ActiveGroup = nil
+    if Ui.scan then ClearScan() end
     if Ui.groupGuidBox then
         Ui.groupGuidBox:SetText("")
     end
@@ -395,6 +522,7 @@ end
 
 function Panel.SetObjectGuid(guid)
     guid = PositiveGuid(guid)
+    if Ui.chatSelection and guid ~= Ui.chatSelection.root then CancelChatSelection() end
     CurrentObjectGuid = guid
     if Ui.objectGuidBox then
         Ui.objectGuidBox:SetText(guid and tostring(guid) or "")
@@ -425,17 +553,6 @@ function Panel.ShowTab(name)
     return false
 end
 
-function Panel.SetScanCandidates(candidates)
-    Ui.scanCandidates = type(candidates) == "table" and candidates or {}
-    if Ui.scanList then
-        Ui.scanList.offset = 0
-        Ui.scanList:SetRows(Ui.scanCandidates)
-    end
-    if Ui.scanEmpty then
-        Ui.scanEmpty:SetShown(#Ui.scanCandidates == 0)
-    end
-end
-
 local function PollStatusUntilIdle(groupGuid, attempt)
     attempt = attempt or 1
     if not groupGuid or attempt > 12 then
@@ -458,7 +575,7 @@ end
 local function RefreshInspector()
     local guid = ResolveObjectGuid()
     if not guid then
-        ns.PrintError("Укажите GUID объекта.")
+        SetStatus("Нажмите «Объекты рядом» или введите номер объекта.", "warning")
         return
     end
     Panel.SetObjectGuid(guid)
@@ -475,14 +592,17 @@ end
 
 UpdateActionAvailability = function()
     local ready = Packets and Packets.IsCapsReady and Packets.IsCapsReady()
-    for verb, btn in pairs(Ui.verbButtons) do
+    local member = PositiveGuid(Ui.memberGuidBox and Ui.memberGuidBox:GetText())
+    for _, btn in ipairs(Ui.commandButtons) do
+        local verb = btn.groupVerb
         local allowed = true
         if ready and Packets.CanVerb then
             allowed = Packets.CanVerb(verb)
         end
         local groupMissing = (GROUP_REQUIRED_VERBS[verb] or ACTIVE_CONTEXT_VERBS[verb]) and not ActiveGroup
-        local memberMissing = verb == "add" and not PositiveGuid(Ui.memberGuidBox and Ui.memberGuidBox:GetText())
-        if allowed and not groupMissing and not memberMissing then
+        local memberMissing = (verb == "add" or verb == "remove") and (not member or member == ResolveGroupGuid())
+        local scanMissing = verb == "addnear" and (not ScanMatches(Ui.scan) or not Ui.scan.count)
+        if allowed and not groupMissing and not memberMissing and not scanMissing then
             btn:Enable()
             btn:SetAlpha(1)
             btn:Show()
@@ -493,9 +613,12 @@ UpdateActionAvailability = function()
             if not allowed then
                 btn.disabledReason = "Сервер не разрешил выполнение этой команды."
             elseif groupMissing then
-                btn.disabledReason = "Сначала сделайте группу активной."
+                btn.disabledReason = "Выберите «Группы рядом» или создайте группу на вкладке «Состав»."
             elseif memberMissing then
-                btn.disabledReason = "Укажите GUID объекта, который нужно добавить."
+                btn.disabledReason = member and "Корень уже входит в группу. Выберите другой объект."
+                    or "Укажите номер объекта или нажмите «Выбранный»."
+            elseif scanMissing then
+                btn.disabledReason = "Нажмите «Найти рядом» и проверьте список объектов в чате."
             end
         end
     end
@@ -509,13 +632,14 @@ local function UpdateInspectorLabels()
     local info = Packets and Packets.State and Packets.State.info
     if not info then
         if Ui.groupLabel then
-            Ui.groupLabel:SetText("Группа: -")
+            Ui.groupLabel:SetText("Номер группы можно узнать по любому её объекту.")
         end
         if Ui.flagsLabel then
-            Ui.flagsLabel:SetText("Изменения / задача: -")
+            Ui.flagsLabel:SetText("")
         end
         if Ui.memberList then
             Ui.memberList:SetRows({})
+            Ui.emptyMembers:Show()
         end
         return
     end
@@ -539,74 +663,51 @@ local function UpdateInspectorLabels()
         PendingSelectionGuid = nil
         SetStatus("Указанный объект не входит в группу.", "warning")
     end
+    RefreshDecorButtons()
 
     local groupText
     if not info.groupRoot or info.groupRoot == 0 then
-        groupText = "Объект не входит в группу"
+        groupText = "Объект вне группы. На вкладке «Состав» можно создать новую группу."
     else
-        groupText = string.format("Root %s  |  members %d  |  %s",
-            info.groupRoot, info.memberCount or 0, info.name ~= "" and info.name or "без имени")
+        groupText = string.format("Корень %s  |  Всего объектов %d  |  %s",
+            info.groupRoot, (info.memberCount or 0) + 1, info.name ~= "" and info.name or "без имени")
     end
     if Ui.groupLabel then
         Ui.groupLabel:SetText(groupText)
     end
-    if Ui.flagsLabel then
+    if Ui.flagsLabel and (not info.groupRoot or info.groupRoot == 0) then
+        Ui.flagsLabel:SetText("")
+    elseif Ui.flagsLabel then
         Ui.flagsLabel:SetText(string.format("Изменения: %s  |  Задача: %s",
             info.dirty and "да" or "нет",
             info.busy and "да" or "нет"))
     end
     local rows = {}
-    if not info.groupRoot or info.groupRoot == 0 then
-        local obj = info.object
-        if obj then
-            rows[#rows + 1] = {
-                id = obj.guid,
-                guid = obj.guid,
-                entry = obj.entry,
-                name = string.format("ВНЕ ГРУППЫ  entry=%d", obj.entry or 0),
-                desc = string.format("map=%d RP phase=%d (%.1f %.1f %.1f)",
-                    obj.map or 0, obj.serverPhaseId or 0, obj.x or 0, obj.y or 0, obj.z or 0),
-                isRoot = false,
-            }
-        end
-    else
-        local obj = info.object
-        if obj and obj.isRoot then
-            rows[#rows + 1] = {
-                id = obj.guid,
-                guid = obj.guid,
-                entry = obj.entry,
-                name = string.format("ROOT  entry=%d", obj.entry or 0),
-                desc = string.format("map=%d RP phase=%d (%.1f %.1f %.1f)",
-                    obj.map or 0, obj.serverPhaseId or 0, obj.x or 0, obj.y or 0, obj.z or 0),
-                isRoot = true,
-            }
-        else
-            rows[#rows + 1] = {
-                id = info.groupRoot,
-                guid = info.groupRoot,
-                entry = 0,
-                name = "ROOT",
-                desc = "канонический root",
-                isRoot = true,
-            }
-        end
-    end
-    for i = 1, #(info.members or {}) do
-        local m = info.members[i]
+    local function AddRow(m, role, isRoot)
         local selected = m.guid == info.objectGuid and "  |cffffd100выбран|r" or ""
         rows[#rows + 1] = {
             id = m.guid,
             guid = m.guid,
             entry = m.entry,
-            name = string.format("MEMBER  entry=%d%s", m.entry or 0, selected),
-            desc = string.format("map=%d RP phase=%d (%.1f %.1f %.1f)",
+            name = string.format("%s%s  /  Шаблон #%d", role, selected, m.entry or 0),
+            desc = string.format("Карта %d  /  Фаза %d  /  (%.1f %.1f %.1f)",
                 m.map or 0, m.serverPhaseId or 0, m.x or 0, m.y or 0, m.z or 0),
-            isRoot = false,
+            isRoot = isRoot,
         }
+    end
+    if not info.groupRoot or info.groupRoot == 0 then
+        if info.object then AddRow(info.object, "Вне группы", false) end
+    elseif info.object and info.object.isRoot then
+        AddRow(info.object, "Корень", true)
+    else
+        rows[1] = { id = info.groupRoot, guid = info.groupRoot, entry = 0, name = "Корень", desc = "Главный объект группы", isRoot = true }
+    end
+    for _, member in ipairs(info.members or {}) do
+        AddRow(member, "Объект", false)
     end
     if Ui.memberList then
         Ui.memberList:SetRows(rows)
+        Ui.emptyMembers:SetShown(#rows == 0)
     end
 end
 
@@ -644,10 +745,10 @@ local function UpdateListRows()
     Ui.groupListMode = "list"
     Ui.groupList:SetRows((list and list.items) or {})
     if Ui.groupListHint then
-        Ui.groupListHint:SetText(string.format(
-            "Все группы%s: %d. Нажмите строку, чтобы сделать группу активной.",
-            list and list.mapFilter and list.mapFilter ~= "all" and (" на map " .. tostring(list.mapFilter)) or "",
-            list and #(list.items or {}) or 0))
+        local count = list and #(list.items or {}) or 0
+        Ui.groupListHint:SetText(count == 0 and "Групп не найдено. Проверьте номер карты или создайте группу на вкладке «Состав»."
+            or string.format("Групп%s: %d. Нажмите строку, чтобы выбрать группу.",
+                list.mapFilter and list.mapFilter ~= "all" and (" на карте " .. tostring(list.mapFilter)) or "", count))
     end
 end
 
@@ -659,50 +760,136 @@ local function UpdateNearRows()
     Ui.groupListMode = "near"
     Ui.groupList:SetRows((near and near.items) or {})
     if Ui.groupListHint then
-        Ui.groupListHint:SetText(string.format(
-            "Рядом на map %s, радиус %.1f: %d. Список отсортирован по расстоянию.",
+        Ui.groupListHint:SetText((not near or #(near.items or {}) == 0) and "Групп рядом нет. Увеличьте радиус или нажмите «Все / карта»."
+            or string.format("Карта %s, радиус %.1f. Групп рядом: %d. Нажмите строку, чтобы выбрать группу.",
             near and near.map or "-",
             near and near.radius or 0,
             near and #(near.items or {}) or 0))
     end
 end
 
+local function RemoveListedRoot(snapshot, root)
+    if not snapshot then return end
+    for i = #snapshot.items, 1, -1 do
+        if snapshot.items[i].root == root then table.remove(snapshot.items, i) end
+    end
+    snapshot.count = #snapshot.items
+end
+
+local function RefreshAfterRemoval(verb, detail)
+    -- Both successful commands return the canonical root. The user may have
+    -- selected another group or edited the filter while waiting for the reply.
+    local root = PositiveGuid(detail)
+    if not root then return SetStatus("Не получен номер группы. Обновите список.", "warning") end
+    local state = Packets.State
+    local active = ResolveGroupGuid() == root
+    local allowed = ns.Access and ns.Access.Allows(2)
+    local selected = CurrentObjectGuid
+    local affected = selected == root
+    if state.info and state.info.groupRoot == root then
+        for _, member in ipairs(state.info.members) do
+            if member.guid == selected then affected = true end
+        end
+        state.info = nil
+        UpdateInspectorLabels()
+    end
+    if state.status and state.status.groupGuid == root then state.status = nil end
+    if PendingSelectionGuid == root then
+        CancelChatSelection()
+        PendingSelectionGuid = nil
+    end
+    if active then Panel.ClearActiveGroup() end
+    if affected and verb == "delete" then
+        Panel.SetObjectGuid(nil)
+    elseif affected and active and allowed and Packets.CanVerb("info") then
+        SendGroupCmd("info", { objectGuid = selected, [1] = selected }, "gobgroup:refresh-info")
+    end
+
+    -- Drop the stale row immediately, even when requerying is no longer allowed.
+    RemoveListedRoot(state.list, root)
+    RemoveListedRoot(state.near, root)
+    if Ui.groupListMode == "near" and state.near then
+        UpdateNearRows()
+        local radius = state.near.radius
+        if allowed and Packets.CanVerb("near") and radius > 0 and radius <= MAX_NEAR_RADIUS then
+            SendGroupCmd("near", { radius = radius, [1] = radius }, "gobgroup:refresh-near")
+        end
+    elseif Ui.groupListMode == "list" or verb == "delete" then
+        UpdateListRows()
+        local map = state.list and state.list.mapFilter or "all"
+        local mapId = tonumber(map)
+        if allowed and Packets.CanVerb("list") and (map == "all" or mapId) then
+            SendGroupCmd("list", { mapId = mapId, [1] = mapId }, "gobgroup:refresh-list")
+        end
+    end
+end
+
 local function Confirm(title, text, onAccept)
+    if StaticPopup_Visible and StaticPopup_Visible("NN_GOBGROUP_CONFIRM") then
+        return ns.PrintError("Завершите предыдущее подтверждение.")
+    end
+    local targeted = title == "delete" or title == "dissolve" or title == "relocate" or title == "addnear"
+    local request = { root = targeted and ResolveGroupGuid() }
+    Ui.confirmation = request
+    local function clear()
+        if Ui.confirmation == request then Ui.confirmation = nil end
+    end
     StaticPopupDialogs["NN_GOBGROUP_CONFIRM"] = {
-        text = text,
+        text = "%s",
         button1 = YES,
         button2 = NO,
         OnAccept = function()
-            if onAccept then
-                onAccept()
+            if Ui.confirmation ~= request then return end
+            clear()
+            if not ns.Access or not ns.Access.Allows(2)
+                or (Ui.verbButtons[title] and Packets and Packets.CanVerb and not Packets.CanVerb(title)) then
+                return ns.PrintError("Нет доступа к действию с группой.")
             end
+            if targeted and (not request.root or request.root ~= ResolveGroupGuid()) then
+                return ns.PrintError("Активная группа изменилась. Проверьте выбор.")
+            end
+            onAccept()
         end,
-        timeout = 0,
+        OnCancel = clear,
+        OnHide = clear,
+        timeout = 30,
         whileDead = true,
         hideOnEscape = true,
         preferredIndex = 3,
     }
-    StaticPopup_Show("NN_GOBGROUP_CONFIRM")
+    StaticPopup_Show("NN_GOBGROUP_CONFIRM", text)
     if title and ns.PrintDebug then
         ns.PrintDebug("Confirm: " .. title)
     end
 end
 
 local function BindVerb(btn, verb)
+    -- One permission can control several entry points, e.g. nearby groups.
+    btn.groupVerb = verb
+    Ui.commandButtons[#Ui.commandButtons + 1] = btn
     Ui.verbButtons[verb] = btn
 end
+
+local verbTones = {
+    create = "create", move = "move", turn = "move", relocate = "move",
+    add = "convert", remove = "convert", addnear = "convert", capture = "convert",
+    recalc = "convert", sync = "convert", delete = "danger", dissolve = "danger",
+    cleanup = "danger", reload = "danger",
+}
 
 local function MakeBtn(parent, text, width, verb, onClick)
     local style = (verb == "delete" or verb == "cleanup" or verb == "dissolve") and "danger"
         or (verb == "create" or verb == "use") and "primary" or nil
     local btn = NNL.Widgets.CreateButton(parent, {text = text, width = width or 90, height = 22, style = style})
     if verb then
+        if ns.SetActionTone then ns.SetActionTone(btn, verbTones[verb] or "info") end
         BindVerb(btn, verb)
         if btn.SetMotionScriptsWhileDisabled then
             btn:SetMotionScriptsWhileDisabled(true)
         end
         NNL.Widgets.SetTooltip(btn, function(self)
             if not self:IsEnabled() then return "Действие недоступно", self.disabledReason or "Проверьте активный контекст." end
+            if VERB_HINTS[verb] then return text, VERB_HINTS[verb] end
         end)
     end
     btn:SetScript("OnClick", onClick)
@@ -713,9 +900,49 @@ function Panel.RequestAvailability()
     SendGroupCmd("capabilities", {}, "gobgroup:caps")
 end
 
+local function InspectGroup(root)
+    SendGroupCmd("info", { objectGuid = root, [1] = root }, "gobgroup:use-info")
+    if not Packets or not Packets.CanVerb or Packets.CanVerb("status") then
+        SendGroupCmd("status", { groupGuid = root, [1] = root }, "gobgroup:use-status")
+    end
+end
+
+local function SelectGroup(root, fromChat)
+    CancelChatSelection()
+    Panel.ClearActiveGroup()
+    Ui.groupGuidBox:SetText(tostring(root))
+    PendingSelectionGuid = root
+    Ui.chatSelection = fromChat and { root = root } or nil
+    Panel.SetObjectGuid(root)
+    SendGroupCmd("use", { groupGuid = root, [1] = root }, "gobgroup:use")
+    if not fromChat then InspectGroup(root) end
+    SetStatus(string.format("Проверяю группу объекта #%s...", root), "warning")
+    if fromChat then
+        local request = Ui.chatSelection
+        C_Timer.After(10, function()
+            if Ui.chatSelection ~= request then return end
+            CancelChatSelection()
+            SetStatus("Группа не подтверждена. Запросите сведения ещё раз.", "warning")
+        end)
+    end
+end
+
+function Panel.OpenForGuid(guid)
+    local root = PositiveGuid(guid)
+    if not root or not ns.Access or not ns.Access.Allows(2) or not ns.ShowModule then return false end
+    if Packets and Packets.CanVerb and (not Packets.CanVerb("use") or not Packets.CanVerb("info")) then return false end
+    -- OnShow must not enqueue the saved group's commands ahead of this click.
+    Ui.openingGroup = true
+    local shown = ns.ShowModule("GobGroup")
+    Ui.openingGroup = nil
+    if shown == false or not Panel.ShowTab("inspect") then return false end
+    SelectGroup(root, true)
+    return true
+end
+
 function Panel.OnShow()
     Panel.RequestAvailability()
-    if not ActiveGroup and NobleNextCharDB then
+    if not Ui.openingGroup and not ActiveGroup and NobleNextCharDB then
         local savedRoot = PositiveGuid(NobleNextCharDB.GobGroupActiveRoot)
         if savedRoot then
             PendingSelectionGuid = savedRoot
@@ -723,7 +950,7 @@ function Panel.OnShow()
                 Ui.groupGuidBox:SetText(tostring(savedRoot))
             end
             Panel.SetObjectGuid(savedRoot)
-            SetStatus(string.format("Проверяю сохранённую группу root %s...", savedRoot), "warning")
+            SetStatus(string.format("Проверяю сохранённую группу #%s...", savedRoot), "warning")
             SendGroupCmd("use", { groupGuid = savedRoot, [1] = savedRoot }, "gobgroup:restore-use")
             SendGroupCmd("info", { objectGuid = savedRoot, [1] = savedRoot }, "gobgroup:restore-info")
             SendGroupCmd("status", { groupGuid = savedRoot, [1] = savedRoot }, "gobgroup:restore-status")
@@ -765,9 +992,13 @@ function Panel.Init(parent)
     end
     Ui.showTab = ShowTab
 
-    local function CreateTabButton(text, tabName, x)
+    local function CreateTabButton(text, tabName)
         local btn = ns.CreateNGTab(f, text, tabName, function() ShowTab(tabName) end)
-        btn:SetPoint("TOPLEFT", f, "TOPLEFT", x, -78)
+        if #TabButtons == 0 then
+            btn:SetPoint("TOPLEFT", f, "TOPLEFT", 10, -78)
+        else
+            btn:SetPoint("LEFT", TabButtons[#TabButtons], "RIGHT", 6, 0)
+        end
         btn.tabName = tabName
         TabButtons[#TabButtons + 1] = btn
         return btn
@@ -796,22 +1027,41 @@ function Panel.Init(parent)
     Ui.contextObjectText = Ui.contextFrame.Subtitle
     Ui.contextObjectText:ClearAllPoints()
     Ui.contextObjectText:SetPoint("TOPLEFT", Ui.contextFrame, "TOPLEFT", 12, -40)
-    Ui.contextObjectText:SetPoint("TOPRIGHT", Ui.contextFrame, "TOPRIGHT", -12, -40)
+    Ui.contextObjectText:SetPoint("TOPRIGHT", Ui.contextFrame, "TOPRIGHT", -278, -40)
     Ui.contextObjectText:SetJustifyH("LEFT")
     Ui.contextObjectText:SetTextColor(0.75, 0.78, 0.8, 1)
+    Ui.buttons.decor_object = MakeBtn(Ui.contextFrame, "Группы декора", 130, nil, function()
+        OpenDecorTools(false)
+    end)
+    NNL.Widgets.SetTooltip(Ui.buttons.decor_object, "Группа текущего объекта", {
+        "Открыть инструменты декора для объекта из инспектора.",
+        "Можно выбрать любой объект группы. Сверьте его номер перед действием.",
+    })
+    local function FindGroups(forBlueprint)
+        Ui.pendingBlueprintPick = forBlueprint
+        ShowTab("service")
+        local radius = tonumber(Trim(Ui.nearRadiusBox:GetText()))
+        if not radius or radius <= 0 or radius > MAX_NEAR_RADIUS then
+            return SetStatus(("Введите радиус больше нуля и не более %d."):format(MAX_NEAR_RADIUS), "warning")
+        end
+        SendGroupCmd("near", { radius = radius, [1] = radius }, forBlueprint and "gobblueprint:pick-near" or "gobgroup:near")
+    end
+    local groupsBtn = MakeBtn(Ui.contextFrame, "Группы рядом", 120, "near", function() FindGroups(false) end)
+    groupsBtn:SetPoint("BOTTOMRIGHT", Ui.contextFrame, "BOTTOMRIGHT", -12, 6)
+    Ui.buttons.decor_object:SetPoint("RIGHT", groupsBtn, "LEFT", -6, 0)
     UpdateContextHeader()
 
-    CreateTabButton("Инспектор", "inspect", 10)
-    CreateTabButton("Состав", "members", 118)
-    CreateTabButton("Трансформ", "xform", 210)
-    CreateTabButton("Сервис", "service", 318)
-    CreateTabButton("Шаблоны", "blueprint", 410)
+    CreateTabButton("Инспектор", "inspect")
+    CreateTabButton("Состав", "members")
+    CreateTabButton("Перемещение", "xform")
+    CreateTabButton("Сервис", "service")
+    CreateTabButton("Шаблоны", "blueprint")
 
     Ui.statusText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     Ui.statusText:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 12, 8)
     Ui.statusText:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 8)
     Ui.statusText:SetJustifyH("LEFT")
-    SetStatus("Готово. Выберите объект или сделайте группу активной.", "info")
+    SetStatus("Выберите объект в списке «Объекты рядом» и нажмите «Показать».", "info")
 
     -----------------------------------------------------------------------
     -- Tab: Inspector
@@ -823,58 +1073,69 @@ function Panel.Init(parent)
     inspSection:SetPoint("TOPRIGHT", inspect, "TOPRIGHT", 0, 0)
     inspSection:SetHeight(122)
 
-    local guidLbl = ns.CreateNGLabel(inspSection, "GUID объекта:")
-    guidLbl:SetPoint("TOPLEFT", inspSection, "TOPLEFT", 12, -28)
-    Ui.objectGuidBox = ns.CreateNGEditBox(inspSection, "GobGroup_ObjectGuid", 110, 22)
-    Ui.objectGuidBox:SetPoint("LEFT", guidLbl, "RIGHT", 8, 0)
+    local function NearbyButton(section, forMember)
+        local btn = MakeBtn(section, "Объекты рядом", 116, nil, function()
+            local search = ns.GobObjectSearch
+            if not search or not search.OpenNearby or not search.OpenNearby() then
+                return SetStatus("Поиск недоступен. Введите номер объекта вручную.", "warning")
+            end
+            SetStatus(forMember and "Выберите объект в списке. Сверьте номер вверху и нажмите «Выбранный»."
+                or "Выберите объект в списке. Сверьте номер вверху и нажмите «Показать».", "info")
+        end)
+        NNL.Widgets.SetTooltip(btn, "Радар объектов", "Выберите строку в списке объектов вашей фазы и закройте радар. Сверьте номер объекта вверху окна.")
+        return btn
+    end
+    local guidLbl = ns.CreateNGLabel(inspSection, "Объект #")
+    guidLbl:SetPoint("TOPLEFT", inspSection, "TOPLEFT", 12, -33)
+    Ui.objectGuidBox = ns.CreateNGEditBox(inspSection, "GobGroup_ObjectGuid", 94, 22)
+    Ui.objectGuidBox:SetPoint("TOPLEFT", inspSection, "TOPLEFT", 86, -28)
     Ui.objectGuidBox:SetNumeric(true)
+    NNL.Widgets.SetTooltip(Ui.objectGuidBox, "Номер объекта", "GUID конкретного объекта в мире. Для выбора из списка нажмите «Объекты рядом».")
     Ui.objectGuidBox:SetScript("OnTextChanged", function(self)
         CurrentObjectGuid = PositiveGuid(self:GetText())
         UpdateContextHeader()
     end)
 
-    local fillLast = MakeBtn(inspSection, "Последний GO", 100, nil, function()
+    local nearby = NearbyButton(inspSection, false)
+    nearby:SetPoint("LEFT", Ui.objectGuidBox, "RIGHT", 6, 0)
+    local fillLast = MakeBtn(inspSection, "Последний", 86, nil, function()
         if PositiveGuid(ns.LastSpawnedGoGuid) then
             Panel.SetObjectGuid(ns.LastSpawnedGoGuid)
         else
-            ns.PrintError("Последний созданный GO не найден.")
+            SetStatus("Последний созданный объект не найден. Нажмите «Объекты рядом».", "warning")
         end
     end)
-    fillLast:SetPoint("LEFT", Ui.objectGuidBox, "RIGHT", 8, 0)
+    fillLast:SetPoint("LEFT", nearby, "RIGHT", 6, 0)
+    NNL.Widgets.SetTooltip(fillLast, "Последний объект", "Подставить номер последнего созданного объекта.")
 
-    local fillMover = MakeBtn(inspSection, "Текущий GO", 90, nil, function()
+    local fillMover = MakeBtn(inspSection, "Из редактора", 96, nil, function()
         local g = TryGobMoverGuid()
         if g then
             Panel.SetObjectGuid(g)
         else
-            ns.PrintError("Текущий GO в GobMover не выбран.")
+            SetStatus("В редакторе нет выбранного объекта. Нажмите «Объекты рядом».", "warning")
         end
     end)
     fillMover:SetPoint("LEFT", fillLast, "RIGHT", 6, 0)
+    NNL.Widgets.SetTooltip(fillMover, "Из редактора", "Подставить номер объекта, выбранного в разделе «Объекты».")
 
     local infoBtn = MakeBtn(inspSection, "Показать", 70, "info", RefreshInspector)
     infoBtn:SetPoint("LEFT", fillMover, "RIGHT", 6, 0)
 
-    local groupGuidLbl = ns.CreateNGLabel(inspSection, "GUID группы:")
-    groupGuidLbl:SetPoint("TOPLEFT", inspSection, "TOPLEFT", 12, -58)
-    Ui.groupGuidBox = ns.CreateNGEditBox(inspSection, "GobGroup_GroupGuid", 110, 22)
-    Ui.groupGuidBox:SetPoint("LEFT", groupGuidLbl, "RIGHT", 8, 0)
+    local groupGuidLbl = ns.CreateNGLabel(inspSection, "Группа #")
+    groupGuidLbl:SetPoint("TOPLEFT", inspSection, "TOPLEFT", 12, -63)
+    Ui.groupGuidBox = ns.CreateNGEditBox(inspSection, "GobGroup_GroupGuid", 94, 22)
+    Ui.groupGuidBox:SetPoint("TOPLEFT", inspSection, "TOPLEFT", 86, -58)
     Ui.groupGuidBox:SetNumeric(true)
+    NNL.Widgets.SetTooltip(Ui.groupGuidBox, "Номер группы", VERB_HINTS.use)
 
     local activateBtn = MakeBtn(inspSection, "Сделать активной", 130, "use", function()
         local root = ResolveTypedGroupGuid()
         if not root then
-            ns.PrintError("Введите root GUID или GUID участника группы.")
+            SetStatus("Введите номер любого объекта группы или нажмите «Группы рядом».", "warning")
             return
         end
-        Panel.ClearActiveGroup()
-        Ui.groupGuidBox:SetText(tostring(root))
-        PendingSelectionGuid = root
-        Panel.SetObjectGuid(root)
-        SendGroupCmd("use", { groupGuid = root, [1] = root }, "gobgroup:use")
-        SendGroupCmd("info", { objectGuid = root, [1] = root }, "gobgroup:use-info")
-        SendGroupCmd("status", { groupGuid = root, [1] = root }, "gobgroup:use-status")
-        SetStatus(string.format("Проверяю группу по GUID %s...", root), "warning")
+        SelectGroup(root)
     end)
     activateBtn:SetPoint("LEFT", Ui.groupGuidBox, "RIGHT", 8, 0)
 
@@ -890,20 +1151,27 @@ function Panel.Init(parent)
 
     Ui.groupLabel = inspSection:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     Ui.groupLabel:SetPoint("TOPLEFT", inspSection, "TOPLEFT", 12, -88)
-    Ui.groupLabel:SetPoint("RIGHT", inspSection, "CENTER", -8, 0)
+    Ui.groupLabel:SetPoint("TOPRIGHT", inspSection, "TOPRIGHT", -12, -88)
+    Ui.groupLabel:SetWordWrap(false)
     Ui.groupLabel:SetJustifyH("LEFT")
-    Ui.groupLabel:SetText("Группа: -")
+    Ui.groupLabel:SetText("Номер группы можно узнать по любому её объекту.")
 
     Ui.flagsLabel = inspSection:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    Ui.flagsLabel:SetPoint("TOPLEFT", inspSection, "TOP", 8, -88)
-    Ui.flagsLabel:SetPoint("TOPRIGHT", inspSection, "TOPRIGHT", -12, -88)
+    Ui.flagsLabel:SetPoint("TOPLEFT", inspSection, "TOPLEFT", 12, -104)
+    Ui.flagsLabel:SetPoint("TOPRIGHT", inspSection, "TOPRIGHT", -12, -104)
     Ui.flagsLabel:SetJustifyH("LEFT")
     Ui.flagsLabel:SetTextColor(0.75, 0.75, 0.75, 1)
-    Ui.flagsLabel:SetText("Изменения / задача: -")
+    Ui.flagsLabel:SetText("")
 
     local memSection = ns.CreateNGSection(inspect, "Состав группы")
     memSection:SetPoint("TOPLEFT", inspSection, "BOTTOMLEFT", 0, -8)
     memSection:SetPoint("BOTTOMRIGHT", inspect, "BOTTOMRIGHT", 0, 0)
+
+    Ui.emptyMembers = memSection:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    Ui.emptyMembers:SetPoint("TOPLEFT", memSection, "TOPLEFT", 12, -36)
+    Ui.emptyMembers:SetPoint("TOPRIGHT", memSection, "TOPRIGHT", -12, -36)
+    Ui.emptyMembers:SetJustifyH("LEFT")
+    Ui.emptyMembers:SetText("Нажмите «Группы рядом» и выберите строку или укажите объект и нажмите «Показать».")
 
     local scroll = NNL.Scroll.CreateFrame(memSection)
     scroll:SetPoint("TOPLEFT", memSection, "TOPLEFT", 8, -28)
@@ -934,7 +1202,8 @@ function Panel.Init(parent)
             fs:SetPoint("LEFT", btn, "LEFT", 6, 0)
             fs:SetPoint("RIGHT", btn, "RIGHT", -6, 0)
             fs:SetJustifyH("LEFT")
-            fs:SetText(string.format("GUID %s  %s  %s", row.guid or row.id or 0, row.name or "", row.desc or ""))
+            fs:SetWordWrap(false)
+            fs:SetText(string.format("#%s  %s  %s", row.guid or row.id or 0, row.name or "", row.desc or ""))
         end,
     })
 
@@ -943,20 +1212,19 @@ function Panel.Init(parent)
     -----------------------------------------------------------------------
     local members = CreateTabFrame("members")
 
-    local createSec = ns.CreateNGSection(members, "Создание и выбор группы", nil, 92)
+    local createSec = ns.CreateNGSection(members, "Группа и шаблон", nil, 78)
     createSec:SetPoint("TOPLEFT", members, "TOPLEFT", 0, 0)
     createSec:SetPoint("TOPRIGHT", members, "TOPRIGHT", 0, 0)
-    createSec:SetHeight(92)
 
     local nameLbl = ns.CreateNGLabel(createSec, "Имя:")
-    nameLbl:SetPoint("TOPLEFT", createSec, "TOPLEFT", 12, -30)
-    Ui.nameBox = ns.CreateNGEditBox(createSec, "GobGroup_Name", 180, 22)
-    Ui.nameBox:SetPoint("LEFT", nameLbl, "RIGHT", 8, 0)
+    nameLbl:SetPoint("TOPLEFT", createSec, "TOPLEFT", 12, -33)
+    Ui.nameBox = ns.CreateNGEditBox(createSec, "GobGroup_Name", 132, 22)
+    Ui.nameBox:SetPoint("TOPLEFT", createSec, "TOPLEFT", 54, -28)
 
     local createBtn = MakeBtn(createSec, "Создать", 80, "create", function()
         local g = ResolveObjectGuid()
         if not g then
-            ns.PrintError("Нужен GUID объекта, который станет root.")
+            SetStatus("Выберите главный объект через «Объекты рядом» или в инспекторе.", "warning")
             return
         end
         local name = Trim(Ui.nameBox:GetText())
@@ -967,52 +1235,54 @@ function Panel.Init(parent)
         end
         if SendGroupCmd("create", args) then
             PendingCreate = { root = g, name = name }
-            SetStatus(string.format("Создание группы с root %s...", g), "warning")
+            SetStatus(string.format("Создаётся группа с корнем #%s...", g), "info")
         end
     end)
     createBtn:SetPoint("LEFT", Ui.nameBox, "RIGHT", 10, 0)
 
-    local targetBtn = MakeBtn(createSec, "Выбрать root в мире", 150, "target", function()
-        local g = RequireActiveGroup("выбрать root в мире")
+    local targetBtn = MakeBtn(createSec, "Выбрать корень", 116, "target", function()
+        local g = RequireActiveGroup("выбрать корень")
         if not g then return end
         SendGroupCmd("target", { groupGuid = g, [1] = g })
     end)
     targetBtn:SetPoint("LEFT", createBtn, "RIGHT", 6, 0)
 
     local hint = createSec:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    hint:SetPoint("TOPLEFT", createSec, "TOPLEFT", 12, -62)
-    hint:SetPoint("TOPRIGHT", createSec, "TOPRIGHT", -12, -62)
+    hint:SetPoint("TOPLEFT", createSec, "TOPLEFT", 12, -57)
+    hint:SetPoint("TOPRIGHT", createSec, "TOPRIGHT", -12, -57)
     hint:SetJustifyH("LEFT")
     hint:SetTextColor(0.65, 0.65, 0.65, 1)
-    hint:SetText("\"Создать\" использует GUID объекта как root. Активную группу задайте в Инспекторе или списке.")
+    hint:SetText("Выбранный объект станет корнем новой группы. Имя можно оставить пустым.")
 
-    local editSec = ns.CreateNGSection(members, "Добавление и удаление объектов", nil, 164)
+    local editSec = ns.CreateNGSection(members, "Один объект", nil, 108)
     editSec:SetPoint("TOPLEFT", createSec, "BOTTOMLEFT", 0, -8)
     editSec:SetPoint("TOPRIGHT", createSec, "BOTTOMRIGHT", 0, -8)
-    editSec:SetHeight(164)
 
-    local memLbl = ns.CreateNGLabel(editSec, "GUID объекта:")
-    memLbl:SetPoint("TOPLEFT", editSec, "TOPLEFT", 12, -30)
-    Ui.memberGuidBox = ns.CreateNGEditBox(editSec, "GobGroup_MemberGuid", 90, 22)
-    Ui.memberGuidBox:SetPoint("LEFT", memLbl, "RIGHT", 8, 0)
+    local memLbl = ns.CreateNGLabel(editSec, "Объект #")
+    memLbl:SetPoint("TOPLEFT", editSec, "TOPLEFT", 12, -33)
+    Ui.memberGuidBox = ns.CreateNGEditBox(editSec, "GobGroup_MemberGuid", 94, 22)
+    Ui.memberGuidBox:SetPoint("TOPLEFT", editSec, "TOPLEFT", 86, -28)
     Ui.memberGuidBox:SetNumeric(true)
 
-    local currentMemberBtn = MakeBtn(editSec, "Текущий GO", 90, nil, function()
+    local nearbyMember = NearbyButton(editSec, true)
+    nearbyMember:SetPoint("LEFT", Ui.memberGuidBox, "RIGHT", 6, 0)
+    local currentMemberBtn = MakeBtn(editSec, "Выбранный", 100, nil, function()
         local guid = ResolveObjectGuid()
         if not guid then
-            ns.PrintError("Текущий GO не выбран.")
+            SetStatus("Нажмите «Объекты рядом» и выберите строку.", "warning")
             return
         end
         Ui.memberGuidBox:SetText(tostring(guid))
         Panel.SetObjectGuid(guid)
         UpdateActionAvailability()
     end)
-    currentMemberBtn:SetPoint("LEFT", Ui.memberGuidBox, "RIGHT", 6, 0)
+    currentMemberBtn:SetPoint("LEFT", nearbyMember, "RIGHT", 6, 0)
+    NNL.Widgets.SetTooltip(currentMemberBtn, "Выбранный объект", "Скопировать номер объекта из верхней строки. Состав группы пока не изменится.")
 
-    local lastMemberBtn = MakeBtn(editSec, "Последний GO", 90, nil, function()
+    local lastMemberBtn = MakeBtn(editSec, "Последний", 90, nil, function()
         local guid = PositiveGuid(ns.LastSpawnedGoGuid)
         if not guid then
-            ns.PrintError("Последний созданный GO не найден.")
+            SetStatus("Последний созданный объект не найден. Нажмите «Объекты рядом».", "warning")
             return
         end
         Ui.memberGuidBox:SetText(tostring(guid))
@@ -1020,58 +1290,63 @@ function Panel.Init(parent)
         UpdateActionAvailability()
     end)
     lastMemberBtn:SetPoint("LEFT", currentMemberBtn, "RIGHT", 6, 0)
+    NNL.Widgets.SetTooltip(lastMemberBtn, "Последний объект", "Подставить номер последнего созданного объекта.")
 
     local addBtn = MakeBtn(editSec, "Добавить", 80, "add", function()
         local group = RequireActiveGroup("добавить объект")
         local member = PositiveGuid(Ui.memberGuidBox:GetText())
         if not group or not member or member == 0 then
-            ns.PrintError("Выберите активную группу и укажите GUID объекта.")
+            ns.PrintError("Выберите группу и укажите номер объекта.")
             return
         end
         SendGroupCmd("add", { groupGuid = group, memberGuid = member, [1] = group, [2] = member })
     end)
-    addBtn:SetPoint("LEFT", lastMemberBtn, "RIGHT", 6, 0)
+    addBtn:SetPoint("TOPLEFT", editSec, "TOPLEFT", 12, -56)
     Ui.addButton = addBtn
 
     local removeBtn = MakeBtn(editSec, "Убрать", 80, "remove", function()
         local group = RequireActiveGroup("убрать объект")
         local member = PositiveGuid(Ui.memberGuidBox:GetText())
         if not group or not member or member == 0 then
-            ns.PrintError("Выберите активную группу и укажите GUID объекта.")
+            ns.PrintError("Выберите группу и укажите номер объекта.")
             return
+        end
+        if member == group then
+            return ns.PrintError("Корень нельзя убрать из группы. «Распустить» на вкладке «Сервис» сохранит все объекты в мире.")
         end
         SendGroupCmd("remove", { groupGuid = group, memberGuid = member, [1] = group, [2] = member })
     end)
     removeBtn:SetPoint("LEFT", addBtn, "RIGHT", 6, 0)
 
-    local saveAsTplBtn = MakeBtn(editSec, "Сохранить как шаблон...", 160, nil, function()
+    local saveAsTplBtn = MakeBtn(createSec, "Сохранить как шаблон...", 166, nil, function()
         Panel.ShowTab("blueprint")
         if Ui.blueprintNameBox then
             Ui.blueprintNameBox:SetFocus()
         end
         SetStatus("Введите имя шаблона и нажмите «Сохранить группу как шаблон».", "info")
     end)
-    saveAsTplBtn:SetPoint("LEFT", removeBtn, "RIGHT", 8, 0)
+    saveAsTplBtn:SetPoint("LEFT", targetBtn, "RIGHT", 6, 0)
+    NNL.Widgets.SetTooltip(saveAsTplBtn, "Открыть шаблоны", "Сохраните до 128 объектов активной группы вместе с корнем на вкладке «Шаблоны».")
     Ui.buttons.blueprint_bridge = saveAsTplBtn
 
     Ui.addPreview = editSec:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    Ui.addPreview:SetPoint("TOPLEFT", editSec, "TOPLEFT", 12, -62)
-    Ui.addPreview:SetPoint("TOPRIGHT", editSec, "TOPRIGHT", -12, -62)
+    Ui.addPreview:SetPoint("TOPLEFT", editSec, "TOPLEFT", 12, -85)
+    Ui.addPreview:SetPoint("TOPRIGHT", editSec, "TOPRIGHT", -12, -85)
+    Ui.addPreview:SetWordWrap(false)
     Ui.addPreview:SetJustifyH("LEFT")
     Ui.addPreview:SetTextColor(0.82, 0.75, 0.5, 1)
 
     local function UpdateAddPreview()
         local member = PositiveGuid(Ui.memberGuidBox:GetText())
         if not ActiveGroup then
-            Ui.addPreview:SetText("|cffb06a6aСначала сделайте группу активной.|r")
+            Ui.addPreview:SetText("Нажмите «Группы рядом» для выбора группы или создайте новую.")
         elseif not member then
-            Ui.addPreview:SetText(string.format(
-                "Добавить GO - в группу %s (%s)",
-                ActiveGroup.root, GroupDisplayName(ActiveGroup)
-            ))
+            Ui.addPreview:SetText("Нажмите «Объекты рядом», выберите строку, затем нажмите «Выбранный» и «Добавить».")
+        elseif member == ActiveGroup.root then
+            Ui.addPreview:SetText("Это корень активной группы. Для изменения состава выберите другой объект.")
         else
             Ui.addPreview:SetText(string.format(
-                "Добавить GO %s в группу %s (%s)",
+                "Объект #%s   /   Группа #%s (%s)",
                 member, ActiveGroup.root, GroupDisplayName(ActiveGroup)
             ))
         end
@@ -1080,34 +1355,50 @@ function Panel.Init(parent)
     Ui.updateAddPreview = UpdateAddPreview
     Ui.memberGuidBox:SetScript("OnTextChanged", UpdateAddPreview)
 
-    local radLbl = ns.CreateNGLabel(editSec, "Радиус:")
-    radLbl:SetPoint("TOPLEFT", editSec, "TOPLEFT", 12, -91)
-    Ui.radiusBox = ns.CreateNGEditBox(editSec, "GobGroup_Radius", 60, 22)
-    Ui.radiusBox:SetPoint("LEFT", radLbl, "RIGHT", 8, 0)
+    local scanSec = ns.CreateNGSection(members, "Несколько объектов вокруг корня", nil, 108)
+    scanSec:SetPoint("TOPLEFT", editSec, "BOTTOMLEFT", 0, -8)
+    scanSec:SetPoint("TOPRIGHT", editSec, "BOTTOMRIGHT", 0, -8)
+    local radLbl = ns.CreateNGLabel(scanSec, "Радиус:")
+    radLbl:SetPoint("TOPLEFT", scanSec, "TOPLEFT", 12, -33)
+    Ui.radiusBox = ns.CreateNGEditBox(scanSec, "GobGroup_Radius", 60, 22)
+    Ui.radiusBox:SetPoint("TOPLEFT", scanSec, "TOPLEFT", 86, -28)
     Ui.radiusBox:SetText("10")
+    Ui.radiusBox:SetScript("OnTextChanged", function() ClearScan() end)
+    members:SetScript("OnHide", function() ClearScan() end)
 
-    local scanBtn = MakeBtn(editSec, "Найти рядом", 105, "scan", function()
+    local scanBtn = MakeBtn(scanSec, "Найти рядом", 105, "scan", function()
         local group = RequireActiveGroup("найти рядом")
         local radius = tonumber(Trim(Ui.radiusBox:GetText()))
         if not group or not radius or radius <= 0 or radius > MAX_SCAN_RADIUS then
             ns.PrintError(string.format("Нужны активная группа и радиус в диапазоне (0, %d].", MAX_SCAN_RADIUS))
             return
         end
-        SendGroupCmd("scan", { groupGuid = group, radius = radius, [1] = group, [2] = radius })
+        if ActiveGroup.busy then return ns.PrintError("Дождитесь завершения операции с группой.") end
+        local scan = { root = group, radius = radius }
+        Ui.scan = scan
+        UpdateActionAvailability()
+        Ui.scanSummary:SetText("Ожидаем список от сервера...")
+        if not SendGroupCmd("scan", { groupGuid = group, radius = radius, [1] = group, [2] = radius }) then
+            return ClearScan("Запрос не отправлен. Повторите поиск.")
+        end
+        C_Timer.After(SCAN_LIFETIME, function()
+            if Ui.scan == scan then ClearScan("Время истекло. Нажмите «Найти рядом» ещё раз.") end
+        end)
     end)
     scanBtn:SetPoint("LEFT", Ui.radiusBox, "RIGHT", 8, 0)
 
-    local addNearBtn = MakeBtn(editSec, "Добавить рядом", 120, "addnear", function()
-        local group = RequireActiveGroup("добавить рядом")
-        local radius = tonumber(Trim(Ui.radiusBox:GetText()))
-        if not group or not radius or radius <= 0 or radius > MAX_SCAN_RADIUS then
-            ns.PrintError(string.format("Нужны активная группа и радиус в диапазоне (0, %d].", MAX_SCAN_RADIUS))
-            return
+    local addNearBtn = MakeBtn(scanSec, "Добавить рядом", 120, "addnear", function()
+        local scan = Ui.scan
+        if not ScanMatches(scan) or not scan.count then
+            return ns.PrintError("Нажмите «Найти рядом» и проверьте список объектов в чате.")
         end
         Confirm("addnear",
-            string.format("Добавить все GO в радиусе %.1f к группе %s?\nКоманда: .gobject group addnear %s %.1f confirm",
-                radius, group, group, radius),
+            ("Добавить в группу %s объекты из списка в чате?\nКоличество - %d, радиус от корня - %s.\nДля повторного добавления потребуется новый поиск."):format(
+                scan.root, scan.count, tostring(scan.radius)),
             function()
+                if not ScanMatches(scan) then return ns.PrintError("Список устарел. Повторите поиск.") end
+                local group, radius = scan.root, scan.radius
+                ClearScan("Для следующего добавления повторите поиск.")
                 SendGroupCmd("addnear", {
                     groupGuid = group, radius = radius, confirm = "confirm",
                     [1] = group, [2] = radius, [3] = "confirm",
@@ -1116,7 +1407,7 @@ function Panel.Init(parent)
     end)
     addNearBtn:SetPoint("LEFT", scanBtn, "RIGHT", 6, 0)
 
-    local captureBtn = MakeBtn(editSec, "Сохранить позицию", 150, "capture", function()
+    local captureBtn = MakeBtn(editSec, "Сохранить позицию выбранного", 228, "capture", function()
         local group = RequireActiveGroup("сохранить позицию")
         local g = ResolveObjectGuid()
         if not group or not g then
@@ -1125,19 +1416,19 @@ function Panel.Init(parent)
         end
         SendGroupCmd("capture", { guid = g, [1] = g })
     end)
-    captureBtn:SetPoint("TOPLEFT", editSec, "TOPLEFT", 12, -125)
-
-    local scanSec = ns.CreateNGSection(members, "Как добавлять объекты", nil, 76)
-    scanSec:SetPoint("TOPLEFT", editSec, "BOTTOMLEFT", 0, -8)
-    scanSec:SetPoint("TOPRIGHT", editSec, "BOTTOMRIGHT", 0, -8)
-    scanSec:SetHeight(76)
+    captureBtn:SetPoint("LEFT", removeBtn, "RIGHT", 6, 0)
+    Ui.scanSummary = scanSec:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    Ui.scanSummary:SetPoint("TOPLEFT", scanSec, "TOPLEFT", 12, -58)
+    Ui.scanSummary:SetPoint("TOPRIGHT", scanSec, "TOPRIGHT", -12, -58)
+    Ui.scanSummary:SetJustifyH("LEFT")
+    Ui.scanSummary:SetText("Задайте радиус поиска и нажмите «Найти рядом».")
 
     local scanHelp = scanSec:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    scanHelp:SetPoint("TOPLEFT", scanSec, "TOPLEFT", 12, -28)
-    scanHelp:SetPoint("TOPRIGHT", scanSec, "TOPRIGHT", -12, -28)
+    scanHelp:SetPoint("TOPLEFT", scanSec, "TOPLEFT", 12, -78)
+    scanHelp:SetPoint("TOPRIGHT", scanSec, "TOPRIGHT", -12, -78)
     scanHelp:SetJustifyH("LEFT")
     scanHelp:SetTextColor(0.7, 0.72, 0.75, 1)
-    scanHelp:SetText("Один GO: выберите его в чате [Sel] -> \"Текущий GO\" -> \"Добавить\".  Несколько: \"Найти рядом\" показывает dry-run в чате, \"Добавить рядом\" выполняет пакетное добавление с подтверждением.")
+    scanHelp:SetText("Сверьте список в чате и подтвердите «Добавить рядом» в течение минуты после поиска.")
     UpdateAddPreview()
 
     -----------------------------------------------------------------------
@@ -1230,7 +1521,7 @@ function Panel.Init(parent)
         local z = tonumber(Trim(Ui.zBox:GetText()))
         local o = tonumber(Trim(Ui.oBox:GetText()))
         if not g or not mapId or not x or not y or not z or not o then
-            ns.PrintError("Перенос: активная группа, map, X, Y, Z и O обязательны.")
+            ns.PrintError("Выберите группу и укажите номер карты, X, Y, Z и направление O.")
             return
         end
         Confirm("relocate",
@@ -1261,26 +1552,19 @@ function Panel.Init(parent)
     listSec:SetPoint("TOPLEFT", service, "TOPLEFT", 0, 0)
     listSec:SetPoint("BOTTOMRIGHT", service, "BOTTOMRIGHT", 0, 128)
 
-    local nearRadiusLbl = ns.CreateNGLabel(listSec, "Рядом:")
-    nearRadiusLbl:SetPoint("TOPLEFT", listSec, "TOPLEFT", 12, -28)
+    local nearRadiusLbl = ns.CreateNGLabel(listSec, "Радиус:")
+    nearRadiusLbl:SetPoint("TOPLEFT", listSec, "TOPLEFT", 12, -33)
     Ui.nearRadiusBox = ns.CreateNGEditBox(listSec, "GobGroup_NearRadius", 52, 22)
-    Ui.nearRadiusBox:SetPoint("LEFT", nearRadiusLbl, "RIGHT", 6, 0)
+    Ui.nearRadiusBox:SetPoint("TOPLEFT", listSec, "TOPLEFT", 74, -28)
     Ui.nearRadiusBox:SetText("50")
 
-    local nearBtn = MakeBtn(listSec, "Найти рядом", 100, "near", function()
-        local radius = tonumber(Trim(Ui.nearRadiusBox:GetText()))
-        if not radius or radius <= 0 or radius > MAX_NEAR_RADIUS then
-            ns.PrintError(string.format("Радиус поиска групп должен быть в диапазоне (0, %d].", MAX_NEAR_RADIUS))
-            return
-        end
-        SendGroupCmd("near", { radius = radius, [1] = radius }, "gobgroup:near")
-    end)
+    local nearBtn = MakeBtn(listSec, "Найти рядом", 100, "near", function() FindGroups(Ui.pendingBlueprintPick) end)
     nearBtn:SetPoint("LEFT", Ui.nearRadiusBox, "RIGHT", 6, 0)
 
     local mapFilterLbl = ns.CreateNGLabel(listSec, "Карта:")
     mapFilterLbl:SetPoint("LEFT", nearBtn, "RIGHT", 12, 0)
     Ui.listMapBox = ns.CreateNGEditBox(listSec, "GobGroup_ListMap", 52, 22)
-    Ui.listMapBox:SetPoint("LEFT", mapFilterLbl, "RIGHT", 6, 0)
+    Ui.listMapBox:SetPoint("TOPLEFT", listSec, "TOPLEFT", 300, -28)
     Ui.listMapBox:SetNumeric(true)
 
     local listBtn = MakeBtn(listSec, "Все / карта", 95, "list", function()
@@ -1298,11 +1582,6 @@ function Panel.Init(parent)
     end)
     listBtn:SetPoint("LEFT", Ui.listMapBox, "RIGHT", 6, 0)
 
-    local reloadBtn = MakeBtn(listSec, "Обновить кеш", 110, "reload", function()
-        SendGroupCmd("reload", {})
-    end)
-    reloadBtn:SetPoint("LEFT", listBtn, "RIGHT", 6, 0)
-
     local toTplBtn = MakeBtn(listSec, "В шаблон...", 100, nil, function()
         if not RequireActiveGroup("сохранить как шаблон") then
             return
@@ -1317,7 +1596,7 @@ function Panel.Init(parent)
         end
         SetStatus("Активная группа - источник. Введите имя и сохраните / перезапишите шаблон.", "info")
     end)
-    toTplBtn:SetPoint("LEFT", reloadBtn, "RIGHT", 6, 0)
+    toTplBtn:SetPoint("LEFT", listBtn, "RIGHT", 6, 0)
     Ui.buttons.service_to_blueprint = toTplBtn
 
     Ui.groupListHint = listSec:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -1325,7 +1604,7 @@ function Panel.Init(parent)
     Ui.groupListHint:SetPoint("TOPRIGHT", listSec, "TOPRIGHT", -12, -55)
     Ui.groupListHint:SetJustifyH("LEFT")
     Ui.groupListHint:SetTextColor(0.7, 0.72, 0.75, 1)
-    Ui.groupListHint:SetText("Клик по группе = активный источник. «В шаблон...» - снимок на вкладке Шаблоны.")
+    Ui.groupListHint:SetText("Нажмите «Найти рядом» или «Все / карта», затем выберите строку в списке.")
 
     local listScroll = NNL.Scroll.CreateFrame(listSec)
     listScroll:SetPoint("TOPLEFT", listSec, "TOPLEFT", 8, -76)
@@ -1356,12 +1635,12 @@ function Panel.Init(parent)
                     Ui.pendingBlueprintPick = nil
                     Panel.ShowTab("blueprint")
                     SetStatus(string.format(
-                        "Источник: root %s. Введите имя и нажмите «Сохранить группу как шаблон» / «Перезаписать».",
+                        "Группа #%s выбрана. Введите имя шаблона или выберите существующий для замены.",
                         row.root
                     ), "info")
                 else
                     Panel.ShowTab("inspect")
-                    SetStatus(string.format("Группа root %s сделана активной.", row.root), "info")
+                    SetStatus(string.format("Выбрана группа #%s.", row.root), "info")
                 end
             end
         end,
@@ -1381,13 +1660,13 @@ function Panel.Init(parent)
                     0.92)
             end
             if row.distance then
-                fs:SetText(string.format("root %s  %s  | %.1f ярд  | RP phase=%d  | members=%d  | (%.1f %.1f %.1f)",
+                fs:SetText(string.format("Корень %s  %s  | %.1f ярд  | Фаза %d  | Всего %d  | (%.1f %.1f %.1f)",
                     row.root or 0, row.name ~= "" and row.name or "без имени",
-                    row.distance or 0, row.serverPhaseId or 0, row.members or 0, row.x or 0, row.y or 0, row.z or 0))
+                    row.distance or 0, row.serverPhaseId or 0, (row.members or 0) + 1, row.x or 0, row.y or 0, row.z or 0))
             else
-                fs:SetText(string.format("root %s  %s  | members=%d  | map=%d | RP phase=%d",
+                fs:SetText(string.format("Корень %s  %s  | Всего %d  | Карта %d | Фаза %d",
                     row.root or 0, row.name ~= "" and row.name or "без имени",
-                    row.members or 0, row.map or 0, row.serverPhaseId or 0))
+                    (row.members or 0) + 1, row.map or 0, row.serverPhaseId or 0))
             end
         end,
     })
@@ -1400,19 +1679,23 @@ function Panel.Init(parent)
         local g = RequireActiveGroup("распустить группу")
         if not g then return end
         Confirm("dissolve",
-            string.format("Распустить группу %s?\nУдалится только metadata, GO останутся.", g),
+            string.format("Распустить группу %s?\nУдалятся связи между объектами. Все объекты останутся в мире.", g),
             function()
                 SendGroupCmd("dissolve", { groupGuid = g, [1] = g })
             end)
     end)
     dissolveBtn:SetPoint("TOPLEFT", danger, "TOPLEFT", 12, -32)
 
-    local cleanupBtn = MakeBtn(danger, "Очистить метаданные", 160, "cleanup", function()
-        Confirm("cleanup",
-            "Удалить orphan group metadata по всему миру?\nGO не удаляются. Команда: .gobject group cleanup confirm",
-            function()
-                SendGroupCmd("cleanup", { confirm = "confirm", [1] = "confirm" })
-            end)
+    local cleanupBtn = MakeBtn(danger, "Проверить связи", 160, "cleanup", function()
+        if Ui.cleanupCheck then return end
+        local check = {}
+        Ui.cleanupCheck = check
+        SendGroupCmd("cleanup", {})
+        C_Timer.After(30, function()
+            if Ui.cleanupCheck ~= check then return end
+            Ui.cleanupCheck = nil
+            SetStatus("Нет отчёта о связях. Очистка не запрошена.", "warning")
+        end)
     end)
     cleanupBtn:SetPoint("LEFT", dissolveBtn, "RIGHT", 8, 0)
 
@@ -1420,7 +1703,7 @@ function Panel.Init(parent)
         local g = RequireActiveGroup("удалить всю группу")
         if not g then return end
         Confirm("delete",
-            string.format("|cffff4444ПОЛНОЕ УДАЛЕНИЕ|r группы %s.\nБудут удалены root и ВСЕ members из runtime и БД.\n\nКоманда: .gobject group delete %s full-force\n\nЭто необратимо. Продолжить?", g, g),
+            string.format("Удалить из мира группу %s вместе с корнем и всеми объектами?\nЭто необратимо. Чтобы оставить объекты в мире, выберите «Распустить».", g),
             function()
                 SendGroupCmd("delete", {
                     groupGuid = g, fullForce = "full-force",
@@ -1430,12 +1713,18 @@ function Panel.Init(parent)
     end)
     deleteBtn:SetPoint("LEFT", cleanupBtn, "RIGHT", 8, 0)
 
+    local reloadBtn = MakeBtn(danger, "Обновить кеш", 108, "reload", function()
+        Confirm("reload", "Перечитать группы на всех картах из базы данных?\nДля обычного обновления списка выберите «Все / карта».",
+            function() SendGroupCmd("reload", {}) end)
+    end)
+    reloadBtn:SetPoint("LEFT", deleteBtn, "RIGHT", 8, 0)
+
     local dangerHint = danger:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     dangerHint:SetPoint("TOPLEFT", danger, "TOPLEFT", 12, -70)
     dangerHint:SetPoint("TOPRIGHT", danger, "TOPRIGHT", -12, -70)
     dangerHint:SetJustifyH("LEFT")
     dangerHint:SetTextColor(1, 0.5, 0.4, 1)
-    dangerHint:SetText("\"Распустить\" сохраняет GO. \"Удалить всю группу\" необратимо удаляет root и все объекты.")
+    dangerHint:SetText("«Распустить» оставит объекты в мире. Проверка связей охватывает все карты. Очистка требует отдельного подтверждения.")
 
     -----------------------------------------------------------------------
     -- Tab: Шаблоны (Blueprint library - snapshot of active GobGroup)
@@ -1457,35 +1746,33 @@ function Panel.Init(parent)
     Ui.blueprintHint:SetPoint("TOPRIGHT", srcSec, "TOPRIGHT", -12, -48)
     Ui.blueprintHint:SetJustifyH("LEFT")
     Ui.blueprintHint:SetTextColor(0.7, 0.72, 0.75, 1)
-    Ui.blueprintHint:SetText("Шаблон = снимок активной группы. Другую группу: «Выбрать группу...» -> клик в списке -> вернуться и сохранить.")
+    Ui.blueprintHint:SetText("До 128 физических объектов вместе с корнем. Виртуальный центр места не занимает.")
 
     local pickGroupBtn = MakeBtn(srcSec, "Выбрать группу...", 140, "list", function()
         Ui.pendingBlueprintPick = true
         Panel.ShowTab("service")
-        SetStatus("Выберите группу в списке (Найти рядом / Все) - вернёмся на «Шаблоны» автоматически.", "info")
+        SetStatus("Выберите строку в списке групп. Вкладка «Шаблоны» откроется автоматически.", "info")
     end)
     pickGroupBtn:SetPoint("TOPLEFT", srcSec, "TOPLEFT", 12, -66)
     Ui.buttons.blueprint_pick_group = pickGroupBtn
 
-    local pickNearBtn = MakeBtn(srcSec, "Найти рядом", 110, "near", function()
-        Ui.pendingBlueprintPick = true
-        Panel.ShowTab("service")
-        local radius = tonumber(Trim(Ui.nearRadiusBox and Ui.nearRadiusBox:GetText() or "")) or 50
-        if radius <= 0 or radius > MAX_NEAR_RADIUS then
-            radius = 50
-        end
-        SendGroupCmd("near", { radius = radius, [1] = radius }, "gobblueprint:pick-near")
-        SetStatus(string.format("Ищем группы в радиусе %d... Клик по строке -> источник снимка.", radius), "info")
-    end)
+    local pickNearBtn = MakeBtn(srcSec, "Найти рядом", 110, "near", function() FindGroups(true) end)
     pickNearBtn:SetPoint("LEFT", pickGroupBtn, "RIGHT", 8, 0)
     Ui.buttons.blueprint_pick_near = pickNearBtn
 
+    Ui.buttons.decor_blueprint = MakeBtn(srcSec, "Шаблон декора", 130, nil, function()
+        OpenDecorTools(true)
+    end)
+    Ui.buttons.decor_blueprint:SetPoint("LEFT", pickNearBtn, "RIGHT", 8, 0)
+    NNL.Widgets.SetTooltip(Ui.buttons.decor_blueprint, "Группы и шаблоны декора", {
+        "Открыть инструменты для активной группы объектов после сохранения изменений.",
+        "Для вложенных связей и цветов используйте шаблон декора с ключом D.",
+        "Список шаблонов декора и проверка запаса доступны через /nngroup.",
+    })
+
     local function ActiveGroupGoCount()
-        if not ActiveGroup then
-            return 0
-        end
-        local members = tonumber(ActiveGroup.members) or 0
-        return members + 1 -- root + members
+        local members = ActiveGroup and tonumber(ActiveGroup.members)
+        return members and members + 1
     end
 
     Ui.refreshBlueprintSource = function()
@@ -1495,27 +1782,34 @@ function Panel.Init(parent)
         if ActiveGroup and ActiveGroup.root then
             local n = ActiveGroupGoCount()
             Ui.blueprintSourceText:SetText(string.format(
-                "|cff7fe39aИсточник:|r root %s «%s» - |cffffd76a%d GO|r",
-                ActiveGroup.root, GroupDisplayName(ActiveGroup), n
+                "|cff7fe39aИсточник|r  %s «%s»  |  %s",
+                ActiveGroup.root, GroupDisplayName(ActiveGroup),
+                not n and "Проверьте состав в инспекторе" or n > MAX_BLUEPRINT_OBJECTS and
+                    ("|cffff6b6b%d / 128 - превышен лимит|r"):format(n) or ("%d / 128"):format(n)
             ))
         else
-            Ui.blueprintSourceText:SetText("|cffff6b6bИсточник: нет активной группы|r - захват недоступен")
+            Ui.blueprintSourceText:SetText("Чтобы сохранить новый шаблон, выберите группу.")
         end
         if Ui.refreshBlueprintActions then
             Ui.refreshBlueprintActions()
         end
     end
 
-    local saveSec = ns.CreateNGSection(blueprint, "Создать / перезаписать шаблон", nil, 78)
+    local saveSec = ns.CreateNGSection(blueprint, "Создать / перезаписать шаблон", nil, 54)
     saveSec:SetPoint("TOPLEFT", srcSec, "BOTTOMLEFT", 0, -8)
     saveSec:SetPoint("TOPRIGHT", srcSec, "BOTTOMRIGHT", 0, -8)
-    saveSec:SetHeight(78)
+    saveSec:SetHeight(54)
 
-    local bpNameLbl = ns.CreateNGLabel(saveSec, "Имя шаблона:")
+    local bpNameLbl = ns.CreateNGLabel(saveSec, "Имя:")
     bpNameLbl:SetPoint("TOPLEFT", saveSec, "TOPLEFT", 12, -30)
-    Ui.blueprintNameBox = ns.CreateNGEditBox(saveSec, "GobGroup_BlueprintName", 160, 22)
+    Ui.blueprintNameBox = ns.CreateNGEditBox(saveSec, "GobGroup_BlueprintName", 132, 22)
     Ui.blueprintNameBox:SetPoint("LEFT", bpNameLbl, "RIGHT", 8, 0)
-    Ui.blueprintNameBox:SetScript("OnTextChanged", function()
+    Ui.blueprintNameBox:SetScript("OnTextChanged", function(_, userInput)
+        if userInput and Ui.selectedBlueprint then
+            Ui.selectedBlueprint, Ui.blueprintInfo = nil, nil
+            if Ui.blueprintManagerDlg then Ui.blueprintManagerDlg:Hide() end
+            Ui.blueprintInfoText:SetText("Новое имя. Выберите строку для замены.")
+        end
         if Ui.refreshBlueprintActions then
             Ui.refreshBlueprintActions()
         end
@@ -1566,19 +1860,10 @@ function Panel.Init(parent)
     end
 
     local function FormatBlueprintMemberLabel(m)
-        local entry = tonumber(m.entry) or 0
-        local id = tonumber(m.id) or 0
-        local partId = tonumber(m.partId) or 0
-        if entry == 0 then
-            if m.isRoot then
-                return string.format("[CENTER]  id=%d", id)
-            end
-            return string.format("[ROOT]  id=%d", id)
-        end
-        if m.isRoot then
-            return string.format("[ROOT]  entry=%d  id=%d", entry, id)
-        end
-        return string.format("entry=%d  id=%d  part=%d", entry, id, partId)
+        if m.entry == 0 then return "Виртуальный центр * при установке объект не создаётся" end
+        local size = not m.size and "не указан" or m.size == -1 and "по модели" or ("%.4g"):format(m.size)
+        return ("%s #%d   *   модель %d   *   размер %s   *   часть %d"):format(
+            m.isRoot and "Корень" or "Объект", m.id, m.entry, size, m.partId)
     end
 
     -----------------------------------------------------------------------
@@ -1586,6 +1871,8 @@ function Panel.Init(parent)
     -----------------------------------------------------------------------
     local function styleBlueprintDialog(f)
         f:SetFrameStrata("DIALOG")
+        f:SetToplevel(true)
+        f:SetClampedToScreen(true)
         f:EnableMouse(true)
         f:SetMovable(true)
         f:RegisterForDrag("LeftButton")
@@ -1608,11 +1895,12 @@ function Panel.Init(parent)
         if not dlg or not dlg.memberList then
             return
         end
+        dlg.selectedMember = nil
         dlg.memberList:SetRows((info and info.entries) or {})
         if dlg.title then
             local key = (info and info.key) or (Ui.selectedBlueprint and Ui.selectedBlueprint.key) or "?"
             local name = (info and info.name) or (Ui.selectedBlueprint and Ui.selectedBlueprint.name) or ""
-            dlg.title:SetText(string.format("Состав: %s «%s»", key, name))
+            dlg.title:SetText(("«%s» * %s"):format(name, key))
         end
         if dlg.publicDD and info then
             dlg.publicValue = info.isPublic and "1" or "0"
@@ -1626,7 +1914,7 @@ function Panel.Init(parent)
         end
 
         local f = CreateFrame("Frame", "NobleNextGobBlueprintManager", UIParent, "BackdropTemplate")
-        f:SetSize(520, 440)
+        f:SetSize(558, 456)
         f:SetPoint("CENTER", 0, 30)
         styleBlueprintDialog(f)
         f:Hide()
@@ -1636,6 +1924,8 @@ function Panel.Init(parent)
 
         f.title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
         f.title:SetPoint("TOPLEFT", 14, -12)
+        f.title:SetPoint("TOPRIGHT", -44, -12)
+        f.title:SetWordWrap(false)
         f.title:SetTextColor(1, 0.82, 0)
         f.title:SetText("Состав шаблона")
 
@@ -1693,7 +1983,8 @@ function Panel.Init(parent)
             scrollFrame = scroll,
             onClick = function(row)
                 f.selectedMember = row
-                SetStatus(string.format("Member id=%d выбран.", tonumber(row and row.id) or 0), "info")
+                SetStatus(FormatBlueprintMemberLabel(row), "info")
+                Ui.refreshBlueprintActions()
             end,
             renderRow = function(btn, row)
                 local fs = btn.fs or btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -1711,15 +2002,15 @@ function Panel.Init(parent)
             btn:SetPoint("TOPLEFT", f, "TOPLEFT", x, y)
         end
 
-        local addGoBtn = MakeBtn(f, "Добавить GO", 110, nil, function()
+        local addGoBtn = MakeBtn(f, "Добавить объект", 112, nil, function()
             local key = SelectedBlueprintName()
-            local anchor = RequireActiveGroup("добавить GO в шаблон")
+            local anchor = RequireActiveGroup("добавить объект в шаблон")
             local guid = ResolveObjectGuid()
             if not key or not anchor then
                 return
             end
             if not guid then
-                ns.PrintError("Нет текущего GO (guid).")
+                ns.PrintError("Выберите объект в инспекторе.")
                 return
             end
             SendBlueprintCmd("member add", {
@@ -1741,33 +2032,40 @@ function Panel.Init(parent)
         place(addGrpBtn, 132)
 
         local rmObjBtn = MakeBtn(f, "Убрать объект", 120, nil, function()
-            local key = SelectedBlueprintName()
-            local m = f.selectedMember
-            if not key or not m or not m.id then
-                ns.PrintError("Выберите member в списке.")
-                return
+            local key, m = SelectedBlueprintName(), f.selectedMember
+            if not key or not m or m.entry == 0 then return ns.PrintError("Выберите физический объект.") end
+            local message = m.isRoot and ("Исключить корневой объект #%d из шаблона? На его месте останется виртуальный центр. При следующей установке этот объект не появится."):format(m.id)
+                or ("Убрать объект #%d из шаблона?"):format(m.id)
+            if Ui.blueprintInfo.members == 1 then
+                message = message .. "\nШаблон останется без объектов. Разместить его будет нельзя."
             end
-            SendBlueprintCmd("member remove", {
-                [1] = "object", [2] = key, [3] = m.id,
-            }, "gobblueprint:member-remove")
+            Confirm("member-remove", message .. "\nОбъекты в мире останутся на месте.", function()
+                if f.selectedMember ~= m then return ns.PrintError("Состав изменился. Выберите объект ещё раз.") end
+                SendBlueprintCmd("member remove", { "object", key, m.id }, "gobblueprint:member-remove")
+            end)
         end)
         place(rmObjBtn, 270)
 
         local rmGrpBtn = MakeBtn(f, "Убрать группу", 120, nil, function()
             local key = SelectedBlueprintName()
             local m = f.selectedMember
-            if not key or not m then
-                ns.PrintError("Выберите member/part в списке.")
-                return
+            if not key or not m then return ns.PrintError("Выберите объект из добавленной группы.") end
+            local grouped = false
+            for _, part in ipairs(Ui.blueprintInfo.parts) do
+                if part.id == m.partId and part.type == "group" then grouped = true end
             end
-            local partId = tonumber(m.partId) or 0
-            if partId <= 0 then
-                ns.PrintError("У выбранной строки нет part id.")
-                return
+            if not grouped then return ns.PrintError("Можно убрать только группу, добавленную целиком.") end
+            local count = 0
+            for _, row in ipairs(Ui.blueprintInfo.entries) do
+                if row.partId == m.partId then
+                    if row.isRoot then return ns.PrintError("В этой группе центр шаблона. Выберите корень в другой части.") end
+                    count = count + 1
+                end
             end
-            SendBlueprintCmd("member remove", {
-                [1] = "group", [2] = key, [3] = partId,
-            }, "gobblueprint:member-remove")
+            Confirm("member-group-remove", ("Убрать из шаблона всю добавленную группу? Объектов - %d. Мир не изменится."):format(count), function()
+                if f.selectedMember ~= m then return ns.PrintError("Состав изменился. Выберите объект ещё раз.") end
+                SendBlueprintCmd("member remove", { "group", key, m.partId }, "gobblueprint:member-remove")
+            end)
         end)
         place(rmGrpBtn, 398)
 
@@ -1781,12 +2079,9 @@ function Panel.Init(parent)
             local key = SelectedBlueprintName()
             local m = f.selectedMember
             local entry = tonumber(Trim(f.entryBox:GetText()))
-            if not key or not m or not m.id then
-                ns.PrintError("Выберите member и укажите entry.")
-                return
-            end
-            if not entry or entry < 0 then
-                ns.PrintError("Некорректный entry.")
+            if not key or not m or m.entry == 0 then return ns.PrintError("Выберите физический объект.") end
+            if not entry or entry < 1 or entry > 4294967295 or entry % 1 ~= 0 then
+                ns.PrintError("Укажите положительный целый номер модели.")
                 return
             end
             SendBlueprintCmd("member replace", {
@@ -1795,46 +2090,69 @@ function Panel.Init(parent)
         end)
         replaceBtn:SetPoint("LEFT", f.entryBox, "RIGHT", 8, 0)
 
-        local setRootBtn = MakeBtn(f, "Сделать root", 110, nil, function()
-            local key = SelectedBlueprintName()
-            local m = f.selectedMember
-            if not key or not m or not m.id then
-                ns.PrintError("Выберите member.")
-                return
-            end
-            SendBlueprintCmd("member setroot", {
-                [1] = key, [2] = m.id,
-            }, "gobblueprint:member-setroot")
+        local setRootBtn = MakeBtn(f, "Сделать корнем", 132, nil, function()
+            local key, m = SelectedBlueprintName(), f.selectedMember
+            if not key or not m or m.entry == 0 or m.isRoot then return ns.PrintError("Выберите другой физический объект.") end
+            Confirm("member-setroot", ("Назначить объект #%d корнем? При установке он окажется в точке размещения."):format(m.id), function()
+                if f.selectedMember ~= m then return ns.PrintError("Состав изменился. Выберите объект ещё раз.") end
+                SendBlueprintCmd("member setroot", { key, m.id }, "gobblueprint:member-setroot")
+            end)
         end)
         setRootBtn:SetPoint("LEFT", replaceBtn, "RIGHT", 8, 0)
 
         y = -332
-        local setCenterBtn = MakeBtn(f, "Центр здесь", 120, nil, function()
-            local key = SelectedBlueprintName()
-            if not key then
-                ns.PrintError("Шаблон не выбран.")
-                return
-            end
-            SendBlueprintCmd("member setcenter", {
-                [1] = key, [2] = "player",
-            }, "gobblueprint:member-setcenter")
+        local setCenterBtn = MakeBtn(f, "Центр у меня", 120, nil, function()
+            local key, info = SelectedBlueprintName(), Ui.blueprintInfo
+            local anchor = RequireActiveGroup("задать центр шаблона")
+            if not key or not anchor then return end
+            local rootNotice = info and not info.virtualRoot and "\nПрежний корень останется в шаблоне как обычный объект." or ""
+            Confirm("member-setcenter", ("Использовать позицию и направление персонажа как виртуальный центр?\nИсходная точка - корень активной группы %s.%s"):format(anchor, rootNotice), function()
+                if anchor ~= ResolveGroupGuid() or info ~= Ui.blueprintInfo then return ns.PrintError("Источник изменился. Проверьте выбор.") end
+                SendBlueprintCmd("member setcenter", { key, "player" }, "gobblueprint:member-setcenter")
+            end)
         end)
         setCenterBtn:SetPoint("TOPLEFT", 14, y)
 
+        local virtualBtn = MakeBtn(f, "Центр на корне", 140, nil, function()
+            local key, info = SelectedBlueprintName(), Ui.blueprintInfo
+            if not info or not info.hierarchyEnabled or info.virtualRoot then return end
+            Confirm("member-center-root", "Создать виртуальный центр в точке корня? Сам объект останется в шаблоне.", function()
+                if info ~= Ui.blueprintInfo then return ns.PrintError("Состав изменился. Проверьте выбор.") end
+                SendBlueprintCmd("member setcenter", { key, "root" }, "gobblueprint:member-setcenter")
+            end)
+        end)
+        virtualBtn:SetPoint("LEFT", setCenterBtn, "RIGHT", 8, 0)
+        if virtualBtn.SetMotionScriptsWhileDisabled then virtualBtn:SetMotionScriptsWhileDisabled(true) end
+        NNL.Widgets.SetTooltip(virtualBtn, function()
+            if not Ui.blueprintInfo or not Ui.blueprintInfo.hierarchyEnabled then
+                return "Центр на корне недоступен", "Сервер не поддерживает создание центра на корневом объекте. «Центр у меня» сохраняет прежний корень."
+            end
+            return "Центр на корне", "На месте корня появится виртуальный центр. Сам объект останется в шаблоне."
+        end)
         local refreshBtn = MakeBtn(f, "Обновить", 90, nil, ReloadBlueprintInfo)
-        refreshBtn:SetPoint("LEFT", setCenterBtn, "RIGHT", 8, 0)
+        refreshBtn:SetPoint("LEFT", virtualBtn, "RIGHT", 8, 0)
 
         local hint = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
         hint:SetPoint("TOPLEFT", 14, -370)
         hint:SetPoint("TOPRIGHT", -14, -370)
         hint:SetJustifyH("LEFT")
         hint:SetTextColor(0.7, 0.72, 0.75, 1)
-        hint:SetText("Добавить GO: текущий объект + активная группа как anchor. Убрать группу - по part id выбранной строки.")
-
-        f.actionButtons = {
-            applyPublic, addGoBtn, addGrpBtn, rmObjBtn, rmGrpBtn,
-            replaceBtn, setRootBtn, setCenterBtn, refreshBtn,
-        }
+        hint:SetText("Корень ставится в точку размещения. Виртуальный центр задаёт точку без создания объекта. Корнем новой группы станет первый физический объект.\n«Убрать объект» исключает выбранную модель из шаблона. Для корня сохраняется только его точка.")
+        function f.RefreshActions(info, canEdit, canPublish)
+            local m = f.selectedMember
+            local physical = m and m.entry ~= 0
+            local canAdd = canEdit and info.members < MAX_BLUEPRINT_OBJECTS and ActiveGroup ~= nil
+            applyPublic:SetEnabled(not not canPublish)
+            addGoBtn:SetEnabled(not not canAdd)
+            addGrpBtn:SetEnabled(not not canAdd)
+            rmObjBtn:SetText(physical and m.isRoot and "Исключить корень" or "Убрать объект")
+            rmObjBtn:SetEnabled(not not (canEdit and physical))
+            rmGrpBtn:SetEnabled(not not (canEdit and physical and not m.isRoot))
+            replaceBtn:SetEnabled(not not (canEdit and physical))
+            setRootBtn:SetEnabled(not not (canEdit and physical and not m.isRoot))
+            setCenterBtn:SetEnabled(not not (canEdit and ActiveGroup))
+            virtualBtn:SetEnabled(not not (canEdit and info.hierarchyEnabled and not info.virtualRoot))
+        end
         return f
     end
 
@@ -1845,9 +2163,16 @@ function Panel.Init(parent)
             return
         end
         local dlg = EnsureBlueprintManagerDlg()
-        dlg.selectedMember = nil
-        dlg.title:SetText(string.format("Состав: %s «%s»", key, SelectedBlueprintDisplayName()))
+        RefreshBlueprintManagerMembers(Ui.blueprintInfo)
+        Ui.refreshBlueprintActions()
+        Ui.blueprintNameBox:ClearFocus()
+        Ui.blueprintFilterBox:ClearFocus()
+        Ui.blueprintRenameBox:ClearFocus()
+        -- The active main window and popouts are also raised to DIALOG.
+        -- Show alone does nothing when this window is already behind one.
+        dlg:SetFrameLevel(math.max(200, Ui.root:GetFrameLevel() + 10))
         dlg:Show()
+        dlg:Raise()
         ReloadBlueprintInfo()
     end
 
@@ -1874,14 +2199,18 @@ function Panel.Init(parent)
         if not RequireActiveGroup("перезаписать шаблон") then
             return
         end
-        local n = ActiveGroupGoCount()
+        local n, root = ActiveGroupGoCount(), ResolveGroupGuid()
+        if not n or n > MAX_BLUEPRINT_OBJECTS then return ns.PrintError("Проверьте состав группы. Лимит шаблона - 128 объектов.") end
         local display = SelectedBlueprintDisplayName()
         Confirm("blueprint-update",
             string.format(
-                "Перезаписать шаблон «%s» (%s) составом активной группы (%d GO)?\nЭкземпляры в мире не изменятся.",
+                "Перезаписать шаблон «%s» (%s) составом активной группы (объектов: %d)?\nЭкземпляры в мире не изменятся.",
                 display, key, n
             ),
             function()
+                if root ~= ResolveGroupGuid() or key ~= SelectedBlueprintName() or n ~= ActiveGroupGoCount() then
+                    return ns.PrintError("Источник или шаблон изменился. Проверьте выбор.")
+                end
                 SendBlueprintCmd("update", { name = key, [1] = key }, "gobblueprint:update")
             end)
     end)
@@ -1947,17 +2276,19 @@ function Panel.Init(parent)
     Ui.buttons.blueprint_list = bpListBtn
 
     local bpSpawnBtn = MakeBtn(libSec, "Поставить здесь", 120, nil, function()
-        local key = SelectedBlueprintName()
-        if not key then
-            ns.PrintError("Выберите шаблон в списке или укажите имя.")
-            return
+        if Ui.verifySpawn then return ns.PrintError("Сначала проверьте группы через «Сервис» -> «Найти рядом».") end
+        local key, info = SelectedBlueprintName(), Ui.blueprintInfo
+        if not info or info.key ~= key then return ns.PrintError("Выберите шаблон и дождитесь состава.") end
+        if info.members < 1 or info.members > MAX_BLUEPRINT_OBJECTS then
+            return ns.PrintError("Для установки требуется от 1 до 128 физических объектов.")
         end
-        local members = Ui.selectedBlueprint and tonumber(Ui.selectedBlueprint.members) or nil
-        if members == 0 then
-            ns.PrintError("Шаблон пуст (0 GO). Удалите или перезапишите из активной группы.")
-            return
-        end
-        SendBlueprintCmd("spawn", { name = key, [1] = key }, "gobblueprint:spawn")
+        local center = info.virtualRoot and "Виртуальный центр не создаёт объект. Корнем станет первый физический объект."
+            or "Корневой объект окажется у ваших ног."
+        local size = info.format == 1 and "\nСтарый формат. Проверьте размеры моделей после установки." or ""
+        Confirm("blueprint-spawn", ("Создать постоянную группу «%s» из %d объектов в позиции и направлении персонажа?\n%s%s\nПовторная установка создаст ещё одну группу."):format(info.name, info.members, center, size), function()
+            if Ui.blueprintInfo ~= info or key ~= SelectedBlueprintName() then return ns.PrintError("Состав изменился. Проверьте выбор.") end
+            SendBlueprintCmd("spawn", { name = key, [1] = key }, "gobblueprint:spawn")
+        end)
     end)
     bpSpawnBtn:SetPoint("TOPLEFT", libSec, "TOPLEFT", 12, -56)
     Ui.buttons.blueprint_spawn = bpSpawnBtn
@@ -2003,9 +2334,10 @@ function Panel.Init(parent)
             return
         end
         Confirm("blueprint-delete",
-            string.format("Удалить шаблон «%s» (%s)?\nМировые экземпляры не затрагиваются.",
+            string.format("Удалить шаблон «%s» (%s)?\nУже размещённые группы останутся в мире.",
                 SelectedBlueprintDisplayName(), key),
             function()
+                if key ~= SelectedBlueprintName() then return ns.PrintError("Выбран другой шаблон. Проверьте выбор.") end
                 SendBlueprintCmd("delete", { name = key, [1] = key }, "gobblueprint:delete")
             end)
     end)
@@ -2069,31 +2401,29 @@ function Panel.Init(parent)
         end
     end
 
+    if ns.SetActionTone then
+        local tones = {
+            decor_object = "convert", decor_blueprint = "convert", blueprint_bridge = "convert",
+            service_to_blueprint = "convert", blueprint_new = "convert", blueprint_members = "convert",
+            blueprint_rename = "convert", blueprint_set_public = "convert", blueprint_spawn = "create",
+            blueprint_info = "info", blueprint_list = "info", blueprint_update = "danger", blueprint_delete = "danger",
+        }
+        for key, tone in pairs(tones) do ns.SetActionTone(Ui.buttons[key], tone) end
+    end
+
     Ui.refreshBlueprintActions = function()
-        local hasGroup = ActiveGroup and ActiveGroup.root and true or false
-        local typedName = SelectedBlueprintTypedName()
-        local keyOrName = SelectedBlueprintName()
-        local hasKey = keyOrName and keyOrName ~= ""
-        local hasTyped = typedName and typedName ~= ""
-        local sel = Ui.selectedBlueprint
+        RefreshDecorButtons()
+        local count = ActiveGroupGoCount()
+        local free = not Ui.blueprintPending
+        local hasGroup = free and count and count <= MAX_BLUEPRINT_OBJECTS and not ActiveGroup.busy
+        local hasTyped = SelectedBlueprintTypedName() ~= nil
+        local key = SelectedBlueprintName()
         local info = Ui.blueprintInfo
-        local selectedMembers = sel and tonumber(sel.members)
-        if selectedMembers == nil and info then
-            selectedMembers = tonumber(info.members)
-        end
-        local canSpawn = hasKey and selectedMembers ~= 0
-        local canMutate = true
-        if sel and sel.canMutate == false then
-            canMutate = false
-        elseif info and info.canMutate == false and (not sel or info.key == (sel.key or keyOrName)) then
-            canMutate = false
-        end
-        local canSetPublic = false
-        if info and info.canSetPublic then
-            canSetPublic = true
-        elseif sel and sel.canSetPublic then
-            canSetPublic = true
-        end
+        if not info or info.key ~= key then info = nil end
+        local canSpawn = free and not Ui.verifySpawn and info and info.members > 0 and info.members <= MAX_BLUEPRINT_OBJECTS
+            and (info.format == 1 or info.hierarchyEnabled)
+        local canMutate = free and info and info.canMutate
+        local canSetPublic = free and info and info.canSetPublic
 
         local function cap(verb)
             if Packets and Packets.CanBlueprintVerb then
@@ -2103,15 +2433,17 @@ function Panel.Init(parent)
         end
 
         SetBlueprintButtonEnabled(Ui.buttons.blueprint_new, hasGroup and hasTyped and cap("new"))
-        SetBlueprintButtonEnabled(Ui.buttons.blueprint_update, hasGroup and hasKey and canMutate and cap("update"))
+        SetBlueprintButtonEnabled(Ui.buttons.blueprint_update, hasGroup and canMutate and cap("update"))
         SetBlueprintButtonEnabled(Ui.buttons.blueprint_spawn, canSpawn and cap("spawn"))
-        SetBlueprintButtonEnabled(Ui.buttons.blueprint_info, hasKey and cap("info"))
-        SetBlueprintButtonEnabled(Ui.buttons.blueprint_delete, hasKey and canMutate and cap("delete"))
-        SetBlueprintButtonEnabled(Ui.buttons.blueprint_rename, hasKey and canMutate and cap("rename"))
+        Ui.buttons.blueprint_spawn:SetText(Ui.verifySpawn and "Проверьте группы" or "Поставить здесь")
+        SetBlueprintButtonEnabled(Ui.buttons.blueprint_info, key and cap("info"))
+        SetBlueprintButtonEnabled(Ui.buttons.blueprint_delete, canMutate and cap("delete"))
+        SetBlueprintButtonEnabled(Ui.buttons.blueprint_rename, canMutate and cap("rename"))
         SetBlueprintButtonEnabled(Ui.buttons.blueprint_list, cap("list"))
-        SetBlueprintButtonEnabled(Ui.buttons.blueprint_members, hasKey and cap("info"))
-        -- set-public may be absent from CommandDefinitions/caps map; gate by info.canSetPublic.
-        SetBlueprintButtonEnabled(Ui.buttons.blueprint_set_public, hasKey and canSetPublic)
+        SetBlueprintButtonEnabled(Ui.buttons.blueprint_members, info and cap("info"))
+        SetBlueprintButtonEnabled(Ui.buttons.blueprint_set_public, canSetPublic)
+        local dlg = Ui.blueprintManagerDlg
+        if dlg and dlg.RefreshActions then dlg.RefreshActions(info, canMutate and cap("member"), canSetPublic) end
     end
 
     Ui.blueprintList = ns.VirtualList.Create(bpChild, {
@@ -2124,19 +2456,22 @@ function Panel.Init(parent)
                 return
             end
             Ui.selectedBlueprint = row
+            Ui.blueprintInfo = nil
+            Ui.blueprintInfoText:SetText("Загружаем состав...")
+            RefreshBlueprintManagerMembers(nil)
             -- keep key on selection; fill name into editbox
             if Ui.blueprintNameBox then
                 Ui.blueprintNameBox:SetText(row.name or "")
             end
             local n = tonumber(row.members) or 0
-            local vis = row.isPublic and "public" or "private"
+            local vis = row.isPublic and "публичный" or "личный"
             if n == 0 then
                 SetStatus(string.format(
-                    "Шаблон %s «%s» пустой (0 GO) - удалите или перезапишите.",
+                    "Шаблон %s «%s» пуст. Удалите или перезапишите его.",
                     row.key or "?", row.name or "?"
                 ), "warning")
             else
-                SetStatus(string.format("Выбран %s «%s» - %d GO [%s].",
+                SetStatus(string.format("Выбран %s «%s». Объектов: %d [%s].",
                     row.key or "?", row.name or "?", n, vis), "info")
             end
             if Ui.refreshBlueprintActions then
@@ -2156,11 +2491,11 @@ function Panel.Init(parent)
             local n = tonumber(row.members) or 0
             local key = (row.key and row.key ~= "") and row.key or "?"
             local label = (row.name and row.name ~= "") and row.name or "без имени"
-            local vis = row.isPublic and "public" or "private"
+            local vis = row.isPublic and "публичный" or "личный"
             if n == 0 then
-                fs:SetText(string.format("|cffff6b6b[!] %s %s - 0 GO [%s]|r", key, label, vis))
+                fs:SetText(string.format("|cffffd25e%s %s / пустой [%s]|r", key, label, vis))
             else
-                fs:SetText(string.format("%s %s - %d GO [%s]", key, label, n, vis))
+                fs:SetText(string.format("%s %s / объектов: %d [%s]", key, label, n, vis))
             end
         end,
     })
@@ -2176,6 +2511,9 @@ function Panel.Init(parent)
         ApplyBlueprintCaps()
     end
 
+    if ns.Properties and ns.Properties.OnGroupToolsContextChanged then
+        ns.Properties.OnGroupToolsContextChanged(RefreshDecorButtons)
+    end
     Ui.refreshBlueprintSource()
 
     if Packets and Packets.On then
@@ -2189,37 +2527,31 @@ function Panel.Init(parent)
                 Ui.refreshBlueprintActions()
             end
         end)
+        Packets.On("blueprint_incomplete", function(key)
+            if not Ui.selectedBlueprint or key ~= Ui.selectedBlueprint.key then return end
+            Ui.blueprintInfo = nil
+            RefreshBlueprintManagerMembers(nil)
+            Ui.refreshBlueprintActions()
+            Ui.blueprintInfoText:SetText("Неполный состав")
+            SetStatus("Неполный состав. Запросите «Подробнее» ещё раз.", "warning")
+        end)
         Packets.On("blueprint_info", function(info)
+            local selected = Ui.selectedBlueprint
+            if not info then return end
+            if selected and selected.key ~= info.key then return end
+            if not selected and SelectedBlueprintName() ~= info.key and SelectedBlueprintName() ~= info.name then return end
+            Ui.selectedBlueprint = info
             Ui.blueprintInfo = info
-            if info and Ui.selectedBlueprint then
-                local sk = Ui.selectedBlueprint.key
-                if not sk or sk == "" or sk == info.key then
-                    Ui.selectedBlueprint.key = info.key
-                    Ui.selectedBlueprint.name = info.name
-                    Ui.selectedBlueprint.members = info.members
-                    Ui.selectedBlueprint.isPublic = info.isPublic
-                    Ui.selectedBlueprint.canMutate = info.canMutate
-                    Ui.selectedBlueprint.canSetPublic = info.canSetPublic
-                end
-            end
-            if Ui.blueprintInfoText and info then
-                local n = tonumber(info.members) or 0
-                local vis = info.isPublic and "public" or "private"
-                if n == 0 then
-                    Ui.blueprintInfoText:SetText(string.format(
-                        "|cffff6b6b%s «%s» пуст (0 GO) [%s]|r",
-                        info.key or "?", info.name or "?", vis))
-                else
-                    Ui.blueprintInfoText:SetText(string.format(
-                        "%s «%s» - %d GO [%s]",
-                        info.key or "?", info.name or "?", n, vis))
-                end
-            end
+            local center = info.virtualRoot and "вирт. центр" or "корень"
+            Ui.blueprintInfoText:SetText(("%d / 128 * %s * v%d"):format(info.members, center, info.format))
             RefreshBlueprintManagerMembers(info)
             if Ui.refreshBlueprintActions then
                 Ui.refreshBlueprintActions()
             end
-            SetStatus("Состав шаблона обновлён.", "info")
+            local visible = Ui.blueprintManagerDlg and Ui.blueprintManagerDlg:IsVisible()
+            SetStatus(info.format == 1 and "Прежний формат. Проверьте размер моделей перед повторной установкой."
+                or visible and "Состав обновлён. В списке указан размер каждого объекта."
+                or "Шаблон загружен. Нажмите «Состав...», чтобы посмотреть объекты.", "info")
         end)
         Packets.On("blueprint_status", function(status)
             -- BuildStatus already returns RU lines - show as-is.
@@ -2229,50 +2561,96 @@ function Panel.Init(parent)
             if not result then
                 return
             end
-            if result.status == "error" then
-                SetStatus(string.format("%s: %s", result.verb or "шаблон", result.detail or "ошибка"), "error")
+            local detail, verb = result.detail or "", result.verb or ""
+            local pending = Ui.blueprintPending
+            if result.status == "queued" then
+                SetStatus(verb == "spawn" and "Устанавливаем группу. Дождитесь ответа сервера."
+                    or "Сервер принял запрос. Дождитесь подтверждения записи.", "warning")
                 return
             end
-            local detail = result.detail or ""
-            local verb = result.verb or ""
-            if verb == "new" then
-                SetStatus("Шаблон сохранён: " .. detail, "info")
-            elseif verb == "update" then
-                SetStatus("Шаблон перезаписан: " .. detail, "info")
-            elseif verb == "spawn" then
-                if result.status == "queued" then
-                    SetStatus("Ставим шаблон у ваших ног...", "warning")
-                else
-                    local keyOrName, root = detail:match("^([^:]+):(%d+)$")
-                    if root then
-                        SetStatus(string.format(
-                            "Поставлен «%s» как группа %s. Можно взять группу на вкладке Список.",
-                            keyOrName or "?", root
-                        ), "info")
-                    else
-                        SetStatus("Шаблон поставлен: " .. detail, "info")
-                    end
+            local matched = pending and pending.verb == verb
+            if matched then
+                Ui.blueprintPending = nil
+                Ui.refreshBlueprintActions()
+            end
+            if result.status == "decor" then
+                -- A decor save is asynchronous and returns a D key in chat.
+                -- Do not select or refresh an unrelated GO blueprint.
+                SetStatus(detail ~= "" and detail or "Проверьте результат записи шаблона декора в чате.", "info")
+                return
+            end
+            if result.status ~= "ok" then
+                local message = detail ~= "" and detail or "Результат операции не подтверждён."
+                if result.status == "saved" or result.status == "check" then
+                    Ui.verifySpawn = true
+                    Ui.refreshBlueprintActions()
+                    message = message .. " Проверьте «Сервис» -> «Найти рядом». Повтор может создать копию."
+                    ns.PrintError(message)
                 end
+                SetStatus(message, result.status == "error" and "error" or "warning")
+                return
+            end
+            if verb == "new" or verb == "update" then
+                local key, count = detail:match("^([1-9]%d*%-[1-9]%d*):(%d+)$")
+                if not key then
+                    SetStatus("Сервер не вернул ключ. Обновите список перед повтором.", "warning")
+                    return
+                end
+                if matched and Ui.selectedBlueprint == pending.selected then
+                    Ui.selectedBlueprint = { key = key, members = tonumber(count) }
+                    Ui.blueprintInfo = nil
+                    RefreshBlueprintManagerMembers(nil)
+                    Ui.refreshBlueprintActions()
+                end
+                ns.Print(("Шаблон %s сохранён. Объектов - %s. Проверьте состав перед установкой."):format(key, count))
+            elseif verb == "spawn" then
+                local root = detail:match(":(%d+)$")
+                SetStatus(root and ("Создана группа %s. Откройте «Сервис» -> «Найти рядом»."):format(root)
+                    or "Группа создана. Проверьте список на вкладке «Сервис».", "info")
             elseif verb == "delete" then
-                SetStatus("Шаблон удалён: " .. detail, "info")
-                Ui.selectedBlueprint = nil
-                Ui.blueprintInfo = nil
+                SetStatus("Шаблон удалён. Группы в мире сохранены.", "info")
+                if Ui.selectedBlueprint and Ui.selectedBlueprint.key == detail then
+                    Ui.selectedBlueprint, Ui.blueprintInfo = nil, nil
+                    Ui.blueprintInfoText:SetText("Выберите шаблон в списке.")
+                    if Ui.blueprintManagerDlg then Ui.blueprintManagerDlg:Hide() end
+                    Ui.refreshBlueprintActions()
+                end
             elseif verb == "set-public" then
                 SetStatus("Публичность шаблона обновлена.", "info")
             elseif verb:find("member", 1, true) then
                 SetStatus("Состав шаблона изменён.", "info")
-            else
-                SetStatus(string.format("%s: готово - %s", verb ~= "" and verb or "шаблон", detail), "info")
+            elseif verb == "rename" then
+                SetStatus("Шаблон переименован.", "info")
             end
             if verb == "new" or verb == "update"
                 or verb == "delete" or verb == "rename" or verb == "set-public" then
                 RefreshBlueprintListCmd()
             end
-            if verb == "set-public" or verb:find("member", 1, true) then
+            if (verb == "set-public" or verb == "rename" or verb:find("member", 1, true))
+                and Ui.blueprintInfo and not Ui.blueprintInfo.hierarchyEnabled then
                 ReloadBlueprintInfo()
             end
         end)
         Packets.On("info", function(info)
+            -- INFO has no request ID. Ignore a late reply once, unless an
+            -- explicit inspection of the same object has superseded it.
+            if info and Ui.expiredChatRoot == info.objectGuid then
+                Ui.expiredChatRoot = nil
+                return
+            end
+            local request = Ui.chatSelection
+            if request then
+                if not request.acknowledged or not info or info.objectGuid ~= request.root then return end
+                Ui.chatSelection = nil
+                -- A chat receipt identifies the root, not an arbitrary member.
+                -- The previous root may since have joined a different group.
+                if info.groupRoot ~= request.root or CurrentObjectGuid ~= request.root then
+                    PendingSelectionGuid = nil
+                    Panel.ClearActiveGroup()
+                    SetStatus("Группа или выбранный объект изменились. Проверьте состав ещё раз.", "warning")
+                    return
+                end
+            end
             UpdateInspectorLabels()
             if info and (not info.groupRoot or info.groupRoot == 0) then
                 SetStatus("Объект не входит в группу.", "warning")
@@ -2290,30 +2668,63 @@ function Panel.Init(parent)
         end)
         Packets.On("near", function()
             UpdateNearRows()
-            SetStatus("Ближайшие группы обновлены. Выберите строку.", "info")
+            if Ui.verifySpawn and service:IsVisible() then
+                Ui.verifySpawn = nil
+                Ui.refreshBlueprintActions()
+                return SetStatus("Проверьте список. Повторная установка создаст ещё одну группу.", "warning")
+            end
+            SetStatus("Поиск групп завершён.", "info")
         end)
         Packets.On("result", function(result)
             if not result then
                 return
             end
             local st = result.status
+            if result.verb == "use" and st == "ok" and Ui.chatSelection then
+                local request = Ui.chatSelection
+                if request.acknowledged then return end
+                if PositiveGuid(result.detail) ~= request.root or CurrentObjectGuid ~= request.root
+                    or not ns.Access.Allows(2) or not Packets.CanVerb("info") then
+                    Ui.chatSelection, PendingSelectionGuid = nil, nil
+                    Panel.ClearActiveGroup()
+                    return SetStatus("Выбор группы не подтверждён. Проверьте номер корня.", "warning")
+                end
+                request.acknowledged = true
+                return InspectGroup(request.root)
+            end
+            if result.verb == "scan" then return ReceiveScan(result) end
+            local removal = result.verb == "delete" or result.verb == "dissolve"
+            if Ui.scan and not removal and Packets.IsMutationVerb(result.verb) then ClearScan() end
+            if result.verb == "cleanup" and st ~= "queued" then
+                local requested = Ui.cleanupCheck
+                Ui.cleanupCheck = nil
+                if st == "ok" and result.detail ~= "confirmed" then
+                    if not requested or not service:IsVisible() then return end
+                    local roots, links = (result.detail or ""):match("^preview:(%d+):(%d+)$")
+                    if not roots then return SetStatus("Сервер не прислал отчёт. Очистка не запрошена.", "warning") end
+                    if roots == "0" and links == "0" then return SetStatus("Все связи проверены. Очистка не нужна.") end
+                    Confirm("cleanup", ("На всех картах обнаружены записи без объектов.\nКорней - %s, связей - %s.\nУдалить такие записи? Сами объекты останутся в мире."):format(roots, links),
+                        function() SendGroupCmd("cleanup", { confirm = "confirm", [1] = "confirm" }) end)
+                    return
+                end
+            end
             if st == "error" then
                 SetStatus(string.format("%s: ошибка - %s",
                     VERB_LABELS[result.verb] or result.verb, result.detail or ""), "error")
                 if result.verb == "create" then
                     PendingCreate = nil
-                elseif result.verb == "use" then
-                    PendingSelectionGuid = nil
+                elseif result.verb == "use" or (result.verb == "info" and Ui.chatSelection) then
+                    Ui.chatSelection, PendingSelectionGuid = nil, nil
                     Panel.ClearActiveGroup()
                 end
                 return
             end
             if st == "ok" or st == "queued" then
                 if st == "ok" and result.verb == "near" then
-                    SetStatus("Ближайшие группы загружены. Выберите строку.", "info")
+                    SetStatus("Поиск групп завершён.", "info")
                     return
                 elseif st == "ok" and result.verb == "list" then
-                    SetStatus("Список групп загружен. Выберите строку.", "info")
+                    SetStatus("Список групп обновлён.", "info")
                     return
                 end
                 local message = st == "queued"
@@ -2321,35 +2732,18 @@ function Panel.Init(parent)
                     or string.format("%s: готово.", VERB_LABELS[result.verb] or result.verb)
                 SetStatus(message, st == "queued" and "warning" or "info")
                 local verb = result.verb
+                if removal then
+                    if st == "ok" then RefreshAfterRemoval(verb, result.detail) end
+                    return
+                end
                 local objectGuid = ResolveObjectGuid()
                 local groupGuid = ResolveGroupGuid()
 
-                if verb == "delete" then
-                    if Packets and Packets.State then
-                        Packets.State.info = nil
-                        Packets.State.status = nil
-                    end
-                    Panel.SetObjectGuid(nil)
-                    Panel.ClearActiveGroup()
-                    if Ui.groupLabel then Ui.groupLabel:SetText("Группа: удалена") end
-                    if Ui.flagsLabel then Ui.flagsLabel:SetText("Изменения / задача: -") end
-                    if Ui.memberList then Ui.memberList:SetRows({}) end
-                    if Ui.updateAddPreview then Ui.updateAddPreview() end
+                if st == "queued" and (verb == "reload" or verb == "cleanup" or verb == "addnear") then return end
+                if verb == "cleanup" or verb == "reload" then
                     C_Timer.After(0.15, function()
                         SendGroupCmd("list", {}, "gobgroup:refresh-list")
                     end)
-                elseif verb == "cleanup" or verb == "reload" then
-                    C_Timer.After(0.15, function()
-                        SendGroupCmd("list", {}, "gobgroup:refresh-list")
-                    end)
-                elseif verb == "dissolve" then
-                    Panel.ClearActiveGroup()
-                    if Ui.updateAddPreview then Ui.updateAddPreview() end
-                    if objectGuid then
-                        C_Timer.After(0.15, function()
-                            SendGroupCmd("info", { objectGuid = objectGuid, [1] = objectGuid }, "gobgroup:refresh-info")
-                        end)
-                    end
                 elseif verb == "create" then
                     local created = PendingCreate
                     PendingCreate = nil

@@ -21,6 +21,7 @@ CommandDefinitions/Poi.lua
 CommandDefinitions/WeatherTime.lua
 CommandDefinitions/Waypoints.lua
 CommandDefinitions/RpPhase.lua
+CommandDefinitions/Home.lua
 CommandDefinitions/Completeness.lua
 Core/ChatCompletion.lua
 Libs/HereBeDragons/LibStub/LibStub.lua
@@ -53,4 +54,6 @@ GM/GobGroup/Packets.lua
 GM/GobGroup/Panel.lua
 GM/GobGroup/Init.lua
 GM/CustomNPC/Init.lua
+GM/Home/Init.lua
+GM/Home/Management.lua
 GM/Commands/Browser.lua

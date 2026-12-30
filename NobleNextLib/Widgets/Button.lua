@@ -144,6 +144,7 @@ function Widgets.CreateButton(parent, options)
     btn._nnHighlight = hoverGlow
     btn._nnPressed = false
 
+    local actionColor
     local function Paint(hover, pressed)
         if not Theme.BUTTON or not btn.SetBackdropColor then return end
         local enabled = not btn.IsEnabled or btn:IsEnabled()
@@ -190,12 +191,19 @@ function Widgets.CreateButton(parent, options)
         if label and label.SetTextColor then
             local color
             if not enabled then color = (Theme.Palette and Theme.Palette.textMuted) or BASE_TEXT
+            elseif actionColor then color = actionColor
             elseif pressed then color = PRESSED_TEXT
             elseif hover then color = HOVER_TEXT
             elseif active then color = (Theme.Palette and Theme.Palette.textGold) or ACTIVE_TEXT
             else color = (Theme.Palette and Theme.Palette.textPrimary) or BASE_TEXT end
             label:SetTextColor(color[1], color[2], color[3], color[4] or 1)
         end
+    end
+    -- Keep the semantic color through hover and selection. Disabled controls
+    -- still use the theme's muted text, and nil restores the normal palette.
+    function btn:SetActionColor(r, g, b)
+        actionColor = r and {r, g, b} or nil
+        Paint()
     end
     Paint(false)
     if not options.variant and not options.style and hooksecurefunc then

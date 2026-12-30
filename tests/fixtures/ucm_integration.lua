@@ -612,6 +612,61 @@ function cases.core_whisper_fallback()
     assertSameText(table.concat(parts, " "), body, "fallback speech content")
 end
 
+function cases.core_modern_whisper()
+    local env = buildCore()
+    local send = _G.SendChatMessage
+    _G.C_ChatInfo.SendChatMessage = send
+    _G.SendChatMessage = nil -- loadDeprecationFallbacks=0
+    _G.ChatThrottleLib = nil
+    assert(env.ns.RunGmCommand(".gdecor trade accept 18446744073709551615"))
+    assert(env.whispers[1].text == ".gdecor trade accept 18446744073709551615")
+    assert(env.ns.RunGmCommand(".rps home list"))
+    assert(env.whispers[2].text == ".rps home list")
+    assert(env.ns.SendGmWhisper(".npc say first\nsecond"))
+    runTimers(env, env.loadedTimers + 1)
+    assert(#env.whispers == 4 and env.whispers[3].text == ".npc say first"
+        and env.whispers[4].text == ".npc say second")
+    for _, call in ipairs(env.whispers) do
+        assert(call.chatType == "WHISPER" and call.language == nil and call.target == env.playerName)
+    end
+    assert(_G.SendChatMessage == nil and _G.C_ChatInfo.SendChatMessage == send)
+    local legacyCalls = 0
+    _G.SendChatMessage = function() legacyCalls = legacyCalls + 1 end
+    assert(env.ns.RunGmCommand("gps"))
+    assert(#env.whispers == 5 and env.whispers[5].text == ".gps" and legacyCalls == 0)
+    _G.C_ChatInfo.SendChatMessage = function() error("restricted") end
+    assert(env.ns.RunGmCommand(".gdecor trade buy 37 4 99") == false and legacyCalls == 0)
+    _G.C_ChatInfo = nil
+    assert(env.ns.RunGmCommand(".gdecor trade list 1") and legacyCalls == 1)
+    _G.SendChatMessage = nil
+    assert(env.ns.RunGmCommand("gps") == false)
+end
+
+function cases.core_whisper_secret_and_structured()
+    local env = buildCore()
+    local protected = setmetatable({}, { __tostring = function() error("secret converted to text") end })
+    _G.issecretvalue = function(value) return rawequal(value, protected) end
+    _G.C_ChatInfo.SendChatMessage = _G.SendChatMessage
+    _G.SendChatMessage = nil
+    local addonCalls = 0
+    _G.C_ChatInfo.SendAddonMessage = function(prefix, packet, channel, name)
+        assert(prefix == "TrinityCore" and packet == "iNWPKgdecor filter")
+        assert(channel == "WHISPER" and name == "Tester")
+        addonCalls = addonCalls + 1
+        return true
+    end
+    assert(env.ns.RunGmCommand(protected) == false)
+    env.playerName = protected
+    assert(env.ns.RunGmCommand(".gdecor trade list 1") == false)
+    assert(env.ns.RunGmCommand(".gdecor filter") == false)
+    assert(#env.whispers == 0 and addonCalls == 0)
+    env.playerName = "Tester"
+    assert(env.ns.RunGmCommand(".gdecor filter") and addonCalls == 1)
+    _G.C_ChatInfo.SendAddonMessage = function() return protected end
+    assert(env.ns.RunGmCommand(".gdecor filter") == false)
+    assert(#env.whispers == 0)
+end
+
 -- ===========================================================================
 -- Layer 3: NobleNextCompat UnlimitedChatMessage patch
 -- ===========================================================================

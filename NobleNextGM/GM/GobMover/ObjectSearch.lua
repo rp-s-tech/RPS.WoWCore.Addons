@@ -10,11 +10,18 @@ local sequence, issued = math.random(0, echoSpace - 1), 0
 local pending, selected, win, ui
 local mode = "lookup"
 local rows, page, notice = {}, 1, ""
-local statusText = "Введите название объекта и нажмите «Найти»."
+local LOOKUP_PROMPT = "Введите часть названия и нажмите Enter или «Найти»."
+local statusText = LOOKUP_PROMPT
+local emptyHint
 local rebuild
 
 local function allowed()
     return ns.Access and ns.Access.Allows(2)
+end
+
+local function canGrantToCollection()
+    local collection = _G.NobleNextCollection
+    return not (collection and collection.UsesServerStorage and collection.UsesServerStorage())
 end
 
 local function text(value)
@@ -29,28 +36,83 @@ local function queryText(value)
     return text(value):match("^%s*(.-)%s*$") or ""
 end
 
+-- A radar row names a spawn. A template search names a model and can
+-- never authorize a replacement, even if the mover still has a target.
+local function conversionTarget()
+    local editor = ns.Properties
+    if mode ~= "nearby" or not allowed() or not (ns.WorldSettingsActive and ns.WorldSettingsActive())
+        or not (editor and editor.WorldWorkshopState and editor.WorldDecorCommand) then return end
+    local s = editor.WorldWorkshopState()
+    if not s or not s.serial or s.mode ~= "service" or s.inside then return end
+    local mover = _G.NobleNextGobMover
+    if not pending and not s.busy and not s.active and selected and selected.guid and mover and mover.GetTarget then
+        local guid, _, phase, entry = mover.GetTarget()
+        if guid == selected.guid and entry == selected.entry
+            and (not selected.phaseId or selected.phaseId == tostring(phase)) then
+            return s.serial, guid
+        end
+    end
+    return s.serial
+end
+
+local function refreshConversion(reset)
+    local serial, guid = conversionTarget()
+    if reset or ui.convert:IsShown() ~= (serial ~= nil) then
+        ui.convert:SetShown(serial ~= nil)
+        ui.hint:SetText(serial and "«В декор» заменит выбранный объект. «Как декор» найдёт модель для копии."
+            or mode == "nearby" and "Радар / GUID указывает на конкретный спавн. Entry нужен для новой установки."
+            or "Поиск шаблонов / Все слова должны быть в названии. Например, wmo kobold house")
+    end
+    ui.convert:SetEnabled(guid ~= nil)
+end
+
+local function convertSpawn()
+    local row = selected
+    local serial, guid = conversionTarget()
+    if not guid or not win.frame:IsShown() then return refreshConversion() end
+    ns.Properties.WorldDecorCommand("fromgo " .. tostring(guid), true, function()
+        local current, target = conversionTarget()
+        if current ~= serial or guid ~= target or selected ~= row or not win.frame:IsShown() then return false end
+        selected = nil
+        rebuild()
+        return true
+    end)
+end
+
 local function render()
     if not ui then return end
     local ready = allowed() and not pending
+    local nearby = mode == "nearby"
+    local canUseTemplate = ready and selected ~= nil or false
     ui.status:SetText(statusText)
-    ui.query:SetEnabled(mode == "lookup")
-    ui.search:SetText(mode == "nearby" and "Обновить" or "Найти")
-    ui.hint:SetText(mode == "nearby" and "Радар: объекты текущей фазы в радиусе 50 метров. Выберите объект для редактирования."
-        or "Все слова должны встречаться в названии. Например: wmo kobold house")
+    ui.query:SetEnabled(not nearby)
+    ui.query:SetShown(not nearby)
+    ui.radius:SetShown(nearby)
+    ui.switch:SetText(nearby and "По названию" or "Радар")
+    ui.search:SetText(nearby and "Обновить" or "Найти")
+    refreshConversion(true)
     ui.search:SetEnabled(ready and true or false)
     ui.previous:SetEnabled(ready and page > 1 or false)
     ui.next:SetEnabled(ready and page * PAGE_SIZE < #rows or false)
-    ui.spawn:SetEnabled(ready and selected ~= nil or false)
-    ui.temporary:SetEnabled(ready and selected ~= nil or false)
-    ui.collection:SetEnabled(ready and selected ~= nil or false)
-    ui.layers:SetShown(mode == "nearby")
+    ui.page:SetEnabled(ready and #rows > PAGE_SIZE or false)
+    ui.spawn:SetEnabled(canUseTemplate)
+    ui.temporary:SetEnabled(canUseTemplate)
+    ui.decor:SetEnabled(canUseTemplate)
+    local grant = canGrantToCollection()
+    ui.collection:SetShown(grant)
+    ui.collection:SetEnabled(grant and canUseTemplate)
+    ui.layers:SetShown(nearby)
     ui.layers:SetEnabled(ready and selected and selected.guid ~= nil or false)
     ui.page:SetText(tostring(page))
-    ui.selected:SetText(selected and string.format("Выбрано: %s\nEntry: %d", display(selected.name), selected.entry)
-        or (mode == "nearby" and "Выберите объект в списке для редактирования." or "Выберите объект в списке для установки."))
+    ui.selected:SetText(selected and display(selected.name)
+        or (nearby and "Выберите спавн для редактирования." or "Выберите шаблон в списке."))
+    ui.details:SetText(selected and ("Шаблон (Entry) " .. selected.entry
+        .. (selected.guid and ("   /   GUID " .. selected.guid) or ""))
+        or "Для новой установки нажмите «Поставить здесь».")
     ui.empty:SetShown(#rows == 0)
-    ui.empty:SetText(pending and "Идёт поиск..." or (mode == "nearby" and "Рядом нет сохранённых объектов текущей фазы."
-        or "Введите или уточните слова из названия и нажмите «Найти»."))
+    ui.empty:SetText(pending and "Ждём ответ сервера..." or emptyHint
+        or (nearby and "Нажмите «Обновить», чтобы повторить поиск."
+            or "Введите хотя бы два символа. Для поиска уже установленных объектов откройте «Радар»."))
     ui.list:Refresh()
 end
 
@@ -62,7 +124,12 @@ end
 local function resultStatus()
     statusText = #rows > 0 and string.format("Найдено: %d. Страница %d/%d. Результаты: %d-%d.", #rows, page,
         math.max(1, math.ceil(#rows / PAGE_SIZE)), #rows > 0 and (page - 1) * PAGE_SIZE + 1 or 0,
-        math.min(page * PAGE_SIZE, #rows)) or "Объекты не найдены. Уточните слова запроса."
+        math.min(page * PAGE_SIZE, #rows)) or (mode == "nearby"
+            and "Рядом нет сохранённых объектов текущей фазы." or "Объекты не найдены.")
+    if #rows == 0 then
+        emptyHint = mode == "nearby" and "Подойдите ближе к объекту, проверьте фазу и нажмите «Обновить»."
+            or "Оставьте одно слово из названия или попробуйте его часть."
+    end
     if notice ~= "" then statusText = statusText .. "\n" .. notice end
 end
 
@@ -73,6 +140,35 @@ rebuild = function()
     render()
 end
 
+-- Listen once per receipt, independent of how many chat frames display it.
+-- Only a single-spawn receipt carries an unambiguous original GUID.
+local imported = "^GO (%d+) переведён в декор ID (%d+), ревизия (%d+)%. Проверить "
+    .. string.char(226,128,148) .. " %.gdecor info %2%.$"
+local receipts = CreateFrame("Frame")
+receipts:RegisterEvent("CHAT_MSG_SYSTEM")
+receipts:SetScript("OnEvent", function(_, _, message)
+    local raw, id, revision = text(message):match(imported)
+    local guid = ns.Util.SpawnId(raw)
+    if not guid or not ns.Util.SpawnId(id) or not ns.Util.SpawnId(revision) then return end
+    _G.NobleNextGobMover.ForgetSpawn(guid)
+    if ns.Properties and ns.Properties.ForgetWorldSpawn then ns.Properties.ForgetWorldSpawn(guid) end
+    if mode ~= "nearby" then return end
+    -- An older radar request can still be streaming its results.
+    if pending then pending.seen[guid] = true end
+    local list = pending and pending.rows or rows
+    for i, row in ipairs(list) do
+        if row.guid == guid then
+            table.remove(list, i)
+            if pending then return end
+            if selected == row then selected = nil end
+            page = math.min(page, math.max(1, math.ceil(#rows / PAGE_SIZE)))
+            resultStatus()
+            rebuild()
+            return
+        end
+    end
+end)
+
 local function fail(value)
     pending = nil
     setStatus(value)
@@ -80,6 +176,7 @@ end
 
 local function beginSearch()
     if not allowed() or pending then return end
+    emptyHint = nil
     local query = mode == "nearby" and "" or queryText(ui.query:GetText())
     local _, length = query:gsub("[^\128-\191]", "")
     -- Explicit ASCII control range: the C runtime locale may flag 0x98/0xAD inside Cyrillic UTF-8.
@@ -114,7 +211,7 @@ local function beginSearch()
         return
     end
     C_Timer.After(12, function()
-        if pending == token then fail("Ответ не получен. Повторите поиск; установка автоматически не выполняется.") end
+        if pending == token then fail("Ответ не получен. Повторите поиск.") end
     end)
 end
 
@@ -123,14 +220,28 @@ local function spawn(temporary)
     -- Spawn actions are native GM commands; keep the canonical leading dot.
     local command = (temporary and ".gobject add temp " or ".gobject add ") .. tostring(selected.entry)
     if ns.RunGmCommand(command) then
-        setStatus("Команда установки отправлена. Подтверждение сервера появится в чате.")
+        local kind = temporary and "временного" or "постоянного"
+        setStatus("Отправлен запрос на установку " .. kind .. " объекта по шаблону " .. selected.entry
+            .. ".\nДля следующей копии перейдите в нужное место и нажмите кнопку ещё раз.")
     else
         setStatus("Не удалось отправить команду установки.")
     end
 end
 
+local function findDecor()
+    if not allowed() or pending or not selected then return end
+    -- Only the server can map a GO template to the available decor entries.
+    -- Its chat links route placement through the plot's existing confirmation.
+    if ns.RunGmCommand(".gdecor match " .. tostring(selected.entry)) then
+        setStatus("Проверьте варианты в чате. Для отдельной установки выберите «Поставить» у подходящей модели.")
+    else
+        setStatus("Не удалось отправить запрос на поиск декора.")
+    end
+end
+
 local function grantToCollection()
     if not allowed() or pending or not selected then return end
+    if not canGrantToCollection() then return render() end
     -- The stock belongs to the Battle.net account of the target (or of the sender):
     -- no character name is sent, so the server resolves the current target or self.
     local command = ".collection add " .. tostring(selected.entry) .. " 1"
@@ -146,23 +257,36 @@ local function createWindow()
         icon = "Interface\\Icons\\inv_misc_spyglass_03", width = 660, height = 560, strata = "HIGH", closeOnEscape = true })
     local body = win:GetContent()
     ui = {}
-    local hint = ns.CreateNGLabel(body, "Все слова должны встречаться в названии. Например: wmo kobold house")
+    local hint = ns.CreateNGLabel(body, "")
     ui.hint = hint
     hint:SetPoint("TOPLEFT", body, "TOPLEFT", 12, -10)
     hint:SetPoint("TOPRIGHT", body, "TOPRIGHT", -12, -10)
     hint:SetJustifyH("LEFT")
     hint:SetWordWrap(false)
+    ui.switch = NNL.Widgets.CreateButton(body, { text = "Радар", width = 112, height = 24,
+        tooltip = "Переключить поиск",
+        tooltipLines = { "По названию - шаблоны для установки.", "Радар - объекты рядом с персонажем." },
+        onClick = function()
+            if mode == "nearby" then Search.Open() else Search.OpenNearby() end
+        end })
+    ui.switch:SetPoint("TOPRIGHT", body, "TOPRIGHT", -12, -32)
     ui.search = ns.CreateNGButton(body, "Найти", 84, 24)
-    ui.search:SetPoint("TOPRIGHT", body, "TOPRIGHT", -12, -32)
+    ui.search:SetPoint("RIGHT", ui.switch, "LEFT", -8, 0)
     ui.search:SetScript("OnClick", beginSearch)
+    ui.radius = ns.CreateNGLabel(body, "Сохранённые объекты в текущей фазе в радиусе 50 м")
+    ui.radius:SetPoint("LEFT", body, "TOPLEFT", 12, -44)
+    ui.radius:SetPoint("RIGHT", ui.search, "LEFT", -8, 0)
+    ui.radius:SetJustifyH("LEFT")
     ui.query = ns.CreateNGEditBox(body, "ObjectSearch_Query", 400, 24)
     ui.query:SetPoint("TOPLEFT", body, "TOPLEFT", 12, -32)
     ui.query:SetPoint("RIGHT", ui.search, "LEFT", -8, 0)
     ui.query:SetScript("OnEnterPressed", function(self) self:ClearFocus(); beginSearch() end)
     ui.query:SetScript("OnTextChanged", function()
+        if mode ~= "lookup" then return end
+        emptyHint = nil
         if pending and queryText(ui.query:GetText()) ~= pending.query then
             fail("Запрос изменён. Нажмите «Найти».")
-        elseif not pending and (#rows > 0 or selected) then
+        elseif not pending then
             selected, rows, page, notice = nil, {}, 1, ""
             statusText = "Запрос изменён. Нажмите «Найти»."
             rebuild()
@@ -183,6 +307,7 @@ local function createWindow()
         onClick = function(row)
             if not allowed() or pending then return end
             selected = row
+            resultStatus()
             local mover = _G.NobleNextGobMover
             if mover and mover.SelectTemplate then mover.SelectTemplate(row.entry, row.name) end
             if row.guid and mover and mover.RequestTarget then mover.RequestTarget(row.guid) end
@@ -206,6 +331,9 @@ local function createWindow()
                     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
                     GameTooltip:AddLine(self.title:GetText(), 1, 0.82, 0, true)
                     GameTooltip:AddLine(self.meta:GetText(), 0.8, 0.8, 0.8, true)
+                    GameTooltip:AddLine(mode == "nearby" and "Нажмите, чтобы выбрать этот спавн в пульте по GUID."
+                        or "Нажмите, чтобы перенести номер шаблона (Entry) в пульт.", 1, 1, 1, true)
+                    GameTooltip:AddLine("«Поставить здесь» создаст новый объект по шаблону у ног персонажа.", 1, 1, 1, true)
                     GameTooltip:Show()
                 end)
                 button:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -213,8 +341,9 @@ local function createWindow()
             NNL.Theme.Apply(button, row == selected and "rowSelected" or "row")
             button:SetEnabled(allowed() and not pending or false)
             button.title:SetText(display(row.name))
-            button.meta:SetText("Entry: " .. row.entry .. (row.guid and ("  |  GUID: " .. row.guid) or "")
-                .. (row.layers and ("  |  Слои: " .. row.layers) or ""))
+            button.meta:SetText((row.guid and ("Спавн / GUID: " .. row.guid .. "   Шаблон / ") or "")
+                .. "Entry: " .. row.entry .. (row.phaseId and ("   Фаза: " .. row.phaseId) or "")
+                .. (row.layers and ("   Слои: " .. row.layers) or ""))
         end,
     })
     ui.list:SetPoint("TOPLEFT", section, "TOPLEFT", 6, -6)
@@ -224,31 +353,64 @@ local function createWindow()
     ui.empty:SetPoint("TOPRIGHT", section, "TOPRIGHT", -30, -16)
     ui.empty:SetJustifyH("LEFT")
     ui.empty:SetWordWrap(true)
-    ui.selected = ns.CreateNGLabel(body, "")
-    ui.selected:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", 12, 58)
-    ui.selected:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -120, 58)
-    ui.selected:SetHeight(36)
-    ui.selected:SetJustifyH("LEFT")
-    ui.selected:SetWordWrap(true)
-    ui.layers = ns.CreateNGButton(body, "Слои", 98, 24)
-    ui.layers:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -12, 64)
-    ui.layers:SetScript("OnClick", function()
-        if allowed() and not pending and mode == "nearby" and selected and selected.guid then
-            ns.PhaseLayers.Open("gameobject", selected.guid)
-        end
-    end)
-    ui.spawn = ns.CreateNGButton(body, "Поставить здесь", 144, 24)
+    -- Keep both identifiers visible even for long model names.
+    local function selectionLine(bottom)
+        local label = ns.CreateNGLabel(body, "")
+        label:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", 12, bottom)
+        label:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -308, bottom)
+        label:SetJustifyH("LEFT")
+        label:SetWordWrap(false)
+        return label
+    end
+    ui.selected, ui.details = selectionLine(78), selectionLine(56)
+    ui.decor = NNL.Widgets.CreateButton(body, { text = "Как декор", width = 104, height = 24,
+        tooltip = "Найти декор по модели шаблона",
+        tooltipLines = { "Подходящие модели и доступные действия появятся в чате.",
+            "Выберите «Поставить» и подтвердите отдельную установку. Исходный объект останется на месте." },
+        onClick = findDecor })
+    ui.decor:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -12, 64)
+    ui.layers = NNL.Widgets.CreateButton(body, { text = "Слои", width = 76, height = 24,
+        tooltip = "Открыть слои выбранного спавна по GUID",
+        onClick = function()
+            if allowed() and not pending and mode == "nearby" and selected and selected.guid then
+                ns.PhaseLayers.Open("gameobject", selected.guid)
+            end
+        end })
+    ui.layers:SetPoint("RIGHT", ui.decor, "LEFT", -8, 0)
+    ui.convert = NNL.Widgets.CreateButton(body, { text = "В декор", width = 88, height = 24,
+        tooltip = "Заменить выбранный объект декором",
+        tooltipLines = { "Выберите свой одиночный объект и закройте редактор декора.",
+            "Проверьте GUID перед подтверждением. Декор останется на месте объекта." },
+        onClick = convertSpawn })
+    ui.convert:SetPoint("RIGHT", ui.layers, "LEFT", -8, 0)
+    ui.spawn = NNL.Widgets.CreateButton(body, { text = "Поставить здесь", width = 144, height = 24,
+        tooltip = "Поставить постоянный объект у ног персонажа",
+        tooltipLines = { "Используется шаблон (Entry). Поворот и размер найденного спавна не копируются.",
+            "Для следующего объекта перейдите в нужное место и нажмите ещё раз." },
+        onClick = function() spawn(false) end })
     ui.spawn:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", 12, 14)
-    ui.spawn:SetScript("OnClick", function() spawn(false) end)
     ui.temporary = NNL.Widgets.CreateButton(body, { text = "Поставить временно", width = 148, height = 24,
-        tooltip = "Временный объект не сохраняется сам. Для сохранения его нужно запечь.", onClick = function() spawn(true) end })
+        tooltip = "Поставить объект у ног персонажа на 5 минут",
+        tooltipLines = { "Для сохранения последнего временного объекта откройте «Вейпоинты» и нажмите «Запечь объект»." },
+        onClick = function() spawn(true) end })
     ui.temporary:SetPoint("LEFT", ui.spawn, "RIGHT", 8, 0)
     -- Grant the selected template to the account of the current target (or to self):
     -- `.collection add <entry> 1` without a character name lets the server pick it.
     ui.collection = NNL.Widgets.CreateButton(body, { text = "В коллекцию цели", width = 128, height = 24,
-        tooltip = "Выдать выбранный объект в коллекцию аккаунта цели или себе: .collection add <entry> 1.",
+        tooltip = "Выдать один экземпляр в коллекцию аккаунта цели",
+        tooltipLines = { "Сначала выберите игрока. Без цели предмет достанется вам." },
         onClick = function() grantToCollection() end })
     ui.collection:SetPoint("LEFT", ui.temporary, "RIGHT", 8, 0)
+    if ns.SetActionTone then
+        ns.SetActionTone(ui.switch, "editor")
+        ns.SetActionTone(ui.search, "info")
+        ns.SetActionTone(ui.decor, "info")
+        ns.SetActionTone(ui.layers, "editor")
+        ns.SetActionTone(ui.convert, "convert")
+        ns.SetActionTone(ui.spawn, "create")
+        ns.SetActionTone(ui.temporary, "create")
+        ns.SetActionTone(ui.collection, "transfer")
+    end
     ui.next = ns.CreateNGButton(body, "Далее", 64, 24)
     ui.next:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -12, 14)
     ui.page = ns.CreateNGEditBox(body, "ObjectSearch_Page", 38, 24)
@@ -259,6 +421,7 @@ local function createWindow()
     local function goToPage(number)
         if pending or not allowed() then return end
         if number and number == math.floor(number) and number >= 1 and number <= math.max(1, math.ceil(#rows / PAGE_SIZE)) then
+            if mode == "nearby" and number ~= page then selected = nil end
             page = number; resultStatus(); rebuild()
         else
             render()
@@ -268,7 +431,18 @@ local function createWindow()
     ui.next:SetScript("OnClick", function() goToPage(page + 1) end)
     ui.page:SetScript("OnEnterPressed", function(self) self:ClearFocus(); goToPage(tonumber(self:GetText())) end)
     win.frame:HookScript("OnHide", function()
-        if pending then fail("Поиск закрыт. Нажмите «Найти», чтобы повторить запрос.") end
+        if pending then fail("Поиск прерван при закрытии окна.") end
+        if mode == "nearby" then selected = nil end
+    end)
+    -- Both the mover acknowledgement and the plot state can change while
+    -- this window stays open. Read only the local state, never query on tick.
+    local elapsed = 0
+    win.frame:HookScript("OnUpdate", function(_, dt)
+        if mode ~= "nearby" then return end
+        elapsed = elapsed + dt
+        if elapsed < .25 then return end
+        elapsed = 0
+        refreshConversion()
     end)
     rebuild()
 end
@@ -277,10 +451,12 @@ function Search.Open(query)
     if not allowed() then return false end
     if mode ~= "lookup" then
         mode, pending, selected, rows, page, notice = "lookup", nil, nil, {}, 1, ""
+        statusText, emptyHint = LOOKUP_PROMPT, nil
     end
     if not win then createWindow() end
     win:SetMinimized(false)
     win:Show()
+    rebuild()
     query = queryText(query)
     if query ~= "" then
         ui.query:SetText(query)
@@ -288,7 +464,6 @@ function Search.Open(query)
     else
         ui.query:SetFocus()
     end
-    rebuild()
     return true
 end
 
@@ -296,9 +471,10 @@ function Search.OpenNearby()
     if not allowed() then return false end
     if not win then createWindow() end
     mode, pending, selected, rows, page, notice = "nearby", nil, nil, {}, 1, ""
-    ui.query:SetText("")
+    ui.query:ClearFocus()
     win:SetMinimized(false)
     win:Show()
+    rebuild()
     beginSearch()
     return true
 end
@@ -333,6 +509,8 @@ ns.RegisterAddonPrefix(PREFIX, function(_, message, channel, sender)
                     }
                 else token.truncated = true end
             end
+        elseif token.mode == "nearby" and body:match("^Found nearby gameobjects %(distance [%d%.]+%): %d+$") then
+            -- The local result count also tracks conversions after the search.
         elseif #token.notices < 3 then
             token.notices[#token.notices + 1] = display(body)
         end
@@ -368,7 +546,7 @@ end)
 ns.Subscribe("ACCESS_CHANGED", "gm-object-search", function()
     if not allowed() then
         pending, selected, rows, page, notice = nil, nil, {}, 1, ""
-        statusText = "Для поиска объектов требуется подтверждённый доступ ГМ."
+        statusText, emptyHint = LOOKUP_PROMPT, nil
         if ui then rebuild(); win:Hide() end
     end
 end)

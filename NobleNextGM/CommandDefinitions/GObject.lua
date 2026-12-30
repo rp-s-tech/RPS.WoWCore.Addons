@@ -1,23 +1,20 @@
 -- Loaded through the NobleNextGM private extension namespace.
 -- CommandDefinitions/GObject.lua
--- Каталог `.gobject` / `.gob`: vanilla cs_gobject + GobTele + GobGroup.
--- Источник истины: cs_gobject.cpp, custom_gobtele_commands.cpp, custom_gobgroup_commands.cpp.
+-- Каталог `.gobject` / `.gob` по cs_gobject, GobTele, GobGroup и GobBlueprint.
+-- Команды `.gobject set rps` добавляет RpPhase.lua.
 --
--- Листья: vanilla + pick/rotate/replace + tele + group + blueprint.
--- Все Console::No.
---
--- В конце файла - RolePlay-команды коллекции объектов и режима настройки мира
--- (custom_collection_commands.cpp, custom_worldsettings_commands.cpp): это
--- отдельные семейства, не входящие в `.gobject`.
+-- В конце файла отдельные семейства коллекции объектов, настройки мира и декора.
 
 local _, ns = ...
 
--- Catalog reflects the commands registered by RPS.WoWCore. `.gobject pick` and
--- `.gobject replace[ radius]` come from the Epsilon-era command set and are NOT
--- registered by cs_gobject.cpp / custom_*.cpp in this server tree; they stay in
--- the reference list as planned/non-executable entries so the browser never
--- advertises them as runnable.
-
+local allPhases = { name = "allPhases", type = "choice", choices = { "--all-phases" }, required = false }
+local phaseAccess = " Для --all-phases нужен RBAC 3045."
+local decorBuildRules = " Только свой декор, ГМ и выше, RBAC 3112 и 3067. Включите .worldsettings и закройте редактор через /nnplot off."
+local personalDecorRules = " Команда игрока для своей вещи без привязок в радиусе 100 м. Если включён режим ГМ, введите .gm off. Включите .worldsettings и закройте редактор через /nnplot off. Ревизию покажет .gdecor info <ID>."
+local spawnConversionRules = " Для ГМ от уровня 2 с RBAC 3067 и 3115. Для личного декора введите .gm off. Для служебного нужны .gm on и RBAC 3114 и 3116. Включите .worldsettings и закройте редактор через /nnplot off."
+local groupScope = { name = "scope", type = "choice", choices = { "group" }, required = false }
+local decorGroupRules = " Чтобы изменить состав группы из декора, сначала верните её через .gdecor fromgo <GUID спавна> group."
+local blueprintRules = " В обычный шаблон GO нельзя добавить предмет из декора. Сохраните связанную группу как шаблон декора через /nngroup."
 
 local function withGobAlias(pathTokens, extraAliases)
     local alias = { "gob" }
@@ -40,10 +37,11 @@ ns.CommandDefinitions.RegisterMany({
     {
         path = { "gobject", "activate" },
         aliases = withGobAlias({ "gobject", "activate" }),
-        syntax = ".gobject activate <guid>",
-        description = "Активировать GO (дверь/кнопка) по spawn GUID.",
+        syntax = ".gobject activate <guid> [--all-phases]",
+        description = "Активировать дверь или кнопку по GUID объекта." .. phaseAccess,
         args = {
             { name = "guid", type = "spawnId", required = true },
+            allPhases,
         },
         destructive = false,
         console = false,
@@ -54,15 +52,16 @@ ns.CommandDefinitions.RegisterMany({
     {
         path = { "gobject", "delete" },
         aliases = withGobAlias({ "gobject", "delete" }),
-        syntax = ".gobject delete <guid>",
-        description = "Удалить GO из runtime и БД по spawn GUID. Member GobGroup снимает metadata; root - dissolve metadata, если группа не занята transform.",
+        syntax = ".gobject delete <guid> [--all-phases]",
+        description = "Удалить объект по GUID из мира и БД. Удаление корня распускает группу, остальные объекты сохраняются. Связанный с декором спавн защищён от удаления. Для возврата в декор используйте .gdecor fromgo <GUID спавна>." .. phaseAccess,
         args = {
             { name = "guid", type = "spawnId", required = true },
+            allPhases,
         },
         destructive = "delete",
         console = false,
         responseMode = "system",
-        examples = { ".gobject delete 12345" },
+        examples = {},
         executable = true,
     },
     {
@@ -83,33 +82,33 @@ ns.CommandDefinitions.RegisterMany({
     {
         path = { "gobject", "move" },
         aliases = withGobAlias({ "gobject", "move" }),
-        syntax = ".gobject move <guid> [x y z]",
-        description = "Переместить GO на координаты игрока или указанные x y z; сохраняет в БД.",
+        syntax = ".gobject move <guid> [x y z] [--all-phases]",
+        description = "Переместить объект к себе или в точку с координатами X Y Z. Позиция сохраняется в БД." .. phaseAccess,
         args = {
             { name = "guid", type = "spawnId", required = true },
             { name = "x", type = "number", required = false },
             { name = "y", type = "number", required = false },
             { name = "z", type = "number", required = false },
+            allPhases,
         },
         destructive = "db",
         console = false,
         responseMode = "system",
-        examples = { ".gobject move 12345", ".gobject move 12345 1.0 2.0 3.0" },
+        examples = {},
         executable = true,
     },
     {
         path = { "gobject", "near" },
         aliases = withGobAlias({ "gobject", "near" }),
-        syntax = ".gobject near [distance] [entry]",
-        description = "Список ближайших GO текущей logical RP phase (по умолчанию 10 ярдов). Пустое имя = unnamed; теги [event]/[pool].",
+        syntax = ".gobject near [distance]",
+        description = "Список ближайших объектов в текущей RP-фазе. Радиус по умолчанию 10 ярдов. Для поиска по Entry или названию используйте .gobject target.",
         args = {
             { name = "distance", type = "number", required = false, default = 10 },
-            { name = "entry", type = "entry", required = false },
         },
         destructive = false,
         console = false,
         responseMode = "system",
-        examples = { ".gobject near", ".gobject near 25", ".gobject near 25 185519" },
+        examples = { ".gobject near", ".gobject near 25" },
         executable = true,
     },
     {
@@ -142,27 +141,10 @@ ns.CommandDefinitions.RegisterMany({
         executable = true,
     },
     {
-        path = { "gobject", "pick" },
-        aliases = withGobAlias({ "gobject", "pick" }),
-        syntax = ".gobject pick [entry] [radius=15] [--live]",
-        description = "Список GO текущей logical RP phase из БД без event LIMIT. Ближайший persistent -> last targeted. --live добавляет видимые temp (без delete/replace).",
-        args = {
-            { name = "entry", type = "entry", required = false },
-            { name = "radius", type = "number", required = false, default = 15 },
-            { name = "--live", type = "flag", required = false },
-        },
-        destructive = false,
-        console = false,
-        responseMode = "system",
-        examples = { ".gobject pick", ".gobject pick 185519 20", ".gobject pick 185519 20 --live" },
-        -- Epsilon-era command; cs_gobject.cpp in RPS.WoWCore does not register it.
-        executable = false,
-    },
-    {
         path = { "gobject", "target" },
         aliases = withGobAlias({ "gobject", "target" }),
         syntax = ".gobject target [entry|name]",
-        description = "Выбрать ближайший same-phase spawn (без event-exclude и LIMIT 10). Для списка с тегами - .gobject pick.",
+        description = "Выбрать ближайший объект в своей RP-фазе. Можно указать Entry или часть названия. Без фильтра учитываются активные события. Для .gdecor fromgo используйте GUID найденного спавна.",
         args = {
             { name = "filter", type = "string", required = false },
         },
@@ -175,18 +157,19 @@ ns.CommandDefinitions.RegisterMany({
     {
         path = { "gobject", "turn" },
         aliases = withGobAlias({ "gobject", "turn" }),
-        syntax = ".gobject turn <guid> [oz [oy [ox]]]",
-        description = "Абсолютный поворот в радианах. Без oy/ox обнуляет tilt. Для относительного поворота используйте кнопки маппера.",
+        syntax = ".gobject turn <guid> [oz [oy [ox]]] [--all-phases]",
+        description = "Задать поворот в радианах. По умолчанию объект поворачивается по направлению взгляда игрока. Пропущенные углы Y и X обнуляются." .. phaseAccess,
         args = {
             { name = "guid", type = "spawnId", required = true },
             { name = "oz", type = "number", required = false },
             { name = "oy", type = "number", required = false },
             { name = "ox", type = "number", required = false },
+            allPhases,
         },
         destructive = "db",
         console = false,
         responseMode = "system",
-        examples = { ".gobject turn 12345", ".gobject turn 12345 3.14" },
+        examples = {},
         executable = true,
     },
     {
@@ -237,7 +220,7 @@ ns.CommandDefinitions.RegisterMany({
         path = { "gobject", "add" },
         aliases = withGobAlias({ "gobject", "add" }),
         syntax = ".gobject add <entry> [spawnTimeSecs]",
-        description = "Создать постоянный GO в позиции игрока и сохранить в БД.",
+        description = "Создать постоянный GO в позиции игрока. В доме на 5001 команда задаёт единственную оболочку WMO до расстановки мебели.",
         args = {
             { name = "entry", type = "number", required = true },
             { name = "spawnTimeSecs", type = "number", required = false },
@@ -245,100 +228,66 @@ ns.CommandDefinitions.RegisterMany({
         destructive = "db",
         console = false,
         responseMode = "system",
-        examples = { ".gobject add 185519", ".gob add 185519" },
+        examples = {},
         executable = true,
     },
     {
         path = { "gobject", "set", "phase" },
         aliases = withGobAlias({ "gobject", "set", "phase" }),
         serverPath = "gobject set phase",
-        syntax = ".gobject set phase <guid> <phaseId>",
-        description = "Добавить phaseId объекту и сохранить.",
+        syntax = ".gobject set phase <guid> <phaseId> [--all-phases]",
+        description = "Добавить объекту игровую фазу и сохранить. Для RP-фазы используйте .gobject set rps phase." .. phaseAccess,
         args = {
             { name = "guid", type = "spawnId", required = true },
             { name = "phaseId", type = "number", required = true },
+            allPhases,
         },
         destructive = "db",
         console = false,
         responseMode = "system",
-        examples = { ".gobject set phase 12345 170" },
+        examples = {},
         executable = true,
     },
     {
         path = { "gobject", "set", "state" },
         aliases = withGobAlias({ "gobject", "set", "state" }),
         serverPath = "gobject set state",
-        syntax = ".gobject set state <guid> <type> [state]",
-        description = "Установить runtime-состояние GO (GoState/type/artkit/anim/destructible/lootState). type=-1 despawn.",
+        syntax = ".gobject set state <guid> <type> [state] [--all-phases]",
+        description = "Тип 0 сохраняет состояние объекта в БД. Типы 1-6 меняют тип, оформление, ход анимации, анимацию, разрушение или состояние добычи. Для -1 (исчезновение) значение не нужно." .. phaseAccess,
         args = {
             { name = "guid", type = "spawnId", required = true },
             { name = "objectType", type = "number", required = true },
             { name = "objectState", type = "number", required = false },
+            allPhases,
         },
-        destructive = false,
+        destructive = "db",
         console = false,
         responseMode = "system",
-        examples = { ".gobject set state 12345 0 1" },
+        examples = {},
         executable = true,
     },
     {
         path = { "gobject", "set", "scale" },
         aliases = withGobAlias({ "gobject", "set", "scale" }),
         serverPath = "gobject set scale",
-        syntax = ".gobject set scale <guid> <scale>",
-        description = "Задать scale GO; scale<=0 сбрасывает к template size.",
+        syntax = ".gobject set scale <guid> <scale> [--all-phases]",
+        description = "Задать масштаб объекта. Ноль или отрицательное значение возвращает размер шаблона." .. phaseAccess,
         args = {
             { name = "guid", type = "spawnId", required = true },
             { name = "scale", type = "number", required = true },
+            allPhases,
         },
         destructive = "db",
         console = false,
         responseMode = "system",
-        examples = { ".gobject set scale 12345 1.5" },
+        examples = {},
         executable = true,
-    },
-    {
-        path = { "gobject", "replace", "radius" },
-        aliases = withGobAlias({ "gobject", "replace", "radius" }),
-        serverPath = "gobject replace radius",
-        syntax = ".gobject replace radius <oldEntry> <newEntry> [radius=5] [confirm] [--all-phases]",
-        description = "Заменить все same-phase spawn oldEntry->newEntry в радиусе (cap 50). Guid сохраняется. confirm обязателен при >1 совпадении.",
-        args = {
-            { name = "oldEntry", type = "entry", required = true },
-            { name = "newEntry", type = "entry", required = true },
-            { name = "radius", type = "number", required = false, default = 5 },
-            { name = "confirm", type = "flag", required = false },
-            { name = "--all-phases", type = "flag", required = false },
-        },
-        destructive = "db",
-        console = false,
-        responseMode = "system",
-        examples = { ".gobject replace radius 100 200", ".gobject replace radius 100 200 8 confirm" },
-        -- Epsilon-era command; cs_gobject.cpp in RPS.WoWCore does not register it.
-        executable = false,
-    },
-    {
-        path = { "gobject", "replace" },
-        aliases = withGobAlias({ "gobject", "replace" }),
-        syntax = ".gobject replace <guid> <newEntry> [--all-phases]",
-        description = "Сменить template spawn, сохранив guid, позу, scale, ScriptName и phase.",
-        args = {
-            { name = "guid", type = "spawnId", required = true },
-            { name = "newEntry", type = "entry", required = true },
-            { name = "--all-phases", type = "flag", required = false },
-        },
-        destructive = "db",
-        console = false,
-        responseMode = "system",
-        examples = { ".gobject replace 12345 185519" },
-        -- Epsilon-era command; cs_gobject.cpp in RPS.WoWCore does not register it.
-        executable = false,
     },
     {
         path = { "gobject", "visibility" },
         aliases = withGobAlias({ "gobject", "visibility" }),
         syntax = ".gobject visibility <guid> <distance>",
-        description = "Задать visibility distance override (0..5000).",
+        description = "Задать дальность видимости объекта. Расстояние должно быть больше 0 и меньше 5000.",
         args = {
             { name = "guid", type = "spawnId", required = true },
             { name = "distance", type = "number", required = true },
@@ -346,7 +295,7 @@ ns.CommandDefinitions.RegisterMany({
         destructive = "db",
         console = false,
         responseMode = "system",
-        examples = { ".gobject visibility 12345 100" },
+        examples = {},
         executable = true,
     },
 
@@ -357,40 +306,40 @@ ns.CommandDefinitions.RegisterMany({
         path = { "gobject", "tele" },
         aliases = withGobAlias({ "gobject", "tele" }),
         syntax = ".gobject tele <guid>",
-        description = "Записать текущую позицию игрока как gossip-телепорт для GO (NobleNext GobTele).",
+        description = "Назначить текущую позицию игрока точкой назначения телепорта для объекта.",
         args = {
             { name = "guid", type = "spawnId", required = true },
         },
         destructive = "db",
         console = false,
         responseMode = "system",
-        examples = { ".gobject tele 12345", ".gob tele 12345" },
+        examples = {},
         executable = true,
     },
     {
         path = { "gobject", "teleport" },
         aliases = withGobAlias({ "gobject", "teleport" }),
         syntax = ".gobject teleport <guid>",
-        description = "Алиас `.gobject tele`: задать gossip-телепорт назначения для GO.",
+        description = "Назначить точку назначения телепорта, как в .gobject tele.",
         args = {
             { name = "guid", type = "spawnId", required = true },
         },
         destructive = "db",
         console = false,
         responseMode = "system",
-        examples = { ".gobject teleport 12345", ".gob teleport 12345" },
+        examples = {},
         executable = true,
     },
 
     ---------------------------------------------------------------------------
-    -- GobGroup (23) - custom_gobgroup_commands.cpp
+    -- GobGroup (26) - custom_gobgroup_commands.cpp
     -- Контракт: явный <group-guid> = root|member -> canonical root (кроме info/list/...).
     ---------------------------------------------------------------------------
     {
         path = { "gobject", "group", "help" },
         aliases = withGobAlias({ "gobject", "group", "help" }),
         syntax = ".gobject group help",
-        description = "Краткая справка по soft spatial-группам GO.",
+        description = "Справка по группам GO. Группу из декора можно двигать, поворачивать и масштабировать в пределах одной карты. В GobMover переключитесь на «Группа» и нажмите «В декор» для возврата всей группы.",
         args = {},
         destructive = false,
         console = false,
@@ -412,7 +361,7 @@ ns.CommandDefinitions.RegisterMany({
         console = false,
         responseMode = "structured",
         packets = { "RESULT" },
-        examples = { ".gobject group create 1001 House", ".gob group create 1001" },
+        examples = {},
         executable = true,
     },
     {
@@ -434,7 +383,7 @@ ns.CommandDefinitions.RegisterMany({
         path = { "gobject", "group", "add" },
         aliases = withGobAlias({ "gobject", "group", "add" }),
         syntax = ".gobject group add <group-guid> <member-guid>",
-        description = "Добавить member в группу; group-guid = root или любой member.",
+        description = "Добавить объект в группу. Укажите GUID корня или любого участника, затем GUID нового объекта." .. decorGroupRules,
         args = {
             { name = "groupGuid", type = "spawnId", required = true },
             { name = "memberGuid", type = "spawnId", required = true },
@@ -443,14 +392,14 @@ ns.CommandDefinitions.RegisterMany({
         console = false,
         responseMode = "structured",
         packets = { "RESULT" },
-        examples = { ".gobject group add 1001 2002" },
+        examples = {},
         executable = true,
     },
     {
         path = { "gobject", "group", "scan" },
         aliases = withGobAlias({ "gobject", "group", "scan" }),
         syntax = ".gobject group scan <group-guid> <radius>",
-        description = "Сухой просмотр кандидатов в радиусе (без добавления).",
+        description = "Показать кандидатов без добавления. Радиус больше 0 и до 100 включительно. Проверьте список GUID и в течение 60 секунд подтвердите его через .gobject group addnear.",
         args = {
             { name = "groupGuid", type = "spawnId", required = true },
             { name = "radius", type = "number", required = true },
@@ -466,7 +415,7 @@ ns.CommandDefinitions.RegisterMany({
         path = { "gobject", "group", "addnear" },
         aliases = withGobAlias({ "gobject", "group", "addnear" }),
         syntax = ".gobject group addnear <group-guid> <radius> confirm",
-        description = "Добавить всех кандидатов в радиусе; обязателен литерал confirm.",
+        description = "Добавить объекты из последнего .gobject group scan с тем же GUID и радиусом. Просмотр действует 60 секунд и только на одну попытку.",
         args = {
             { name = "groupGuid", type = "spawnId", required = true },
             { name = "radius", type = "number", required = true },
@@ -476,14 +425,14 @@ ns.CommandDefinitions.RegisterMany({
         console = false,
         responseMode = "structured",
         packets = { "RESULT" },
-        examples = { ".gobject group addnear 1001 15 confirm" },
+        examples = {},
         executable = true,
     },
     {
         path = { "gobject", "group", "remove" },
         aliases = withGobAlias({ "gobject", "group", "remove" }),
         syntax = ".gobject group remove <group-guid> <member-guid>",
-        description = "Убрать member из metadata группы (сам GO остаётся).",
+        description = "Исключить участника из группы. Объект останется на месте." .. decorGroupRules,
         args = {
             { name = "groupGuid", type = "spawnId", required = true },
             { name = "memberGuid", type = "spawnId", required = true },
@@ -492,14 +441,14 @@ ns.CommandDefinitions.RegisterMany({
         console = false,
         responseMode = "structured",
         packets = { "RESULT" },
-        examples = { ".gobject group remove 1001 2002" },
+        examples = {},
         executable = true,
     },
     {
         path = { "gobject", "group", "dissolve" },
         aliases = withGobAlias({ "gobject", "group", "dissolve" }),
         syntax = ".gobject group dissolve <group-guid>",
-        description = "Распустить группу: снять metadata, GO не удаляются.",
+        description = "Распустить группу с сохранением всех объектов." .. decorGroupRules,
         args = {
             { name = "groupGuid", type = "spawnId", required = true },
         },
@@ -507,14 +456,14 @@ ns.CommandDefinitions.RegisterMany({
         console = false,
         responseMode = "structured",
         packets = { "RESULT" },
-        examples = { ".gobject group dissolve 1001" },
+        examples = {},
         executable = true,
     },
     {
         path = { "gobject", "group", "delete" },
         aliases = withGobAlias({ "gobject", "group", "delete" }),
         syntax = ".gobject group delete <group-guid> full-force",
-        description = "Полное удаление root+members из runtime и БД. Литерал full-force обязателен.",
+        description = "Удалить корень и всех участников из мира и базы данных. Требуется full-force. Группы из декора защищены от удаления." .. decorGroupRules,
         args = {
             { name = "groupGuid", type = "spawnId", required = true },
             { name = "fullForce", type = "literal", required = true, choices = { "full-force" } },
@@ -523,7 +472,7 @@ ns.CommandDefinitions.RegisterMany({
         console = false,
         responseMode = "structured",
         packets = { "RESULT" },
-        examples = { ".gobject group delete 1001 full-force" },
+        examples = {},
         executable = true,
     },
     {
@@ -629,7 +578,7 @@ ns.CommandDefinitions.RegisterMany({
         console = false,
         responseMode = "structured",
         packets = { "RESULT" },
-        examples = { ".gobject group capture 2002", ".gobject group capture 2002 silent" },
+        examples = {},
         executable = true,
     },
     {
@@ -644,7 +593,7 @@ ns.CommandDefinitions.RegisterMany({
         console = false,
         responseMode = "structured",
         packets = { "RESULT" },
-        examples = { ".gobject group recalc 1001" },
+        examples = {},
         executable = true,
     },
     {
@@ -659,7 +608,7 @@ ns.CommandDefinitions.RegisterMany({
         console = false,
         responseMode = "structured",
         packets = { "RESULT" },
-        examples = { ".gobject group sync 1001" },
+        examples = {},
         executable = true,
     },
     {
@@ -677,7 +626,7 @@ ns.CommandDefinitions.RegisterMany({
         console = false,
         responseMode = "structured",
         packets = { "RESULT" },
-        examples = { ".gobject group move 1001", ".gobject group move 1001 1 2 3" },
+        examples = {},
         executable = true,
     },
     {
@@ -693,7 +642,7 @@ ns.CommandDefinitions.RegisterMany({
         console = false,
         responseMode = "structured",
         packets = { "RESULT" },
-        examples = { ".gobject group turn 1001", ".gobject group turn 1001 1.57" },
+        examples = {},
         executable = true,
     },
     {
@@ -711,7 +660,7 @@ ns.CommandDefinitions.RegisterMany({
         console = false,
         responseMode = "structured",
         packets = { "RESULT" },
-        examples = { ".gobject group nudge 1001 F 0.5", ".gobject group nudge 1001 1 0 0" },
+        examples = {},
         executable = true,
     },
     {
@@ -729,14 +678,14 @@ ns.CommandDefinitions.RegisterMany({
         console = false,
         responseMode = "structured",
         packets = { "RESULT" },
-        examples = { ".gobject group rotate 1001 15", ".gobject group rotate 1001 0 5 0" },
+        examples = {},
         executable = true,
     },
     {
         path = { "gobject", "group", "scale" },
         aliases = withGobAlias({ "gobject", "group", "scale" }),
         syntax = ".gobject group scale <group-guid> <factor>",
-        description = "Uniform scale offsets/size всей группы.",
+        description = "Умножить размер объектов и расстояния до корня на заданный коэффициент. Для группы из декора масштаб каждого объекта должен оставаться от 0.1 до 3.",
         args = {
             { name = "groupGuid", type = "spawnId", required = true },
             { name = "factor", type = "number", required = true },
@@ -745,14 +694,14 @@ ns.CommandDefinitions.RegisterMany({
         console = false,
         responseMode = "structured",
         packets = { "RESULT" },
-        examples = { ".gobject group scale 1001 1.1" },
+        examples = {},
         executable = true,
     },
     {
         path = { "gobject", "group", "relocate" },
         aliases = withGobAlias({ "gobject", "group", "relocate" }),
         syntax = ".gobject group relocate <group-guid> <map> <x> <y> <z> <o> confirm",
-        description = "Перенос группы на другую карту/координаты; обязателен confirm. Async job.",
+        description = "Перенести группу на указанные координаты. Требуется confirm. Для групп из декора перенос на другую карту запрещён.",
         args = {
             { name = "groupGuid", type = "spawnId", required = true },
             { name = "mapId", type = "number", required = true },
@@ -766,7 +715,7 @@ ns.CommandDefinitions.RegisterMany({
         console = false,
         responseMode = "structured",
         packets = { "RESULT" },
-        examples = { ".gobject group relocate 1001 0 -9123 396.5 92.1 1.2 confirm" },
+        examples = {},
         executable = true,
     },
     {
@@ -785,16 +734,16 @@ ns.CommandDefinitions.RegisterMany({
     {
         path = { "gobject", "group", "cleanup" },
         aliases = withGobAlias({ "gobject", "group", "cleanup" }),
-        syntax = ".gobject group cleanup confirm",
-        description = "Удалить orphan metadata (без GO); обязателен confirm.",
+        syntax = ".gobject group cleanup [confirm]",
+        description = "Проверить корни и связи без соответствующих объектов. Для очистки повторите с confirm в течение 60 секунд. Физические объекты сохранятся.",
         args = {
-            { name = "confirm", type = "literal", required = true, choices = { "confirm" } },
+            { name = "confirm", type = "literal", required = false, choices = { "confirm" } },
         },
         destructive = "metadata",
         console = false,
         responseMode = "structured",
         packets = { "RESULT" },
-        examples = { ".gobject group cleanup confirm" },
+        examples = { ".gobject group cleanup" },
         executable = true,
     },
 
@@ -834,7 +783,7 @@ ns.CommandDefinitions.RegisterMany({
         path = { "gobject", "blueprint", "info" },
         aliases = withGobAlias({ "gobject", "blueprint", "info" }),
         syntax = ".gobject blueprint info <$key|$name>",
-        description = "Header/public/parts/members шаблона.",
+        description = "Показать состав и доступ к шаблону GO. Для ключа D123 показать дерево декора и цвета.",
         args = { { name = "name", type = "string", required = true } },
         destructive = false,
         console = false,
@@ -847,13 +796,13 @@ ns.CommandDefinitions.RegisterMany({
         path = { "gobject", "blueprint", "new" },
         aliases = withGobAlias({ "gobject", "blueprint", "new" }),
         syntax = ".gobject blueprint new $name",
-        description = "Снимок active GobGroup -> новый private шаблон.",
+        description = "Сохранить активную группу GO. С включёнными шаблонами декора связанная группа получает приватный ключ вида D123 с вложенными связями и покраской.",
         args = { { name = "name", type = "string", required = true } },
         destructive = "metadata",
         console = false,
         responseMode = "structured",
         packets = { "BLUEPRINT_RESULT", "BLUEPRINT_INFO" },
-        examples = { ".gobject blueprint new TableScope" },
+        examples = {},
         executable = true,
     },
     {
@@ -866,33 +815,33 @@ ns.CommandDefinitions.RegisterMany({
         console = false,
         responseMode = "structured",
         packets = { "BLUEPRINT_RESULT", "BLUEPRINT_INFO" },
-        examples = { ".gobject blueprint update 1-42" },
+        examples = {},
         executable = true,
     },
     {
         path = { "gobject", "blueprint", "spawn" },
         aliases = withGobAlias({ "gobject", "blueprint", "spawn" }),
         syntax = ".gobject blueprint spawn <$key|$name>",
-        description = "Поставить шаблон у игрока новой независимой GobGroup.",
+        description = "Поставить шаблон GO новой группой у персонажа. Для D123 запросить установку декора с проверкой склада и подтверждением.",
         args = { { name = "name", type = "string", required = true } },
         destructive = "db",
         console = false,
         responseMode = "structured",
         packets = { "BLUEPRINT_RESULT", "BLUEPRINT_STATUS" },
-        examples = { ".gobject blueprint spawn 1-42" },
+        examples = {},
         executable = true,
     },
     {
         path = { "gobject", "blueprint", "delete" },
         aliases = withGobAlias({ "gobject", "blueprint", "delete" }),
         syntax = ".gobject blueprint delete <$key|$name>",
-        description = "Soft-delete шаблона.",
+        description = "Удалить шаблон. Для D123 требуется подтверждение. Уже размещённые группы останутся на месте.",
         args = { { name = "name", type = "string", required = true } },
         destructive = "metadata",
         console = false,
         responseMode = "structured",
         packets = { "BLUEPRINT_RESULT" },
-        examples = { ".gobject blueprint delete 1-42" },
+        examples = {},
         executable = true,
     },
     {
@@ -908,7 +857,7 @@ ns.CommandDefinitions.RegisterMany({
         console = false,
         responseMode = "structured",
         packets = { "BLUEPRINT_RESULT" },
-        examples = { ".gobject blueprint rename 1-42 NewName" },
+        examples = {},
         executable = true,
     },
     {
@@ -924,14 +873,14 @@ ns.CommandDefinitions.RegisterMany({
         console = false,
         responseMode = "structured",
         packets = { "BLUEPRINT_RESULT" },
-        examples = { ".gobject blueprint set-public 1-42 1" },
+        examples = {},
         executable = true,
     },
     {
         path = { "gobject", "blueprint", "member", "add" },
         aliases = withGobAlias({ "gobject", "blueprint", "member", "add" }),
         syntax = ".gobject blueprint member add object|group <key> <anchor> <guid>",
-        description = "Добавить GO или группу в шаблон (relative к root).",
+        description = "Добавить объект или группу в шаблон относительно корня." .. blueprintRules,
         args = {
             { name = "kind", type = "string", required = true },
             { name = "name", type = "string", required = true },
@@ -942,7 +891,7 @@ ns.CommandDefinitions.RegisterMany({
         console = false,
         responseMode = "structured",
         packets = { "BLUEPRINT_RESULT", "BLUEPRINT_INFO" },
-        examples = { ".gobject blueprint member add object 1-42 11800006 11800010" },
+        examples = {},
         executable = true,
     },
     {
@@ -959,7 +908,7 @@ ns.CommandDefinitions.RegisterMany({
         console = false,
         responseMode = "structured",
         packets = { "BLUEPRINT_RESULT", "BLUEPRINT_INFO" },
-        examples = { ".gobject blueprint member remove object 1-42 3" },
+        examples = {},
         executable = true,
     },
     {
@@ -976,7 +925,7 @@ ns.CommandDefinitions.RegisterMany({
         console = false,
         responseMode = "structured",
         packets = { "BLUEPRINT_RESULT", "BLUEPRINT_INFO" },
-        examples = { ".gobject blueprint member replace 1-42 3 12345" },
+        examples = {},
         executable = true,
     },
     {
@@ -992,23 +941,23 @@ ns.CommandDefinitions.RegisterMany({
         console = false,
         responseMode = "structured",
         packets = { "BLUEPRINT_RESULT", "BLUEPRINT_INFO" },
-        examples = { ".gobject blueprint member setroot 1-42 5" },
+        examples = {},
         executable = true,
     },
     {
         path = { "gobject", "blueprint", "member", "setcenter" },
         aliases = withGobAlias({ "gobject", "blueprint", "member", "setcenter" }),
-        syntax = ".gobject blueprint member setcenter <key> [player]",
-        description = "Поставить виртуальный центр (по умолчанию - поза игрока).",
+        syntax = ".gobject blueprint member setcenter <key> [player|here|root]",
+        description = "Виртуальный центр в позиции игрока (player, here или без параметра). В V2 корневой объект сохраняется, а root ставит центр на его месте. В старом режиме центр игрока исключает корневой объект из шаблона.",
         args = {
             { name = "name", type = "string", required = true },
-            { name = "mode", type = "string", required = false },
+            { name = "mode", type = "choice", choices = { "player", "here", "root" }, required = false },
         },
         destructive = "metadata",
         console = false,
         responseMode = "structured",
         packets = { "BLUEPRINT_RESULT", "BLUEPRINT_INFO" },
-        examples = { ".gobject blueprint member setcenter 1-42 player" },
+        examples = {},
         executable = true,
     },
     {
@@ -1027,14 +976,30 @@ ns.CommandDefinitions.RegisterMany({
 
     ---------------------------------------------------------------------------
     -- Collection - custom_collection_commands.cpp
-    -- В каталог входит только GM-лист `.collection add`; `.collection` открывает
-    -- окно игрока, а `.collection list|remove` в этот браузер не выносятся.
     ---------------------------------------------------------------------------
+    {
+        path = { "collection" },
+        syntax = ".collection",
+        description = "Открыть прежнюю коллекцию объектов. Если включена серверная коллекция, для установки декора используйте .worldsettings и /nnplot. RBAC 3068.",
+        args = {},
+        destructive = false, console = false, responseMode = "system",
+        examples = { ".collection" },
+        executable = true,
+    },
+    {
+        path = { "collection", "list" },
+        syntax = ".collection list [character]",
+        description = "Показать Entry, остатки и число размещений в прежней коллекции объектов. Укажите имя персонажа, в том числе офлайн. Без имени используется цель или ваш персонаж. При включённой серверной коллекции команда недоступна. RBAC 3069.",
+        args = { { name = "character", type = "player", required = false } },
+        destructive = false, console = true, responseMode = "system",
+        examples = { ".collection list" },
+        executable = true,
+    },
     {
         path = { "collection", "add" },
         serverPath = "collection add",
         syntax = ".collection add <entry> [count] [character]",
-        description = "Выдать объект в коллекцию аккаунта цели (или персонажа по имени). count по умолчанию 1. Берутся только декор, стулья и почтовые ящики с моделью.",
+        description = "Добавить объекты по Entry в прежнюю коллекцию аккаунта. Количество от 1 до 1000000, по умолчанию 1. Без имени используется цель или ваш персонаж. При включённой серверной коллекции команда недоступна. RBAC 3069.",
         args = {
             { name = "entry", type = "entry", required = true },
             { name = "count", type = "number", required = false, default = 1 },
@@ -1043,23 +1008,314 @@ ns.CommandDefinitions.RegisterMany({
         destructive = "db",
         console = true,
         responseMode = "system",
-        examples = { ".collection add 185519", ".collection add 185519 5", ".collection add 185519 1 Bob" },
+        examples = {},
         executable = true,
+    },
+    {
+        path = { "collection", "remove" },
+        syntax = ".collection remove <entry> [count] [character]",
+        description = "Списать от 1 до 1000000 объектов по Entry из прежней коллекции аккаунта, по умолчанию 1. Без имени используется цель или ваш персонаж. Проверьте .collection list. При включённой серверной коллекции команда недоступна. RBAC 3069.",
+        args = {
+            { name = "entry", type = "entry", required = true },
+            { name = "count", type = "number", required = false, default = 1 },
+            { name = "character", type = "player", required = false },
+        },
+        destructive = "db", console = true, responseMode = "system",
+        examples = {},
+        executable = true,
+    },
+    {
+        path = { "collection", "meshprobe" },
+        syntax = ".collection meshprobe [FileDataID]",
+        description = "Диагностика вне карт жилья. Укажите FileDataID модели для временного MeshObject. Ноль или вызов без аргумента убирает предыдущий образец. RBAC 3069.",
+        args = { { name = "fileDataId", type = "number", required = false } },
+        destructive = false, console = false, responseMode = "system",
+        examples = {},
+        executable = false,
     },
 
     ---------------------------------------------------------------------------
-    -- WorldSettings - custom_worldsettings_commands.cpp
+    -- WorldSettings / WorldDecor - custom_worldsettings_commands.cpp, custom_worlddecor_build_commands.cpp
+    -- Каталог GM доступен с уровня 2. Сервер отдельно проверяет RBAC.
     ---------------------------------------------------------------------------
     {
         path = { "worldsettings" },
         serverPath = "worldsettings",
         syntax = ".worldsettings",
-        description = "Включить или выключить режим настройки мира: телепорт, записка и перемещение своих объектов. Не чаще раза в 2 секунды; режим не переживает выход из игры.",
+        description = "Включить настройку мира. Правый клик по своему объекту открывает меню. Для декора откройте /nnplot. В серверной коллекции выберите .gm off для личных вещей или .gm on для служебного каталога при наличии прав. Повторная .worldsettings закрывает участок. Интервал 2 секунды. RBAC 3067.",
         args = {},
         destructive = false,
         console = false,
         responseMode = "system",
-        examples = { ".worldsettings" },
+        executable = true,
+    },
+    {
+        path = { "gdecor" },
+        syntax = ".gdecor",
+        description = "Показать команды мирового декора. Подробности даёт .gdecor help <подкоманда>. ID размещения берите из .gdecor near, ID копии из .gdecor stock. Entry обозначает тип декора. Старое имя .worlddecor тоже работает. RBAC 3067.",
+        args = {},
+        destructive = false, console = false, responseMode = "system",
+        examples = { ".gdecor" },
+        executable = true,
+    },
+    {
+        path = { "gdecor", "help" },
+        syntax = ".gdecor help [подкоманда]",
+        description = "Открыть справку по мировому декору или одной команде. Укажите её название без точки и аргументов. RBAC 3067.",
+        args = { { name = "subcommand", type = "string", required = false } },
+        destructive = false, console = false, responseMode = "system",
+        examples = { ".gdecor help", ".gdecor help duplicate", ".gdecor help editgo", ".gdecor help fromgo", ".gdecor help bp" },
+        executable = true,
+    },
+    {
+        path = { "gdecor", "bp" },
+        syntax = ".gdecor bp <действие> [параметры]",
+        description = "Личные и служебные шаблоны Battle.net для групп от 2 до 128 предметов. Включите .worldsettings и откройте /nngroup. Команда tree показывает состав, check проверяет запас, save сохраняет шаблон, list выводит список. Для copy, spawn, store и erase подтвердите действие через confirm в течение 60 секунд. RBAC 3067.",
+        args = { { name = "action", type = "choice", choices = { "list", "tree", "check", "save", "spawn", "copy", "store", "erase", "confirm" }, required = true },
+            { name = "params", type = "string", required = false } },
+        destructive = "db", console = false, responseMode = "system",
+        examples = { ".gdecor bp list", ".gdecor bp save decor 42 Лагерь", ".gdecor bp check plan D123", ".gdecor bp copy go 184" },
+        executable = false,
+    },
+    {
+        path = { "gdecor", "edit" },
+        syntax = ".gdecor edit",
+        description = "Обновить данные личного участка, хранилища и лимита после включения .worldsettings. Проверьте /nnplot status и откройте редактор через /nnplot. RBAC 3067.",
+        args = {},
+        destructive = false, console = false, responseMode = "system",
+        examples = { ".gdecor edit" },
+        executable = true,
+    },
+    {
+        path = { "gdecor", "editgo" },
+        syntax = ".gdecor editgo <GUID спавна>",
+        description = "Для ГМ со служебной библиотекой и RBAC 3116. Включите .gm on и .worldsettings рядом со своим постоянным GO. Если редактор открыт, закройте его через /nnplot off. Укажите GUID спавна из .gobject target и откройте /nnplot. После переноса, поворота или смены масштаба (от 0,1 до 3) правка завершится. Объект останется в мире и не попадёт на склад.",
+        args = { { name = "spawnId", type = "spawnId", required = true } },
+        destructive = false, console = false, responseMode = "system",
+        examples = {},
+        executable = true,
+    },
+    {
+        path = { "gdecor", "endgo" },
+        syntax = ".gdecor endgo",
+        description = "Отменить правку GO, выбранного через .gdecor editgo, до отправки изменений на сохранение. Оставьте .gm on и .worldsettings включёнными. Объект не попадёт на склад. RBAC 3116.",
+        args = {},
+        destructive = false, console = false, responseMode = "system",
+        examples = { ".gdecor endgo" },
+        executable = true,
+    },
+    {
+        path = { "gdecor", "near" },
+        syntax = ".gdecor near [радиус 1-100]",
+        description = "Найти до 20 ближайших предметов мирового декора в вашей RP-фазе и слоях. Радиус по умолчанию 15 м. Для команд берите ID размещения. ID модели и GUID владельца указаны отдельно. RBAC 3067.",
+        args = { { name = "radius", type = "number", required = false } },
+        destructive = false, console = false, responseMode = "system",
+        examples = { ".gdecor near", ".gdecor near 100" },
+        executable = true,
+    },
+    {
+        path = { "gdecor", "target" },
+        syntax = ".gdecor target",
+        description = "Узнать ID размещения ближайшего видимого предмета мирового декора в радиусе 100 м. RBAC 3067.",
+        args = {},
+        destructive = false, console = false, responseMode = "system",
+        examples = { ".gdecor target" },
+        executable = true,
+    },
+    {
+        path = { "gdecor", "info" },
+        syntax = ".gdecor info <ID размещения>",
+        description = "Показать сведения о видимом предмете в радиусе 100 м. Укажите ID размещения из .gdecor target или .gdecor near. В серверной коллекции здесь можно узнать текущую ревизию. RBAC 3067.",
+        args = { { name = "decorId", type = "number", required = true } },
+        destructive = false, console = false, responseMode = "system",
+        examples = { ".gdecor info 42" },
+        executable = true,
+    },
+    {
+        path = { "gdecor", "match" },
+        syntax = ".gdecor match <Entry GO>",
+        description = "Проверить модель GO по Entry шаблона и найти декор с тем же файлом. Поиск не изменяет объект, его владельца и запасы декора. RBAC 3067.",
+        args = { { name = "entry", type = "entry", required = true } },
+        destructive = false, console = false, responseMode = "system",
+        examples = { ".gdecor match 185519" },
+        executable = true,
+    },
+    {
+        path = { "gdecor", "stock" },
+        syntax = ".gdecor stock [entry] [страница]",
+        description = "В служебном каталоге укажите Entry для проверки модели. Через .gm off откройте личный склад Battle.net с ID и цветами свободных вещей. В прежнем режиме показаны окрашенные копии персонажа. Для всех моделей на складе укажите 0, страницы с 1. RBAC 3067.",
+        args = {
+            { name = "entry", type = "entry", required = false },
+            { name = "page", type = "number", required = false },
+        },
+        destructive = false, console = false, responseMode = "system",
+        examples = { ".gdecor stock", ".gdecor stock 0 2" },
+        executable = true,
+    },
+    {
+        path = { "gdecor", "add" },
+        syntax = ".gdecor add <entry> [ID со склада]",
+        description = "Поставить декор у ног. Для конкретной вещи укажите Entry и ID из одной строки .gdecor stock. Без ID личная коллекция расходует экземпляр без окраски. В служебном режиме можно указать Entry из каталога, даже если окно поиска закрыто." .. decorBuildRules,
+        args = {
+            { name = "entry", type = "entry", required = true },
+            { name = "storedId", type = "number", required = false },
+        },
+        destructive = "db", console = false, responseMode = "system",
+        examples = {},
+        executable = true,
+    },
+    {
+        path = { "gdecor", "duplicate" },
+        syntax = ".gdecor duplicate <ID> <revision>",
+        description = "Поставить у ног копию одного предмета с его поворотом и масштабом, без связей и окраски. Для формы GO недоступно. В серверной коллекции .gm off расходует свободную неокрашенную вещь, .gm on использует служебный каталог. ID и ревизию покажет .gdecor target." .. decorBuildRules,
+        args = {
+            { name = "decorId", type = "number", required = true },
+            { name = "revision", type = "number", required = true },
+        },
+        destructive = "db", console = false, responseMode = "system",
+        examples = {},
+        executable = true,
+    },
+    {
+        path = { "gdecor", "move" },
+        syntax = ".gdecor move <ID размещения> [X Y Z]",
+        description = "Переместить предмет к себе или указать все три абсолютные координаты X Y Z." .. decorBuildRules,
+        args = {
+            { name = "decorId", type = "number", required = true },
+            { name = "x", type = "number", required = false },
+            { name = "y", type = "number", required = false },
+            { name = "z", type = "number", required = false },
+        },
+        destructive = "db", console = false, responseMode = "system",
+        examples = {},
+        executable = true,
+    },
+    {
+        path = { "gdecor", "turn" },
+        syntax = ".gdecor turn <ID размещения> <градусы>",
+        description = "Довернуть предмет вокруг оси Z на указанное число градусов относительно текущего угла." .. decorBuildRules,
+        args = {
+            { name = "decorId", type = "number", required = true },
+            { name = "degrees", type = "number", required = true },
+        },
+        destructive = "db", console = false, responseMode = "system",
+        examples = {},
+        executable = true,
+    },
+    {
+        path = { "gdecor", "scale" },
+        syntax = ".gdecor scale <ID размещения> <0.01-5>",
+        description = "Задать масштаб предмета от 0.01 до 5 включительно." .. decorBuildRules,
+        args = {
+            { name = "decorId", type = "number", required = true },
+            { name = "scale", type = "number", required = true },
+        },
+        destructive = "db", console = false, responseMode = "system",
+        examples = {},
+        executable = true,
+    },
+    {
+        path = { "gdecor", "store" },
+        syntax = ".gdecor store <ID размещения>",
+        description = "Снять предмет по ID размещения из .gdecor near. В серверной коллекции сначала отсоедините предмет и его вложения. Личная вещь вернётся на склад Battle.net, служебная спишется. В прежнем режиме склад сохраняет окрашенные копии." .. decorBuildRules,
+        args = { { name = "decorId", type = "number", required = true } },
+        destructive = "db", console = false, responseMode = "system",
+        examples = {},
+        executable = true,
+    },
+    {
+        path = { "gdecor", "convert" },
+        syntax = ".gdecor convert <ID> <go|decor> <revision> [group]",
+        description = "Укажите go для создания постоянного GO с GUID спавна (.gobject add) или decor для возврата (.gobject delete). ID и ревизию покажет .gdecor info <ID>. Для всей группы добавьте group после ревизии любого участника. Сохраняются связи, позиции, повороты и масштаб. Для перевода группы в GO нужны также RBAC 3010 и 3012, для возврата в декор нужен 3017. Без group выберите одиночный предмет в радиусе 100 м." .. spawnConversionRules,
+        args = {
+            { name = "decorId", type = "number", required = true },
+            { name = "form", type = "choice", choices = { "go", "decor" }, required = true },
+            { name = "revision", type = "number", required = true },
+            groupScope,
+        },
+        destructive = "db", console = false, responseMode = "system",
+        examples = {},
+        executable = true,
+    },
+    {
+        path = { "gdecor", "fromgo" },
+        syntax = ".gdecor fromgo <GUID спавна> [group]",
+        description = "Заменить свой GO декором. Добавьте group после GUID любого участника для всей группы. Нужны GUID спавна из .gobject target и право .gobject delete, для группы также RBAC 3017. Спавны удаляются, позиции, повороты и масштаб сохраняются. У декора восстановятся прежние связи. Обычные GO без действий и сценариев с моделью M2 станут служебным декором с привязкой к корню группы." .. spawnConversionRules,
+        args = {
+            { name = "spawnId", type = "spawnId", required = true },
+            groupScope,
+        },
+        destructive = "db", console = false, responseMode = "system",
+        examples = {},
+        executable = true,
+    },
+    {
+        path = { "gdecor", "return" },
+        syntax = ".gdecor return <ID> <revision>",
+        description = "Вернуть свою вещь на склад Battle.net в виде декора. Сначала замените постоянный GO через .gdecor fromgo <GUID спавна>. Для группы добавьте group, затем отсоедините нужный предмет в редакторе. RBAC 3067." .. personalDecorRules,
+        args = {
+            { name = "decorId", type = "number", required = true },
+            { name = "revision", type = "number", required = true },
+        },
+        destructive = "db", console = false, responseMode = "system",
+        examples = {},
+        executable = true,
+    },
+    {
+        path = { "gdecor", "bring" },
+        syntax = ".gdecor bring <ID> <revision>",
+        description = "Переместить к персонажу свою прежнюю проекцию GO. Для постоянного спавна используйте .gobject move <GUID спавна>. RBAC 3067." .. personalDecorRules,
+        args = {
+            { name = "decorId", type = "number", required = true },
+            { name = "revision", type = "number", required = true },
+        },
+        destructive = "db", console = false, responseMode = "system",
+        examples = {},
+        executable = true,
+    },
+    -- Для связей сервер принимает ID размещения или полный GUID Housing-1-...
+    -- Оставляем значения строками, чтобы сохранить GUID и все цифры ID.
+    {
+        path = { "gdecor", "group" },
+        syntax = ".gdecor group <ID размещения>",
+        description = "Показать опору, корень, размер ветви и ID предметов, прикреплённых напрямую. В редакторе /nnplot при включённой группировке укажите ID своего размещения из .gdecor near или полный GUID декора. Для выбранного предмета введите /nnplot group. RBAC 3067.",
+        args = { { name = "decorId", type = "string", required = true } },
+        destructive = false, console = false, responseMode = "system",
+        examples = { ".gdecor group 42" },
+        executable = true,
+    },
+    {
+        path = { "gdecor", "attach" },
+        syntax = ".gdecor attach <ID предмета> <ID опоры>",
+        description = "Привязать предмет к опоре без смещения. Нужны два своих видимых предмета и включённая группировка. Личный и служебный декор связывать нельзя. Опора должна быть вне ветви предмета. Выберите опору и введите /nnplot support, затем выберите предмет и введите /nnplot attach. RBAC 3067.",
+        args = {
+            { name = "decorId", type = "string", required = true },
+            { name = "parentId", type = "string", required = true },
+        },
+        destructive = "db", console = false, responseMode = "system",
+        examples = {},
+        executable = true,
+    },
+    {
+        path = { "gdecor", "detach" },
+        syntax = ".gdecor detach <ID размещения>",
+        description = "Снять свой видимый предмет с опоры. Вся ветвь останется на месте, связи внутри неё сохранятся. В редакторе /nnplot нужна доступная группировка. Для выбранного предмета введите /nnplot detach. RBAC 3067.",
+        args = { { name = "decorId", type = "string", required = true } },
+        destructive = "db", console = false, responseMode = "system",
+        examples = {},
+        executable = true,
+    },
+    {
+        path = { "gdecor", "transfer" },
+        syntax = ".gdecor transfer <ID размещения> <GUID персонажа> [confirm]",
+        description = "При включённой серверной коллекции передача отключена. В прежнем режиме проверьте предмет в радиусе 100 м, получателя и связи. Повторите с confirm в течение 60 секунд. Связи предмета разорвутся, позиции сохранятся. Настройка мира закроется у обоих владельцев. Только ГМ с RBAC 3111.",
+        args = {
+            { name = "decorId", type = "number", required = true },
+            { name = "recipientGuid", type = "guid", required = true },
+            { name = "confirmation", type = "choice", choices = { "confirm" }, required = false },
+        },
+        destructive = "db", console = false, responseMode = "system",
+        examples = {},
         executable = true,
     },
 })

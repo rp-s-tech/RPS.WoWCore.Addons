@@ -14,6 +14,7 @@
 ## SavedVariablesPerCharacter: NobleNextCharDB
 NobleNext_Core.lua
 Core/SettingsPanel.lua
+Core/ActionColors.lua
 Core/RPSClient.lua
 Modules/UnitFrames/RPS.lua
 Core/QuickActions.lua
@@ -28,6 +29,12 @@ Modules/RoleplayMessages/Typing.lua
 Modules/AurasEmotes/Init.lua
 Modules/Appearance/Init.lua
 Modules/WorldObjects/Init.lua
+Modules/WorldObjects/Query.lua
+Modules/WorldObjects/Trade.lua
+Modules/WorldObjects/Workshop.lua
+Modules/WorldObjects/Context.lua
+Modules/WorldObjects/Hover.lua
+Modules/WorldObjects/Picking.lua
 Modules/Transmog/Outfits.lua
 Modules/Transmog/MogIt.lua
 Modules/Transmog/Wardrobe.lua
@@ -39,6 +46,16 @@ Modules/CharacterFrame/RPS.lua
 Modules/CharacterFrame/Init.lua
 Modules/Reputation/State.lua
 Modules/Reputation/Frame.lua
+Modules/Properties/State.lua
+Modules/Properties/NativePrices.lua
+Modules/Properties/WorldStock.lua
+Modules/Properties/WorldStockView.lua
+Modules/Properties/WorldModelPreview.lua
+Modules/Properties/Editor.lua
+Modules/Properties/WorldDyes.lua
+Modules/WorldObjects/SelectionFilter.lua
+Modules/Properties/GroupTools.lua
+Modules/Properties/View.lua
 Modules/CombatPrompt/Init.lua
 Modules/CharacterCreation/State.lua
 Modules/CharacterCreation/Wizard.lua

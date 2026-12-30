@@ -171,6 +171,12 @@ class GmWhisperChunkingRuntime(_UcmIntegrationRuntime):
     def test_missing_chatthrottlelib_falls_back_to_sendchatmessage(self):
         self.run_case("core_whisper_fallback")
 
+    def test_modern_whispers_without_globals_and_no_retry_on_restriction(self):
+        self.run_case("core_modern_whisper")
+
+    def test_secret_values_are_rejected_and_structured_queries_stay_on_addon_channel(self):
+        self.run_case("core_whisper_secret_and_structured")
+
 
 class UnlimitedChatMessageCompatRuntime(_UcmIntegrationRuntime):
     """NobleNextCompat patch around the vendored UnlimitedChatMessage addon."""

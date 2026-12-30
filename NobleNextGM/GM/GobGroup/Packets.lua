@@ -20,6 +20,7 @@ local infoPending = nil
 local listPending = nil
 local nearPending = nil
 local blueprintListPending = nil
+local blueprintInfoPending
 
 local state = {
     capsMap = capsMap,
@@ -237,21 +238,47 @@ local function handleCaps(parts)
     mergeCapsChunk(normalizedIndex, chunkCount, fields)
 end
 
+local function isFlag(value)
+    if not value then return false end
+    value = value:lower()
+    return value == "0" or value == "false" or value == "no" or toFlag(value)
+end
+
+local function completeObjectFields(parts, phaseIndex)
+    -- Do not let parseObjectFields replace missing coordinates with zeroes.
+    for i = 3, 8 do
+        if not tonumber(parts[i]) then return false end
+    end
+    return tonumber(parts[phaseIndex]) ~= nil
+end
+
 local function handleInfoBegin(parts)
+    infoPending = nil
+    local object = ns.Util.SpawnId(parts[2])
+    local root = parts[3] == "0" and 0 or ns.Util.SpawnId(parts[3])
+    local count = tonumber(parts[5])
+    if not object or not root or not count or count < 0 or count > 128 or count ~= math.floor(count)
+        or (root == 0 and count ~= 0) or not isFlag(parts[6]) or not isFlag(parts[7]) then return end
     infoPending = {
-        objectGuid = ns.Util.SpawnId(parts[2]) or 0,
-        groupRoot = ns.Util.SpawnId(parts[3]) or 0,
+        objectGuid = object,
+        groupRoot = root,
         name = parts[4] or "",
-        memberCount = tonumber(parts[5]) or 0,
+        memberCount = count,
         dirty = toFlag(parts[6]),
         busy = toFlag(parts[7]),
         object = nil,
         members = {},
+        seen = {},
     }
 end
 
 local function handleInfoObject(parts)
     if not infoPending then
+        return
+    end
+    if infoPending.object or not completeObjectFields(parts, 11) or not isFlag(parts[9]) or not isFlag(parts[10])
+        or ns.Util.SpawnId(parts[2]) ~= infoPending.objectGuid then
+        infoPending = nil
         return
     end
     infoPending.object = parseObjectFields(parts, 2)
@@ -263,6 +290,12 @@ local function handleInfoMember(parts)
         return
     end
     local row = parseObjectFields(parts, 2, true, false)
+    if not completeObjectFields(parts, 9) or row.guid == 0 or row.guid == infoPending.groupRoot
+        or infoPending.seen[row.guid] or #infoPending.members >= infoPending.memberCount then
+        infoPending = nil
+        return
+    end
+    infoPending.seen[row.guid] = true
     row.serverPhaseId = tonumber(parts[9]) or 0
     infoPending.members[#infoPending.members + 1] = row
 end
@@ -271,14 +304,15 @@ local function handleInfoEnd(parts)
     if not infoPending then
         return
     end
-    local endGuid = ns.Util.SpawnId(parts[2])
-    if endGuid and infoPending.objectGuid ~= 0 and endGuid ~= infoPending.objectGuid then
-        if ns.PrintDebug then
-            ns.PrintDebug("GobGroup INFO_END guid mismatch")
-        end
-    end
-    state.info = infoPending
+    local info = infoPending
     infoPending = nil
+    -- Never publish a partial group or combine an old reply with a new one.
+    if ns.Util.SpawnId(parts[2]) ~= info.objectGuid or not info.object
+        or #info.members ~= info.memberCount or info.object.inGroup ~= (info.groupRoot ~= 0)
+        or info.object.isRoot ~= (info.objectGuid == info.groupRoot)
+        or (info.object.inGroup and not info.object.isRoot and not info.seen[info.objectGuid]) then return end
+    info.seen = nil
+    state.info = info
     notify("info", state.info)
 end
 
@@ -452,7 +486,7 @@ end
 
 local function handleBlueprintInfo(parts)
     -- INFO|key|id|owner|name|physMembers|public|canMutate|canSetPublic|virtualRoot|description
-    state.blueprintInfo = {
+    blueprintInfoPending = {
         key = parts[2] or "",
         id = tonumber(parts[3]) or 0,
         ownerAccount = tonumber(parts[4]) or 0,
@@ -469,37 +503,54 @@ local function handleBlueprintInfo(parts)
 end
 
 local function handleBlueprintInfoPart(parts)
-    if not state.blueprintInfo then
+    if not blueprintInfoPending then
         return
     end
-    state.blueprintInfo.parts[#state.blueprintInfo.parts + 1] = {
+    table.insert(blueprintInfoPending.parts, {
         id = tonumber(parts[2]) or 0,
         type = parts[3] or "base",
         label = parts[4] or "",
         sourceRoot = ns.Util.SpawnId(parts[5]) or 0,
-    }
+    })
 end
 
 local function handleBlueprintInfoMember(parts)
-    if not state.blueprintInfo then
+    if not blueprintInfoPending then
         return
     end
-    -- MEMBER|id|partId|sort|isRoot|entry
-    state.blueprintInfo.entries[#state.blueprintInfo.entries + 1] = {
+    -- Older servers omit size. A missing value is distinct from model default (-1).
+    table.insert(blueprintInfoPending.entries, {
         id = tonumber(parts[2]) or 0,
         partId = tonumber(parts[3]) or 0,
         sort = tonumber(parts[4]) or 0,
         isRoot = (parts[5] == "1"),
         entry = tonumber(parts[6]) or 0,
+        size = tonumber(parts[7]),
         index = tonumber(parts[2]) or 0, -- compat
-    }
+    })
 end
 
-local function handleBlueprintInfoEnd()
-    if not state.blueprintInfo then
+local function handleBlueprintInfoEnd(parts)
+    local info = blueprintInfoPending
+    blueprintInfoPending = nil
+    if not info or info.key == "" or parts[2] ~= info.key then return end
+    local seen, roots = {}, 0
+    for _, row in ipairs(info.entries) do
+        if row.isRoot then roots = roots + 1 end
+        if row.id <= 0 or seen[row.id] or (row.entry == 0) ~= (row.isRoot and info.virtualRoot) then
+            notify("blueprint_incomplete", info.key)
+            return
+        end
+        seen[row.id] = true
+    end
+    if roots ~= 1 or #info.entries ~= info.members + (info.virtualRoot and 1 or 0) then
+        notify("blueprint_incomplete", info.key)
         return
     end
-    notify("blueprint_info", state.blueprintInfo)
+    info.format = tonumber(parts[3]) or 1
+    info.hierarchyEnabled = parts[4] == "1"
+    state.blueprintInfo = info
+    notify("blueprint_info", info)
 end
 
 local function handleBlueprintResult(parts)
@@ -579,7 +630,7 @@ function P.HandleMessage(message)
     elseif kind == "BLUEPRINT_INFO_MEMBER" then
         handleBlueprintInfoMember(parts)
     elseif kind == "BLUEPRINT_INFO_END" then
-        handleBlueprintInfoEnd()
+        handleBlueprintInfoEnd(parts)
     elseif kind == "BLUEPRINT_RESULT" then
         handleBlueprintResult(parts)
     elseif kind == "BLUEPRINT_STATUS" then

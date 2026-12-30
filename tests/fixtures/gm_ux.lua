@@ -24,7 +24,8 @@ local function object(kind, name, parent, template)
     function f:SetTextColor(...) self.textColor={...} end
     function f:GetUnboundedStringWidth()
         -- Exercise the long/short label choice without assuming a real font renderer.
-        local widths={["Замена"]=46,["Активир."]=54,["Удалить"]=49,["К объекту"]=58,["В группу"]=52,["Ближайший"]=70}
+        local widths={["Декор"]=36,["Активир."]=54,["Удалить"]=49,["К объекту"]=58,["В группу"]=52,["Ближайший"]=70,
+            ["Поставить"]=65,["Дубль"]=38}
         return widths[self.text] or 36
     end
     function f:SetEnabled(enabled) self.enabled=enabled end
@@ -51,6 +52,8 @@ local function object(kind, name, parent, template)
     function f:SetDesaturated(value) self.desaturated=value end
     function f:SetBlendMode(mode) self.blendMode=mode end
     function f:IsEnabled() return self.enabled~=false end
+    function f:Disable() self.enabled=false end
+    function f:Enable() self.enabled=true end
     function f:SetNormalTexture(path) self.normalTexture=path end
     function f:GetNormalTexture()
         if not self.normalRegion then self.normalRegion=object("Texture",nil,self) end
@@ -63,6 +66,7 @@ local function object(kind, name, parent, template)
     function f:Hide() self.shown=false end
     function f:Show() self.shown=true end
     function f:IsShown() return self.shown~=false end
+    function f:IsVisible() return self:IsShown() and (not self.parent or self.parent:IsVisible()) end
     function f:SetShown(shown) self.shown=shown end
     function f:GetChecked() return self.checked end
     function f:SetChecked(value) self.checked=value end
@@ -128,6 +132,7 @@ C_Timer={After=noop}
 StaticPopupDialogs={}
 StaticPopup_Show=function(key) assert(StaticPopupDialogs[key]) end
 local ns={COLORS={goldRaw={r=1,g=.8,b=0}}, VirtualList={}}
+assert(loadfile(ROOT.."/Addons/NobleNext/Core/ActionColors.lua"))("NobleNext",ns)
 local objectSearches={}
 ns.GobObjectSearch={Open=function(query) objectSearches[#objectSearches+1]=query;return true end,
     OpenNearby=function() objectSearches[#objectSearches+1]="nearby";return true end}
@@ -173,15 +178,48 @@ local function click(text)
     end
     error("button missing: "..text)
 end
+local imports,groupImports={},{}
+ns.Properties={WorldDecorCommand=function(text,confirm)
+    assert(confirm==true,"replacing a permanent spawn always requires confirmation")
+    local requests=text:match(" group$") and groupImports or imports
+    requests[#requests+1]=text
+end}
 load("GM/GobMover/Init.lua")
 assert(rawget(_G, "SetGobIcon") == nil, "GobMover helper must stay a local upvalue, not a _G global")
 modules["Gob Mover"](object("Frame"))
 click("Вперёд");assert(#calls==0 and #errors==1, "missing selection must not mutate")
+do
+    local sent,failed=#commands,#errors
+    click("Правка GO");click("В декор")
+    assert(#imports==0,"a template is not a permanent spawn")
+    assert(#commands==sent,"an edit requires a confirmed spawn")
+    click("Декор")
+    assert(#commands==sent and #errors==failed+1,"missing Entry should explain how to choose a model")
+    GobMover_Entry:SetText(" 185519 ")
+    click("Декор")
+    assert(#commands==sent+1 and commands[#commands]==".gdecor match 185519" and #calls==0,
+        "a template alone must suffice for a read-only model check")
+    GobMover_Entry:SetText("4294967295")
+    click("Декор")
+    assert(commands[#commands]==".gdecor match 4294967295","preserve unsigned GO Entry on Lua 5.1")
+    GobMover_Entry:SetText("")
+end
 click("Ближайший объект");assert(commands[#commands]:match("^%.movego 0 %d+$"))
 click("Выбрать");assert(commands[#commands]:match("^%.movego 0 %d+$"))
 NobleNextGobMover.SetTarget(17,"Object",8,nil,tonumber(commands[#commands]:match("(%d+)$")))
 ns.PhaseLayers={Open=function(kind,id) ns.layerRequest={kind,id} end}
 click("Слои объекта");assert(ns.layerRequest[1]=="gameobject" and ns.layerRequest[2]==17)
+click("Правка GO");assert(commands[#commands]==".gdecor editgo 17")
+do
+    local sent=#commands
+    click("В декор")
+    assert(#imports==1 and imports[1]=="fromgo 17" and #commands==sent,"delegate to the plot's confirmation flow")
+    local editor=ns.Properties
+    ns.Properties=nil
+    click("В декор")
+    assert(#imports==1 and #commands==sent,"never send a direct replacement when the plot module is missing")
+    ns.Properties=editor
+end
 GobMover_Step:SetText("oops");click("Вперёд");assert(#calls==0)
 GobMover_Step:SetText("0,25");click("Вперёд")
 assert(calls[1][2]=="Nudge" and calls[1][3]==17 and calls[1][4]=="F" and calls[1][5]==.25)
@@ -196,6 +234,13 @@ assert(#commands==commandCount+1 and commands[#commands]==".gobject set scale 17
 GobMover_RotStep:SetText("x");click("По часовой");assert(#calls==1, "invalid negative angle must not throw/send")
 click("Группа");GobMover_Scale:SetText("1,1");click("Применить")
 ns.layerRequest=nil;click("Слои объекта");assert(not ns.layerRequest,"cannot assign a group by its root")
+click("Правка GO");click("Дубль");click("В декор")
+assert(#imports==1 and #groupImports==1 and groupImports[1]=="fromgo 17 group",
+    "group mode requests confirmation for the whole group, never for a single spawn")
+for _,button in ipairs(frames) do
+    if button.kind=="Button" and button.text=="В декор" then assert(button:IsEnabled()) end
+    if button.kind=="Button" and button.text=="Правка GO" then assert(not button:IsEnabled()) end
+end
 assert(#commands==commandCount+2 and commands[#commands]==".gobject group scale 17 1.1" and #calls==1)
 click("Сброс поворота");assert(#commands==commandCount+2 and #calls==1, "group reset must not turn a single object")
 GobMover_RotStep:SetText("15");click("По часовой");assert(commands[#commands]==".gobject group rotate 17 -15")
@@ -207,9 +252,9 @@ click("Радар рядом");assert(objectSearches[#objectSearches]=="nearby")
 click("0.05");assert(GobMover_Step:GetText()=="0.05")
 click("45°");assert(GobMover_RotStep:GetText()=="45")
 GobMover_Entry:SetText("185519")
-click("Спавн (.add)");assert(commands[#commands]==".gobject add 185519")
+click("Поставить");assert(commands[#commands]==".gobject add 185519")
 click("Врем. спавн");assert(commands[#commands]==".gobject add temp 185519")
-click("Заменить Entry");assert(commands[#commands]==".gobject replace 17 185519")
+click("Декор");assert(commands[#commands]==".gdecor match 185519" and NobleNextGobMover.GetTarget()==17)
 GobMover_Search:SetText("chest")
 local beforeSearch=#commands
 click("Поиск объектов");assert(objectSearches[#objectSearches]=="chest" and #commands==beforeSearch)
@@ -220,12 +265,22 @@ assert(GobMover_Entry:GetText()=="185519", "template selection populates the exi
 click("Поиск объектов");assert(objectSearches[#objectSearches]=="stormwind chair", "selecting an Entry must preserve the name query")
 click("К объекту");assert(commands[#commands]==".go gameobject 17")
 click("Перенести к себе");assert(commands[#commands]==".gobject move 17")
-click("Активировать");assert(commands[#commands]==".gobject activate 17")
+local beforeActivate=#commands
+click("Активировать");assert(#commands==beforeActivate)
+local firstActivate=StaticPopupDialogs.NOBLENEXT_GOBMOVER_ACTIVATE
+firstActivate.OnCancel()
+firstActivate.OnAccept()
+assert(#commands==beforeActivate)
+click("Активировать")
+local activate=StaticPopupDialogs.NOBLENEXT_GOBMOVER_ACTIVATE.OnAccept
+activate();activate()
+assert(#commands==beforeActivate+1 and commands[#commands]==".gobject activate 17")
 click("Инфо в чат");assert(commands[#commands]==".gobject check 17")
 local beforeDel=#commands
 click("Удалить GO");assert(#commands==beforeDel, "delete waits for confirmation")
 StaticPopupDialogs.NOBLENEXT_GOBMOVER_DELETE.OnAccept()
-assert(commands[#commands]==".gobject delete 17")
+StaticPopupDialogs.NOBLENEXT_GOBMOVER_DELETE.OnAccept()
+assert(#commands==beforeDel+1 and commands[#commands]==".gobject delete 17")
 
 -- Exercise the Epsilon-style floating mini-windows suite (Toolbox + Inspector + History)
 lib.Theme={COLORS={goldRaw={r=1,g=.82,b=0}},FONT={normal="GameFontNormal",title="GameFontNormalLarge"},PAD={shell=12,gap=10,titleY=-16},
@@ -295,12 +350,20 @@ local function miniBounds(root)
                 assert(label:GetUnboundedStringWidth()<=label:GetWidth(),"truncated mapper action: "..label:GetText())
                 contains(control.captionFrame,label)
             end
-            if control.actionIconKey=="Delete" or control.actionIconKey=="Replace" then
+            if control.actionIconKey=="Delete" or control.actionIconKey=="Activate" then
                 local label=assert(control.captionLabel,"destructive actions need a visible label")
                 local tint=assert(label.textColor,"destructive actions need a distinct caption")
-                assert(tint[1]>tint[2] and tint[2]>tint[3])
+                if control:IsEnabled() then
+                    assert(tint[1]==1 and tint[2]==101/255 and tint[3]==101/255)
+                end
                 if label:GetWidth()>=60 then
                     assert(label:GetText()==control.captionText,"restore full caption when space allows")
+                end
+            elseif control.text=="Декор" then
+                local label=control.captionLabel
+                assert(label:GetText()=="Декор")
+                if control:IsEnabled() then
+                    assert(label.textColor[1]==87/255 and label.textColor[2]==216/255 and label.textColor[3]==1)
                 end
             end
             controls[#controls+1]=control
@@ -368,6 +431,30 @@ local function miniClick(root,text)
     error("mini action missing: "..text)
 end
 click("Объект")
+do
+    local sent,requests=#commands,#calls
+    GobMover_MiniEntry:SetText("")
+    miniClick(NobleNextGobMiniInspector,"Декор")
+    assert(commands[#commands]==".gdecor match 190001","empty field should use the current GO Entry")
+    GobMover_MiniEntry:SetText("185519")
+    miniClick(NobleNextGobMiniInspector,"Декор")
+    assert(commands[#commands]==".gdecor match 185519","typed Entry must override the active GO")
+    miniClick(NobleNextGobMiniInspector,"Поставить")
+    assert(commands[#commands]==".gobject add 185519")
+    click("Дубль");assert(commands[#commands]==".gobject add 190001","use selected GO, not the input box")
+    miniClick(NobleNextGobMiniInspector,"Правка GO")
+    assert(commands[#commands]==".gdecor editgo 555","edit by spawn GUID, never by Entry or placement ID")
+    miniClick(NobleNextGobMiniInspector,"В декор")
+    assert(#imports==2 and imports[2]=="fromgo 555","the typed Entry never overrides the spawn GUID")
+    for _,bad in ipairs({"0","-1","1.5","oops","4294967296","1e999"}) do
+        GobMover_MiniEntry:SetText(bad)
+        miniClick(NobleNextGobMiniInspector,"Декор")
+        miniClick(NobleNextGobMiniInspector,"Поставить")
+    end
+    assert(#commands==sent+5 and #calls==requests and NobleNextGobMover.GetTarget()==555,
+        "model lookup must not spawn, change selection or fall back on invalid input")
+    GobMover_MiniEntry:SetText("190001")
+end
 miniClick(toolbox,"Вперёд")
 assert(calls[#calls][2]=="Nudge" and calls[#calls][3]==555 and calls[#calls][4]=="F" and calls[#calls][5]==2.5)
 -- A click on another personal spawn must immediately disarm both panels. Late/missing
@@ -380,6 +467,11 @@ assert(NobleNextGobMover.RequestTarget(maxId))
 local req=tonumber(commands[#commands]:match("(%d+)$"))
 local before=#commands
 miniClick(NobleNextGobMiniInspector,"Применить");miniClick(NobleNextGobMiniInspector,"Дубль")
+miniClick(NobleNextGobMiniInspector,"Правка GO");click("Правка GO")
+miniClick(NobleNextGobMiniInspector,"В декор");click("В декор")
+assert(#imports==2,"an unconfirmed target must not open either replacement dialog")
+click("Группа");miniClick(NobleNextGobMiniInspector,"В декор");click("В декор");click("Объект")
+assert(#groupImports==1,"group conversion also requires a confirmed spawn")
 assert(NobleNextGobMover.GetTarget()==0 and #commands==before)
 assert(not NobleNextGobMover.SetTarget(555,"Old",0,190001,req-1))
 assert(not NobleNextGobMover.SetTarget(555,"Wrong",0,190001,req))
@@ -387,9 +479,21 @@ assert(NobleNextGobMover.SetTarget(maxId,"Confirmed","0",200001,req))
 miniClick(NobleNextGobMiniInspector,"Применить")
 assert(commands[#commands]:match("^%.gobject set scale "..maxId.." "))
 miniClick(NobleNextGobMiniInspector,"Дубль");assert(commands[#commands]==".gobject add 200001")
+miniClick(NobleNextGobMiniInspector,"Правка GO");assert(commands[#commands]==".gdecor editgo "..maxId)
+miniClick(NobleNextGobMiniInspector,"В декор")
+assert(#imports==3 and imports[3]=="fromgo "..maxId,"preserve the spawn GUID as text")
+click("Группа")
+miniClick(NobleNextGobMiniInspector,"В декор")
+assert(#groupImports==2 and groupImports[2]=="fromgo "..maxId.." group","the mini panel preserves a group member's GUID")
+click("Объект")
 assert(NobleNextGobMover.RequestTarget(555))
 req=tonumber(commands[#commands]:match("(%d+)$"));timers[#timers]()
 assert(NobleNextGobMover.GetTarget()==0 and not NobleNextGobMover.SetTarget(555,"Late",0,1,req))
+do
+    local sent=#commands
+    click("Правка GO");click("Дубль");assert(#commands==sent,"an expired selection must stay disarmed")
+    click("В декор");assert(#imports==3,"an expired selection cannot authorize a replacement")
+end
 assert(not NobleNextGobMover.RequestTarget("18446744073709551616"))
 assert(not NobleNextGobMover.SetTarget("12 junk","Invalid",0,1))
 C_Timer.After=after
@@ -414,6 +518,13 @@ assert(objectSearches[#objectSearches]=="nearby")
 -- Access revocation closes all mini-windows and blocks reopening
 accessLevel=1
 subscriptions["ACCESS_CHANGEDgm.gobmover-mini"]()
+do
+    local sent=#commands
+    click("Правка GO");click("Дубль");assert(#commands==sent,"recheck access at click time")
+    click("В декор");assert(#imports==3,"recheck conversion rights at click time")
+    click("Группа");click("В декор");click("Объект")
+    assert(#groupImports==2,"recheck group conversion rights at click time")
+end
 assert(not _G.NobleNextGobMiniToolbox:IsShown() and not _G.NobleNextGobMiniInspector:IsShown() and not _G.NobleNextGobMiniHistory:IsShown())
 assert(not NobleNextGobMover.OpenMiniSuite())
 assert(not NobleNextGobMiniSearch:IsShown() and not NobleNextGobMover.ToggleMiniSearch())
@@ -463,7 +574,20 @@ end
 local artworkCount=0;for _ in pairs(artwork) do artworkCount=artworkCount+1 end
 assert(artworkCount>=29,"mapper actions must use the shared catalog")
 
-for _,key in ipairs({"Select","Inspect","Search","Radar","Settings","ObjectGroup","Apply","Duplicate","Replace","Pull","ScaleUp","ScaleDown"}) do
+assert(not used.Replace,"neither panel should advertise the absent replace command")
+do
+    local matches=0
+    for _,button in ipairs(frames) do
+        if button.kind=="Button" and button.text=="Декор" then
+            assert(button.actionIconKey=="Inspect" or button.actionIconKey=="Search")
+            assert(button.actionIconTitle:find("Проверить модель",1,true))
+            assert(button.actionIconDetail:find(".collection",1,true) and button.actionIconDetail:find("файл",1,true))
+            matches=matches+1
+        end
+    end
+    assert(matches==2,"both mapper surfaces must expose model matching")
+end
+for _,key in ipairs({"Select","Inspect","Search","Radar","Settings","ObjectGroup","Apply","Duplicate","Pull","ScaleUp","ScaleDown"}) do
     assert(used[key],"missing native mapper action: "..key)
 end
 -- Mode changes replace the mini toggle icon and select the matching main button.
@@ -518,6 +642,20 @@ local baseHeight=toolbox:GetHeight()
 assert(not NobleNextGobMover.IsCollectionMode())
 assert(NobleNextGobMover.OpenForCollection(collectionSpec()))
 assert(NobleNextGobMover.IsCollectionMode() and toolbox:IsShown(),"collection mode must reuse the open palette")
+do
+    local sent=#commands
+    miniClick(NobleNextGobMiniInspector,"Правка GO")
+    miniClick(NobleNextGobMiniInspector,"Дубль")
+    click("Правка GO");click("Дубль")
+    miniClick(NobleNextGobMiniInspector,"В декор");click("В декор")
+    assert(#imports==3 and #groupImports==2,"collection mode cannot replace a world GO")
+    assert(#commands==sent,"collection mode cannot reuse a previously selected world GO")
+    for _,button in ipairs(frames) do
+        if button.kind=="Button" and (button.text=="Правка GO" or button.text=="Дубль" or button.text=="В декор") then
+            assert(not button:IsEnabled(),"world GO actions must be disabled in collection mode")
+        end
+    end
+end
 assert(paletteText("Коллекция: Sitting Skeleton"),"the header must name the collection object")
 assert(paletteText("Поворот: 0 / 0 / 0"),"the header must show the current rotation")
 assert(GobMover_Scale:GetText()=="1.25","the existing scale field must show the collection size")
@@ -558,6 +696,22 @@ nextSpec.scale=0.75;nextSpec.yaw=90
 assert(NobleNextGobMover.UpdateCollectionTarget(nextSpec))
 assert(GobMover_Scale:GetText()=="0.75","an update must refresh the scale field")
 assert(paletteText("Поворот: 90 / 0 / 0"),"an update must refresh the rotation line")
+do
+    local pickup=assert(paletteText("В коллекцию"))
+    assert(pickup:IsShown())
+    assert(NobleNextGobMover.UpdateCollectionTarget({onPickUp=false}))
+    assert(not pickup:IsShown(),"disabling legacy pickup must hide it on an open palette")
+    local before=#collectionCalls
+    miniClick(toolbox,"В коллекцию")
+    assert(#collectionCalls==before,"a stale click must not use the previous pickup callback")
+    assert(moveButton:IsShown())
+    moveButton.scripts.PreClick(moveButton,"LeftButton",true)
+    collectionLast("prepare")
+    miniClick(toolbox,"Вперёд")
+    collectionLast("nudge","F",2.5)
+    assert(NobleNextGobMover.UpdateCollectionTarget(nextSpec))
+    assert(pickup:IsShown(),"restoring the pickup callback must show the button again")
+end
 -- Strip actions: reticle prepare/preview, pick up and done.
 moveButton.scripts.PreClick(moveButton,"LeftButton",true)
 collectionLast("prepare")
@@ -719,8 +873,8 @@ for _,value in ipairs({"", "10", "-1", "1.5"}) do
     WpStateBox:SetText(value);before=#commands;click("Применить");assert(#commands==before)
 end
 
--- Inspect private closures to exercise the real formatter/sender without building
--- the unrelated 2300-line group panel or replacing its command implementation.
+-- Exercise the formatter first, then drive the panel with real addon messages.
+load("GM/GobGroup/Packets.lua")
 load("GM/GobGroup/Panel.lua")
 local function upvalue(fn, target)
     for index=1,100 do
@@ -751,6 +905,162 @@ assert(commands[#commands]==".gobject blueprint member add object 1-42 17 19 sil
 before=#commands
 assert(not sendBlueprint("member setroot",{[1]="1-77",[2]=2}) and #commands==before,
     "stale different key must not use current selection")
+
+-- A saved spawn or a missing reply needs a visible check of nearby groups.
+do
+    local gp=object("Frame"); gp.bounds={0,0,606,446}
+    ns.GobGroupPanel.Init(gp):Show()
+    ns.GobGroupPanel.ShowTab("blueprint")
+    local send=ns.GobGroupPackets.HandleMessage
+    local spawn=groupUi.buttons.blueprint_spawn
+    local function choose(id)
+        groupUi.blueprintList.opts.onClick({key="1-"..id, name="Test "..id, members=1})
+        assert(commands[#commands]==".gobject blueprint info 1-"..id.." silent")
+        assert(not spawn:IsEnabled())
+    end
+    local function info(id, enabled)
+        send("BLUEPRINT_INFO|1-"..id.."|"..id.."|1|Test "..id.."|1|1|0|0|0|")
+        send("BLUEPRINT_INFO_MEMBER|1|1|0|1|4711|0.5")
+        send("BLUEPRINT_INFO_END|1-"..id.."|2|"..enabled)
+    end
+    choose(42)
+    choose(43)
+    info(42,1)
+    assert(not spawn:IsEnabled(), "stale snapshot unlocked another blueprint")
+    info(43,0)
+    assert(not spawn:IsEnabled())
+    info(43,1)
+    assert(spawn:IsEnabled() and not groupUi.buttons.blueprint_delete:IsEnabled())
+    spawn.scripts.OnClick()
+    local confirm=StaticPopupDialogs.NN_GOBGROUP_CONFIRM.OnAccept
+    choose(44)
+    before=#commands
+    confirm()
+    assert(#commands==before,"confirmation must not follow a changed selection")
+    info(44,1)
+    local savedAfter, timer=C_Timer.After
+    C_Timer.After=function(delay, callback) assert(delay==30);timer=callback end
+    spawn.scripts.OnClick()
+    assert(#commands==before)
+    StaticPopupDialogs.NN_GOBGROUP_CONFIRM.OnAccept()
+    assert(#commands==before+1 and commands[#commands]==".gobject blueprint spawn 1-44 silent")
+    assert(not spawn:IsEnabled())
+    send("BLUEPRINT_RESULT|spawn|queued|1-44")
+    send("BLUEPRINT_RESULT|update|error|old request")
+    assert(not spawn:IsEnabled() and not sendBlueprint("spawn", {"1-44"}))
+    assert(#commands==before+1)
+    local startErrors=#errors
+    send("BLUEPRINT_RESULT|spawn|saved|1-44:199")
+    assert(not spawn:IsEnabled() and #commands==before+1 and #errors==startErrors+1)
+    local function near()
+        send("NEAR_BEGIN|0|20|0")
+        send("NEAR_END")
+    end
+    near()
+    assert(not spawn:IsEnabled())
+    ns.GobGroupPanel.ShowTab("service")
+    near()
+    assert(spawn:IsEnabled())
+    ns.GobGroupPanel.ShowTab("blueprint")
+    local expired=timer
+    spawn.scripts.OnClick()
+    StaticPopupDialogs.NN_GOBGROUP_CONFIRM.OnAccept()
+    expired()
+    assert(not spawn:IsEnabled())
+    timer()
+    assert(not spawn:IsEnabled() and #commands==before+2 and #errors==startErrors+2)
+    C_Timer.After=savedAfter
+
+    -- A preview is read-only even when the user clicks twice. Never offer an
+    -- unsolicited confirmation or reuse one after an empty report.
+    ns.GobGroupPanel.ShowTab("service")
+    StaticPopupDialogs.NN_GOBGROUP_CONFIRM=nil
+    send("RESULT|cleanup|ok|preview:1:2")
+    assert(not StaticPopupDialogs.NN_GOBGROUP_CONFIRM)
+    before=#commands
+    click("Проверить связи")
+    click("Проверить связи")
+    assert(#commands==before+1 and commands[#commands]==".gobject group cleanup")
+    send("RESULT|cleanup|ok|preview:0:0")
+    assert(not StaticPopupDialogs.NN_GOBGROUP_CONFIRM)
+    click("Проверить связи")
+    send("RESULT|cleanup|ok|preview:1:2")
+    assert(#commands==before+2 and commands[#commands]==".gobject group cleanup")
+    StaticPopupDialogs.NN_GOBGROUP_CONFIRM.OnAccept()
+    assert(#commands==before+3 and commands[#commands]==".gobject group cleanup confirm")
+end
+
+-- Adding nearby objects requires a recent scan for exactly this group and radius.
+do
+    local panel, send = ns.GobGroupPanel, ns.GobGroupPackets.HandleMessage
+    local scan, add = groupUi.verbButtons.scan, groupUi.verbButtons.addnear
+    local radius, savedAfter, expire = groupUi.radiusBox, C_Timer.After
+    C_Timer.After=function(delay, callback) assert(delay==60); expire=callback end
+    panel.ShowTab("members")
+    panel.SetActiveGroup("111", {members=3})
+    local function search()
+        local n=#commands
+        scan.scripts.OnClick()
+        assert(#commands==n+1 and commands[#commands]==".gobject group scan 111 10")
+        assert(not add:IsEnabled() and expire)
+        return expire
+    end
+    local function preview()
+        local timer=search()
+        send("RESULT|scan|ok|2:111:10")
+        assert(add:IsEnabled())
+        StaticPopupDialogs.NN_GOBGROUP_CONFIRM=nil
+        local n=#commands
+        add.scripts.OnClick()
+        assert(#commands==n)
+        return StaticPopupDialogs.NN_GOBGROUP_CONFIRM.OnAccept, timer
+    end
+    local function editRadius(value)
+        radius:SetText(value)
+        radius.scripts.OnTextChanged(radius, true)
+    end
+    send("RESULT|scan|ok|2:111:10")
+    assert(not add:IsEnabled(), "unsolicited scan")
+    for _, reply in ipairs({"ok|2", "ok|0:111:10", "error|busy"}) do
+        search()
+        send("RESULT|scan|"..reply)
+        assert(not add:IsEnabled(), reply)
+    end
+    search()
+    send("RESULT|scan|ok|2:222:10")
+    send("RESULT|scan|ok|2:111:12")
+    assert(not add:IsEnabled())
+    send("RESULT|scan|ok|2:111:10")
+    assert(add:IsEnabled(), "late replies must not discard the current request")
+    local confirm, timeout=preview()
+    before=#commands
+    timeout()
+    confirm()
+    assert(not add:IsEnabled() and #commands==before)
+    confirm=preview()
+    before=#commands
+    editRadius("12")
+    editRadius("10")
+    confirm()
+    assert(not add:IsEnabled() and #commands==before, "changed radius reused a scan")
+    confirm=preview()
+    before=#commands
+    panel.SetActiveGroup("222", {members=3})
+    confirm()
+    assert(not add:IsEnabled() and #commands==before, "old confirmation used on another group")
+    panel.SetActiveGroup("111", {members=3})
+    local stale, oldTimer=preview()
+    confirm=preview()
+    before=#commands
+    oldTimer()
+    stale()
+    assert(#commands==before, "another scan invalidates the first confirmation")
+    confirm()
+    confirm()
+    assert(not add:IsEnabled() and #commands==before+1)
+    assert(commands[#commands]==".gobject group addnear 111 10 confirm")
+    C_Timer.After=savedAfter
+end
 
 -- Custom NPC keeps the appearance list separate from the scrollable editor.
 -- Exercise both sections at minimum and normal widths.
@@ -834,9 +1144,33 @@ assert(request[2]=="SetAppearance" and request[3]=="1-4" and request[4]==1 and r
 
 do
     load("GM/Npc/Init.lua")
+    local first=#frames+1
     modules["NPC"](object("Frame"))
+    local function npcClick(text)
+        for i=first,#frames do
+            local f=frames[i]
+            if f.kind=="Button" and f.text==text then
+                assert(f.textColor,"NPC action is missing a tone")
+                return f.scripts.OnClick(f)
+            end
+        end
+        error("missing NPC action "..text)
+    end
     NpcPanel_Guid:SetText("18446744073709551615")
-    click("Слои")
+    npcClick("Слои")
     assert(ns.layerRequest[1]=="creature" and ns.layerRequest[2]=="18446744073709551615")
+    npcClick("Сведения")
+    assert(commands[#commands]==".npc info 18446744073709551615")
+    local before=#commands
+    npcClick("Удалить")
+    NpcPanel_Guid:SetText("18446744073709551616")
+    StaticPopupDialogs.NOBLENEXT_NPC_PANEL_DELETE.OnAccept()
+    npcClick("Сведения")
+    assert(#commands==before,"invalid spawn IDs must not fall through to the current target")
+    NpcPanel_Guid:SetText("1723")
+    npcClick("Удалить")
+    local remove=StaticPopupDialogs.NOBLENEXT_NPC_PANEL_DELETE.OnAccept
+    remove();remove()
+    assert(#commands==before+1 and commands[#commands]==".npc delete 1723")
 end
 

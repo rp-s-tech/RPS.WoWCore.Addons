@@ -10,11 +10,11 @@ local function SendCmd(cmd, tag)
     -- dot. The queue/whisper transport normalizes the wire form, but callers
     -- must never depend on that hidden rewrite.
     cmd = tostring(cmd or "")
-    if cmd == "" then
+    if cmd == "" or not ns.Access or not ns.Access.Allows(2) then
         return
     end
     if ns.EnqueueCommand then
-        ns.EnqueueCommand(cmd, { tag = tag or "npcpanel" })
+        ns.EnqueueCommand(cmd, { tag = tag or "npcpanel", requiredLevel = 2 })
     elseif ns.RunGmCommand then
         ns.RunGmCommand(cmd)
     else
@@ -36,22 +36,17 @@ local function FormatCmd(path, argValues, fallback)
     return fallback
 end
 
-local function Positive(v)
-    local n = tonumber(v)
-    return n and n > 0 and n or nil
-end
-
 local function UpdateContextLabel()
     if not Ui.contextText then
         return
     end
     local npc = ns.SelectionContext and ns.SelectionContext.GetNpc and ns.SelectionContext.GetNpc()
     if not npc then
-        Ui.contextText:SetText("|cffb06a6aНет активного NPC - выберите в чате [Sel] или укажите GUID.|r")
+        Ui.contextText:SetText("|cffb06a6aНет активного НИП. Нажмите [Выбрать] в чате или укажите GUID.|r")
         return
     end
     Ui.contextText:SetText(string.format(
-        "|cff7fe39aАКТИВНЫЙ NPC|r  guid=%s  entry=%s  %s",
+        "|cff7fe39aАктивный НИП|r  GUID %s  Entry %s  %s",
         tostring(npc.guid or "-"),
         tostring(npc.entry or "-"),
         npc.name or ""
@@ -71,19 +66,29 @@ local function RefreshNearList()
     local rows = (ns.SelectionContext and ns.SelectionContext.GetNearNpcs and ns.SelectionContext.GetNearNpcs()) or {}
     Ui.nearList:SetRows(rows)
     if Ui.nearHint then
-        Ui.nearHint:SetText(string.format("Кэш near/чат: %d. Клик - сделать активным.", #rows))
+        Ui.nearHint:SetText(string.format("Найдено в чате: %d. Нажмите строку, чтобы выбрать НИП.", #rows))
     end
 end
 
-local function ConfirmDelete(guid)
+local function ConfirmDelete(guid, resolve)
+    if StaticPopup_Visible and StaticPopup_Visible("NOBLENEXT_NPC_PANEL_DELETE") then return end
+    local request = {}
+    Ui.deleteRequest = request
+    local function clear()
+        if Ui.deleteRequest == request then Ui.deleteRequest = nil end
+    end
     StaticPopupDialogs["NOBLENEXT_NPC_PANEL_DELETE"] = {
-        text = string.format("Удалить NPC GUID %s?", guid),
-        button1 = DELETE or YES,
-        button2 = CANCEL or NO,
+        text = string.format("Навсегда удалить НИП с GUID %s из мира?", guid),
+        button1 = "Удалить",
+        button2 = "Отмена",
         OnAccept = function()
+            if Ui.deleteRequest ~= request then return end
+            clear()
+            if resolve() ~= guid then return ns.PrintError("Выбран другой НИП. Проверьте GUID.") end
             SendCmd(FormatCmd("npc delete", { guid = guid, [1] = guid }, ".npc delete " .. guid), "npcpanel:del")
         end,
-        timeout = 0,
+        OnCancel = clear, OnHide = clear,
+        timeout = 30,
         whileDead = true,
         hideOnEscape = true,
         preferredIndex = 3,
@@ -146,18 +151,28 @@ local function InitNpcModule(parent)
     end
 
     local function ResolveEntry()
-        return Positive(Ui.entryBox:GetText())
-            or (ns.SelectionContext and ns.SelectionContext.GetNpc() and ns.SelectionContext.GetNpc().entry)
+        local value = Ui.entryBox:GetText()
+        if value == "" and ns.SelectionContext then
+            local npc = ns.SelectionContext.GetNpc()
+            value = npc and npc.entry
+        end
+        local entry = ns.Util.SpawnId(value)
+        return type(entry) == "number" and entry <= 4294967295 and entry or nil
     end
 
-    local selBtn = ns.CreateNGButton(act, "Sel", 60, 22)
-    local moveBtn = ns.CreateNGButton(act, "Move", 70, 22)
-    local goBtn = ns.CreateNGButton(act, "Go", 60, 22)
-    local delBtn = ns.CreateNGButton(act, "Del", 60, 22)
-    local infoBtn = ns.CreateNGButton(act, "Info", 60, 22)
-    local addBtn = ns.CreateNGButton(act, "Add", 60, 22)
-    local nearBtn = ns.CreateNGButton(act, "Near", 70, 22)
-    local layersBtn = ns.CreateNGButton(act, "Слои", 72, 22)
+    local function action(label, width, tone)
+        local button = ns.CreateNGButton(act, label, width, 22)
+        if ns.SetActionTone then ns.SetActionTone(button, tone) end
+        return button
+    end
+    local selBtn = action("Выбрать", 80, "info")
+    local moveBtn = action("К себе", 70, "move")
+    local goBtn = action("Телепорт", 86, "move")
+    local delBtn = action("Удалить", 80, "danger")
+    local infoBtn = action("Сведения", 86, "info")
+    local addBtn = action("Создать", 80, "create")
+    local nearBtn = action("Найти рядом", 108, "info")
+    local layersBtn = action("Слои", 62, "editor")
     layersBtn:SetScript("OnClick", function()
         local guid = ns.Util.SpawnId(Ui.guidBox:GetText())
         if not guid then ns.PrintError("Укажите GUID постоянного НИП."); return end
@@ -215,15 +230,16 @@ local function InitNpcModule(parent)
             ns.PrintError("Укажите GUID NPC.")
             return
         end
-        ConfirmDelete(g)
+        ConfirmDelete(g, ResolveGuid)
     end)
 
     infoBtn:SetScript("OnClick", function()
         local g = ResolveGuid()
+        if not g and Ui.guidBox:GetText() ~= "" then return ns.PrintError("Укажите корректный GUID НИП.") end
         if g and ns.SelectionContext then
             ns.SelectionContext.SetNpc(g, ResolveEntry(), nil)
         end
-        SendCmd(FormatCmd("npc info", {}, ".npc info"), "npcpanel:info")
+        SendCmd(g and ".npc info " .. tostring(g) or ".npc info", "npcpanel:info")
     end)
 
     addBtn:SetScript("OnClick", function()
@@ -240,7 +256,7 @@ local function InitNpcModule(parent)
         C_Timer.After(0.4, RefreshNearList)
     end)
 
-    local nearSec = ns.CreateNGSection(f, "Недавние NPC (чат / near)")
+    local nearSec = ns.CreateNGSection(f, "Недавние НИП")
     nearSec:SetPoint("TOPLEFT", act, "BOTTOMLEFT", 0, -8)
     nearSec:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -10, 28)
 
@@ -294,7 +310,7 @@ local function InitNpcModule(parent)
     return f
 end
 
-ns.RegisterModule("NPC", InitNpcModule, "Контекст NPC: near / move / delete / add")
+ns.RegisterModule("NPC", InitNpcModule, "Поиск, создание и перемещение НИП")
 ns.Subscribe("NPC_HISTORY_CHANGED", "npc-panel", RefreshNearList)
 
 C_Timer.After(0, function()

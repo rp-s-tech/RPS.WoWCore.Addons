@@ -381,7 +381,7 @@ elseif SCENARIO == 'worldobjects' then
     local registered
     ns.RegisterModule = function(spec) registered = spec; return spec end
     assert(loadfile(ROOT..'/Addons/NobleNext/Modules/WorldObjects/Init.lua'))('NobleNext', ns)
-    assert(registered and registered.id == 'worldobjects' and registered.title == 'Объекты мира')
+    assert(registered and registered.id == 'worldobjects' and registered.title == 'Декорации')
     assert(registered.group == 'player' and registered.groupLabel == 'Игрок' and registered.order == 25)
     assert((registered.requiredLevel or 0) == 0, 'player world module must not be staff-gated')
     assert(registered.icon == 'Interface\\Icons\\INV_Box_01' and type(registered.init) == 'function')
